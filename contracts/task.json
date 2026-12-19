@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "tenant": {
+      "type": "string",
+      "minLength": 1
+    },
+    "store": {
+      "type": "string",
+      "minLength": 1
+    },
+    "item": {
+      "type": "string",
+      "minLength": 1
+    },
+    "revision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "sourceHash": {
+      "type": "string",
+      "minLength": 1
+    },
+    "templateVersion": {
+      "type": "string",
+      "minLength": 1
+    },
+    "bindings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slot": {
+            "type": "string",
+            "minLength": 1
+          },
+          "assetHash": {
+            "type": "string",
+            "minLength": 1
+          },
+          "crop": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "slot",
+          "assetHash",
+          "crop"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 1
+    },
+    "paramsHash": {
+      "type": "string",
+      "minLength": 1
+    },
+    "attempt": {
+      "type": "string",
+      "minLength": 1
+    },
+    "parent": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "trace": {
+      "type": "string",
+      "minLength": 1
+    },
+    "stage": {
+      "enum": [
+        "render",
+        "audit"
+      ]
+    },
+    "deadlineMs": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "adapter": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "tenant",
+    "store",
+    "item",
+    "revision",
+    "sourceHash",
+    "templateVersion",
+    "bindings",
+    "paramsHash",
+    "attempt",
+    "parent",
+    "trace",
+    "stage",
+    "deadlineMs",
+    "adapter"
+  ],
+  "additionalProperties": false
+}

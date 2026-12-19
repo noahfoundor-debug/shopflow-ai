@@ -1,0 +1,1 @@
+按 contracts/task.json 接单。首版仅假结果，见 docs/design.md。

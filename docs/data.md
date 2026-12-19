@@ -1,0 +1,5 @@
+# 数据与协议
+contracts/schema.sql 为 SQLite 原型核心。t/s 是 tenant/store，全部查询从登录成员权限派生并与请求比对。rights 以内容摘要关联授权证据引用及 UTC 毫秒期限。revision 按方案项追加，最大 v 当前，snapshot 存完整规范化 JSON（原广告摘要、不可变模板版本含音轨、bindings 和参数），binding 展开素材外键。confirmation 的标识编码店域、item、v，play 指向播放审计事件。attempt 按 batch 分组，parent 限同项。audit 追加脱敏操作，trace 串联成本与日志。媒体加密分店，暂拟交付后30天清理，撤权立即冻结并按约删除，保留最少审计，备份恢复后重验撤销。
+OpenAPI 3.1 见 contracts/openapi.json。POST JSON UTF-8，时间段左闭右开，crop 为归一化 x,y,w,h 逗号分隔。preview 按预期 revision 创建新快照（首版1，后续比较当前再递增），confirm 比对全量快照与本人播放事件。BEGIN IMMEDIATE 内按 request 主键查规范化请求摘要，同体回放原响应，异体409，写状态与响应一起提交。status 每次轮询用新键。无匹配返回422 NO_MATCH。401重登、403拒绝、409刷新、422修正，429/503按Retry-After同键重发。
+服务层必须验证凭证范围、所有必选绑定、时间区间、审核角色分离及状态迁移。入库、整批事务、重试、交付和下载逐个重查原片与素材授权及版本，过期整批拒绝。改版冻结旧交付。快照表只许追加。SQL 不含成员、模板目录及账务系统，后续迁移补齐。
+渲染与审核输入 contracts/task.json，deadlineMs 绝对截止。queued → running → checking → review → approved → delivered；失败 failed、审核拒绝 blocked、取消 cancelled。按租约原子领取，心跳过期先核输出再重派。回调按 tenant/store/attempt/trace 校验租约，返回 state、outputHash 或 errorCode、计量事件ID，重复或晚到忽略。仅瞬时错误退避2/4秒最多两次，每次新attempt指向父项，人工retry只针对失败条。取消先标记再停子进程清临时文件。

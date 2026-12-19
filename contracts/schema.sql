@@ -1,0 +1,10 @@
+PRAGMA foreign_keys=ON;
+CREATE TABLE rights(t TEXT,s TEXT,hash TEXT,proof TEXT NOT NULL,expires INTEGER NOT NULL,revoked INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(t,s,hash)) WITHOUT ROWID;
+CREATE TABLE revision(t TEXT,s TEXT,item TEXT,v INTEGER,source TEXT NOT NULL,template_version TEXT NOT NULL,snapshot TEXT NOT NULL CHECK(json_valid(snapshot)),PRIMARY KEY(t,s,item,v),FOREIGN KEY(t,s,source) REFERENCES rights) WITHOUT ROWID;
+CREATE TABLE binding(t TEXT,s TEXT,item TEXT,v INTEGER,slot TEXT,asset TEXT NOT NULL,PRIMARY KEY(t,s,item,v,slot),FOREIGN KEY(t,s,item,v) REFERENCES revision,FOREIGN KEY(t,s,asset) REFERENCES rights) WITHOUT ROWID;
+CREATE TABLE confirmation(t TEXT,s TEXT,item TEXT,v INTEGER,actor TEXT NOT NULL,play TEXT NOT NULL,PRIMARY KEY(t,s,item,v),FOREIGN KEY(t,s,item,v) REFERENCES revision) WITHOUT ROWID;
+CREATE TABLE request(t TEXT,s TEXT,actor TEXT,op TEXT,k TEXT,digest TEXT NOT NULL,response TEXT NOT NULL,PRIMARY KEY(t,s,actor,op,k)) WITHOUT ROWID;
+CREATE TABLE attempt(t TEXT,s TEXT,id TEXT,batch TEXT NOT NULL,item TEXT NOT NULL,v INTEGER NOT NULL,parent TEXT,state TEXT NOT NULL,auto_ok INTEGER NOT NULL DEFAULT 0,human_ok INTEGER NOT NULL DEFAULT 0,trace TEXT NOT NULL,PRIMARY KEY(t,s,id),UNIQUE(t,s,id,batch,item,v),FOREIGN KEY(t,s,item,v) REFERENCES confirmation,FOREIGN KEY(t,s,parent,batch,item,v) REFERENCES attempt(t,s,id,batch,item,v),CHECK(state!='delivered' OR (auto_ok=1 AND human_ok=1))) WITHOUT ROWID;
+CREATE TABLE audit(t TEXT,s TEXT,event TEXT,actor TEXT NOT NULL,trace TEXT NOT NULL,at_ms INTEGER NOT NULL,action TEXT NOT NULL,PRIMARY KEY(t,s,event)) WITHOUT ROWID;
+CREATE INDEX queue ON attempt(state,t,s,batch);
+CREATE TRIGGER current_only BEFORE INSERT ON attempt WHEN NEW.v<>(SELECT max(v) FROM revision WHERE t=NEW.t AND s=NEW.s AND item=NEW.item) BEGIN SELECT RAISE(ABORT,'stale'); END;
