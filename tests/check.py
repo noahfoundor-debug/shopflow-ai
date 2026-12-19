@@ -121,22 +121,82 @@ for f in Path("docs").glob("*.md"):
     assert f.name in read("README.md")
 print("3/3 replies, 4 dispatches and docs index OK")
 # Offline policy examples only. No token is signed or transported here.
-def claim(actor,x):
-    return (actor,*(x[k] for k in ("tenant","store","item","revision","originalId",
-                                    "originalVersion","sourceHash","templateVersion")))
-issued=claim("owner",req["playback"])
-def confirm(actor,x,current,played=True):
-    if x["revision"]!=current:
-        return 409
-    if not played or claim(actor,x)!=issued or x["playbackEvent"]!=res["playback"]["playbackEvent"]:
+from copy import deepcopy
+
+def request_schema(name):
+    return api["paths"]["/v1/"+name]["post"]["requestBody"]["content"]["application/json"]["schema"]
+
+assert valid(request_schema("preview"),dict(req["preview"],bindings=[]))
+assert not valid(request_schema("confirm"),dict(req["confirm"],bindings=[]))
+assert not valid(task,dict(job,bindings=[]))
+assert res["preview"]["confirmable"] and not res["preview"]["missingSlots"]
+
+# Immutable server records. Derive the expected snapshot from preview and catalog.
+server=deepcopy(req["preview"])
+server.pop("expectedRevision")
+server["revision"]=res["preview"]["revision"]
+required={slot["slot"] for slot in match["slots"] if slot["required"]}
+tokens={}
+replays={}
+def complete(snapshot):
+    return bool(snapshot["bindings"]) and required<={b["slot"] for b in snapshot["bindings"]}
+
+def issue(actor,event,played,now):
+    if not played or not complete(server):
+        return False
+    assert event not in tokens
+    tokens[event]=(actor,deepcopy(server),now+300000)
+    return True
+
+def confirm(actor,x,key,now=1):
+    if not valid(request_schema("confirm"),x) or not complete(server):
+        return 422
+    submitted=deepcopy(x)
+    event=submitted.pop("playbackEvent")
+    if actor!="owner" or any(submitted[k]!=server[k] for k in ("tenant","store","item")):
         return 403
+    if submitted!=server:
+        return 409
+    cache=(actor,x["tenant"],x["store"],"confirm",key)
+    if cache in replays:
+        return 200 if replays[cache]==x else 409
+    if event not in tokens:
+        return 403
+    user,saved,expires=tokens[event]
+    if actor!=user or saved!=server or now>=expires:
+        return 403
+    del tokens[event]
+    replays[cache]=deepcopy(x)
     return 200
+
 x=req["confirm"]
-assert confirm("owner",x,1)==200
-assert confirm("other",x,1)==confirm("owner",x,1,False)==403
-assert confirm("owner",x,2)==409
-for k in ("store","item","tenant","sourceHash","templateVersion","playbackEvent"):
-    assert confirm("owner",dict(x,**{k:"different"}),1)==403
+evt=x["playbackEvent"]
+assert not issue("owner",evt,False,0)
+assert issue("owner",evt,True,0)
+assert confirm("other",x,"a")==403
+for k in ("store","item","tenant","playbackEvent"):
+    assert confirm("owner",dict(x,**{k:"different"}),"a")==403
+for k in ("originalId","sourceHash","templateVersion","paramsHash","originalVersion","revision"):
+    value=2 if isinstance(x[k],int) else "changed"
+    assert confirm("owner",dict(x,**{k:value}),"a")==409
+for k,value in [("crop","0,0,0.5,1"),("assetHash","different"),("slot","other")]:
+    changed=dict(x,bindings=[dict(x["bindings"][0],**{k:value})])
+    assert confirm("owner",changed,"a")==409
+assert confirm("owner",x,"a")==200 and evt not in tokens
+assert confirm("owner",deepcopy(x),"a")==200
+assert confirm("owner",x,"another")==403
+assert confirm("owner",dict(x,playbackEvent="other"),"a")==409
+assert issue("owner","expired",True,0)
+assert confirm("owner",dict(x,playbackEvent="expired"),"b",300000)==403
+required.add("logo")
+for bindings in ([],x["bindings"]):
+    server=dict(server,revision=server["revision"]+1,bindings=bindings)
+    assert not issue("owner","missing",True,0)
+    assert confirm("owner",dict(server,playbackEvent="missing"),"c")==422
+server=dict(server,revision=4,bindings=x["bindings"]+[dict(x["bindings"][0],slot="logo")])
+assert confirm("owner",dict(server,playbackEvent=evt),"d")==403
+assert issue("owner","fresh",True,0)
+assert confirm("owner",dict(server,playbackEvent="fresh"),"d")==200
 
 def download(actor,x,revoked):
     return 200 if actor=="owner" and x==req["download"] and not revoked else 403

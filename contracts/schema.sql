@@ -13,6 +13,13 @@ CREATE UNIQUE INDEX root ON attempt(t,s,batch,item) WHERE parent IS NULL;
 CREATE TABLE review(t TEXT,s TEXT,id TEXT,output TEXT,kind TEXT CHECK(kind IN ('auto','human')),actor TEXT NOT NULL,ok INTEGER NOT NULL CHECK(ok IN (0,1)),PRIMARY KEY(t,s,id,kind),FOREIGN KEY(t,s,id,output) REFERENCES attempt(t,s,id,output)) WITHOUT ROWID;
 CREATE VIEW eligible AS SELECT r.* FROM revision r
 WHERE v=(SELECT max(v) FROM revision x WHERE (x.t,x.s,x.item)=(r.t,r.s,r.item))
+AND json_type(r.snapshot,'$.requiredSlots')='array'
+AND json_type(r.snapshot,'$.bindings')='array'
+AND json_array_length(r.snapshot,'$.bindings')=(SELECT count(*) FROM binding b
+ WHERE (b.t,b.s,b.item,b.v)=(r.t,r.s,r.item,r.v))
+AND NOT EXISTS(SELECT 1 FROM json_each(r.snapshot,'$.requiredSlots') slot
+ WHERE slot.type<>'text' OR NOT EXISTS(SELECT 1 FROM binding b
+ WHERE (b.t,b.s,b.item,b.v,b.slot)=(r.t,r.s,r.item,r.v,slot.value)))
 AND EXISTS(SELECT 1 FROM binding b WHERE (b.t,b.s,b.item,b.v)=(r.t,r.s,r.item,r.v))
 AND NOT EXISTS(SELECT 1 FROM rights g WHERE (g.t,g.s)=(r.t,r.s) AND
 (g.hash=r.source OR g.hash IN (SELECT asset FROM binding b WHERE (b.t,b.s,b.item,b.v)=(r.t,r.s,r.item,r.v)))
@@ -66,7 +73,10 @@ CREATE TRIGGER guard_revision_INSERT BEFORE INSERT ON revision
 WHEN NEW.v<>1+coalesce((SELECT max(v) FROM revision WHERE (t,s,item)=(NEW.t,NEW.s,NEW.item)),0)
 BEGIN SELECT RAISE(ABORT,'revision INSERT denied'); END;
 CREATE TRIGGER guard_binding_INSERT BEFORE INSERT ON binding
-WHEN EXISTS(SELECT 1 FROM confirmation WHERE (t,s,item,v)=(NEW.t,NEW.s,NEW.item,NEW.v))
+WHEN NOT EXISTS(SELECT 1 FROM revision r,json_each(r.snapshot,'$.bindings') j
+ WHERE (r.t,r.s,r.item,r.v)=(NEW.t,NEW.s,NEW.item,NEW.v)
+ AND json_extract(j.value,'$.slot')=NEW.slot AND json_extract(j.value,'$.assetHash')=NEW.asset)
+OR EXISTS(SELECT 1 FROM confirmation WHERE (t,s,item,v)=(NEW.t,NEW.s,NEW.item,NEW.v))
 BEGIN SELECT RAISE(ABORT,'binding INSERT denied'); END;
 CREATE TRIGGER guard_confirmation_INSERT BEFORE INSERT ON confirmation
 WHEN NOT EXISTS(SELECT 1 FROM eligible WHERE (t,s,item,v)=(NEW.t,NEW.s,NEW.item,NEW.v))
@@ -83,6 +93,8 @@ BEGIN SELECT RAISE(ABORT,'review INSERT denied'); END;
 CREATE TRIGGER guard_attempt_UPDATE BEFORE UPDATE ON attempt
 WHEN (NEW.t,NEW.s,NEW.id,NEW.batch,NEW.item,NEW.v,NEW.parent,NEW.trace)
 IS NOT (OLD.t,OLD.s,OLD.id,OLD.batch,OLD.item,OLD.v,OLD.parent,OLD.trace)
+OR (NEW.state='running' AND NOT EXISTS(SELECT 1 FROM eligible
+ WHERE (t,s,item,v)=(NEW.t,NEW.s,NEW.item,NEW.v)))
 OR NOT (
  (OLD.state='queued' AND NEW.state IN ('running','cancelled') AND NEW.output IS NULL)
  OR (OLD.state='running' AND NEW.state IN ('failed','cancelled') AND NEW.output IS NULL)

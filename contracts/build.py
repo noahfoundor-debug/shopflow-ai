@@ -59,6 +59,13 @@ upload["requestBody"]["content"]["multipart/form-data"]=payload
 op("recommend",dict(photos=["photo"],industry="火锅"),dict(matches=[
     dict(**source,reason="菜品匹配",original="/media/ad1",slots=[slot])]))
 op("preview",dict(item="i",expectedRevision=0,**snapshot),dict(**item,preview="/preview/i",sessionId="play1",original="/media/ad1"))
+preview=paths["/v1/preview"]["post"]
+preview["description"]="空绑定或缺必选仅可预览授权原片及缺项占位，补齐须新增版本并重新播放。"
+preview["requestBody"]["content"]["application/json"]["schema"]["properties"]["bindings"]["minItems"]=0
+result=preview["responses"]["200"]["content"]["application/json"]
+result["schema"]["properties"].update(missingSlots=dict(type="array",minItems=0,items=schema("slot")),confirmable=schema(True))
+result["schema"]["required"].extend(["missingSlots","confirmable"])
+result["example"].update(missingSlots=[],confirmable=True)
 op("playback",dict(**item,**source,sessionId="play1"),dict(playbackEvent="evt",expiresMs=2000000000000))
 op("confirm",dict(**item,**snapshot,playbackEvent="evt"),dict(confirmation="c"))
 op("batch",dict(items=[line]),dict(batch="b",lines=[row]))

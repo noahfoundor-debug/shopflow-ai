@@ -766,7 +766,9 @@
                     "revision",
                     "preview",
                     "sessionId",
-                    "original"
+                    "original",
+                    "missingSlots",
+                    "confirmable"
                   ],
                   "additionalProperties": false,
                   "properties": {
@@ -793,6 +795,17 @@
                     "original": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "missingSlots": {
+                      "type": "array",
+                      "minItems": 0,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "confirmable": {
+                      "type": "boolean"
                     }
                   }
                 },
@@ -802,7 +815,9 @@
                   "revision": 1,
                   "preview": "/preview/i",
                   "sessionId": "play1",
-                  "original": "/media/ad1"
+                  "original": "/media/ad1",
+                  "missingSlots": [],
+                  "confirmable": true
                 }
               }
             }
@@ -1066,7 +1081,7 @@
                   },
                   "bindings": {
                     "type": "array",
-                    "minItems": 1,
+                    "minItems": 0,
                     "items": {
                       "type": "object",
                       "required": [
@@ -1117,7 +1132,8 @@
               }
             }
           }
-        }
+        },
+        "description": "空绑定或缺必选仅可预览授权原片及缺项占位，补齐须新增版本并重新播放。"
       }
     },
     "/v1/playback": {

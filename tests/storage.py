@@ -23,7 +23,8 @@ assert request({"v":1})==request({"v":1})=="b" and request({"v":2})==409
 for s in "ABCDE":
     for h in ("src",s):
         q("insert into rights values('t',?,?,'proof',2000000000000,0)",(s,h))
-    q("insert into revision values('t',?,'i',1,'src','v','{}')",(s,))
+    snap=json.dumps(dict(requiredSlots=["photo"],bindings=[dict(slot="photo",assetHash=s)]))
+    q("insert into revision values('t',?,'i',1,'src','v',?)",(s,snap))
     q("insert into binding values('t',?,'i',1,'photo',?)",(s,s))
     q("insert into confirmation values('t',?,'i',1,'user','play')",(s,))
     q("insert into attempt values('t',?,'a','b','i',1,null,'queued',null,'tr')",(s,))
@@ -68,3 +69,22 @@ db.commit()
 assert q("select s from attempt where state='delivered'").fetchall()==[("D",)]
 assert not q("pragma foreign_key_check").fetchall()
 print("SQL OK: immutable, retries, current version, rights, dual review, delivery, replay")
+for v,slots in enumerate([[],["photo"],["photo","logo"]],1):
+    snapshot=json.dumps(dict(requiredSlots=["photo","logo"],
+                             bindings=[dict(slot=k,assetHash="B") for k in slots]))
+    q("insert into revision values('t','B','preview',?,'src','v',?)",(v,snapshot))
+    for k in slots:
+        q("insert into binding values('t','B','preview',?,?,'B')",(v,k))
+    sign=f"insert into confirmation values('t','B','preview',{v},'owner','play{v}')"
+    enqueue=f"insert into attempt values('t','B','new','batch','preview',{v},null,'queued',null,'trace')"
+    if v<3:
+        denied("insert into binding values('t','B','preview',%d,'logo','B')"%v)
+        denied(sign)
+        denied(enqueue)
+    else:
+        q(sign)
+        q(enqueue)
+q("update attempt set state='running' where id='new'")
+q("insert into revision values('t','B','i',2,'src','v','{}')")
+denied("update attempt set state='running' where id='r'")
+print("empty and partial preview, completed revision and execution gate OK")
