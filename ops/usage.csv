@@ -1,2 +1,4 @@
-domain,event,unit,qty,measurement,cny,billing,source
-开发,task_883f782aa947,AI额度,,未知,,未知,本次会话无账单
+domain,tenant,store,stage,charge,attempt,unit,qty,measurement,cny,billing,source
+开发,internal,team,init,AI,task_883f782aa947,AI额度,,未知,,未知,初始化无账单
+开发,internal,team,audit,AI,review1,AI额度,,未知,,未知,独立审查无账单
+开发,internal,team,rework,AI,task_0e2f393d4584,AI额度,,未知,,未知,返工无账单

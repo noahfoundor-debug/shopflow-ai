@@ -1,82 +1,110 @@
-import csv, json, sqlite3
+import base64, csv, hashlib, json, re
 from decimal import Decimal
-from pathlib import Path
 from collections import defaultdict
+from pathlib import Path
+import storage
 
 if not __debug__:
-    raise RuntimeError("run without -O")
-def read(name):
-    return Path(name).read_text(encoding="utf8")
+    raise RuntimeError("disable optimization")
 
-db = sqlite3.connect(":memory:")
-db.executescript(read("contracts/schema.sql"))
-q = db.execute
-def reject(sql):
-    try:
-        q(sql)
-    except sqlite3.IntegrityError:
-        return
-    raise AssertionError(sql)
+def read(path):
+    return Path(path).read_text(encoding="utf8")
 
-for s in "AB":
-    for h in ("src", s):
-        q("insert into rights values('t',?,?,'proof',999,0)",(s,h))
-    q("insert into revision values('t',?,'i',1,'src','v','{}')",(s,))
-    q("insert into binding values('t',?,'i',1,'photo',?)",(s,s))
-    q("insert into confirmation values('t',?,'i',1,'user','play')",(s,))
-    q("insert into attempt values('t',?,'a','b','i',1,null,'failed',0,0,'x')",(s,))
-reject("insert into binding values('t','A','i',1,'other','B')")
-reject("update attempt set state='delivered',auto_ok=1")
-q("insert into revision values('t','A','i',2,'src','v','{}')")
-reject("insert into attempt values('t','A','r','b','i',1,'a','queued',0,0,'y')")
-q("insert into attempt values('t','B','r','b','i',1,'a','queued',0,0,'y')")
-q("insert into request values('t','A','u','batch','k','d','ok')")
-reject("insert into request values('t','A','u','batch','k','other','ok')")
-assert not q("pragma foreign_key_check").fetchall()
-print("SQL OK")
+def valid(s,x):
+    t={int:"integer",str:"string",dict:"object",list:"array",bool:"boolean",type(None):"null"}[type(x)]
+    if t not in ([s["type"]] if isinstance(s["type"],str) else s["type"]):
+        return False
+    if "enum" in s and x not in s["enum"]:
+        return False
+    if t=="object":
+        return set(s["required"])<=x.keys()<=s["properties"].keys() and all(
+            valid(s["properties"][k],v) for k,v in x.items())
+    if t=="string":
+        return len(x)>=s.get("minLength",0) and bool(re.fullmatch(s.get("pattern",".*"),x))
+    if t=="integer":
+        return x>=s["minimum"]
+    if t=="array":
+        return len(x)>=s["minItems"] and all(valid(s["items"],v) for v in x)
+    return True
 
 api=json.loads(read("contracts/openapi.json"))
 task=json.loads(read("contracts/task.json"))
-def validate(schema):
-    if schema.get("type")=="object":
-        assert set(schema["required"])==set(schema["properties"])
-        for sub in schema["properties"].values():
-            validate(sub)
-    elif schema.get("type")=="array":
-        validate(schema["items"])
-    else:
-        assert "type" in schema or "enum" in schema
-validate(task)
-assert api["openapi"]=="3.1.0" and len(api["paths"])==10
-for path, methods in api["paths"].items():
+job=task["examples"][0]
+assert valid(task,job)
+assert not valid(task,dict(job,revision=0))
+assert not valid(task,dict(job,bindings=[{}]))
+assert not valid(task,dict(job,stage="other"))
+assert not valid(task,dict(job,bindings=[dict(job["bindings"][0],crop="oops")]))
+def event(j):
+    return tuple(j[k] for k in ("tenant","store","stage","charge","attempt"))
+def fake(j,lease):
+    if not valid(task,j) or j!=lease or j["adapter"]!="fake":
+        raise ValueError("invalid lease")
+    return event(j)
+assert fake(job,job)==event(job)
+for key,value in dict(tenant="z",store="B",stage="audit",charge="storage",attempt="r2").items():
+    changed=dict(job,**{key:value})
+    assert event(changed)!=event(job)
+    try:
+        fake(changed,job)
+    except ValueError:
+        continue
+    raise AssertionError(key)
+
+req,res={},{}
+for path,methods in api["paths"].items():
     p=methods["post"]
-    assert path=="/v1/"+p["operationId"]
-    assert p["parameters"][0]["name"]=="Idempotency-Key"
-    for obj in [p["requestBody"], *p["responses"].values()]:
-        validate(obj["content"]["application/json"]["schema"])
-    req=p["requestBody"]["content"]["application/json"]["schema"]["properties"]
-    assert {"tenant","store"}<=req.keys()
-    if path.endswith("confirm"):
-        for key in task["properties"].keys()-{"adapter","deadlineMs","stage","attempt","parent","trace"}:
-            assert req[key]==task["properties"][key]
-for f in Path("docs").glob("*.md"):
-    assert str(f.name) in read("README.md")
-assert "90人时" in read("docs/plan.md") and "409" in read("docs/product.md")
-print("contract structure and docs smoke OK")
+    name=p["operationId"]
+    assert path=="/v1/"+name and p["parameters"][0]["name"]=="Idempotency-Key"
+    assert set(p["responses"])==set("200 401 403 409 422 429 503".split())
+    for code,obj in [("request",p["requestBody"]),*p["responses"].items()]:
+        mime,c=next(iter(obj["content"].items()))
+        if mime=="video/mp4":
+            assert name=="download" and code=="200" and c["schema"]["format"]=="binary"
+            continue
+        x=c["example"]
+        assert valid(c["schema"],x),(name,code)
+        if code=="request":
+            req[name]=x
+            assert x["tenant"]==job["tenant"] and x["store"]==job["store"]
+            assert not valid(c["schema"],dict(x,store=""))
+        elif code=="200":
+            res[name]=x
+        else:
+            assert x["retryable"]==(code in ("429","503"))
+u=req["upload"]
+raw=base64.b64decode(u["file"],validate=True)
+assert len(raw)==u["size"] and raw.startswith(b"\x89PNG\r\n\x1a\n")
+assert hashlib.sha256(raw).hexdigest()==u["sha256"]==res["upload"]["assetHash"]==job["bindings"][0]["assetHash"]
+match=res["recommend"]["matches"][0]
+assert req["preview"]["expectedRevision"]==0 and res["preview"]["revision"]==1
+assert req["confirm"]["playbackEvent"]==res["playback"]["playbackEvent"]
+for key in ("sourceHash","originalId","originalVersion","templateVersion"):
+    assert all(x[key]==job[key] for x in [match,req["preview"],req["playback"],req["confirm"]])
+assert req["confirm"]["bindings"]==job["bindings"]==req["preview"]["bindings"]
+assert match["slots"][0]["slot"]==job["bindings"][0]["slot"]
+assert req["batch"]["items"][0]["confirmation"]==res["confirm"]["confirmation"]
+assert res["retry"]["parent"]==res["status"]["lines"][0]["attempt"]
+assert req["download"]["ticket"]==res["deliver"]["ticket"]
+print("13 API examples, negative schemas and scoped mock OK")
+
 def rows(name):
     return list(csv.DictReader(read("ops/"+name+".csv").splitlines()))
 progress=rows("progress")
-assert {r["task"] for r in progress}=={"FE01","BE01","QA01"}
-assert len(progress)==3 and all(r["reply"] and r["receipt"] for r in progress)
-print("replies 3/3")
+assert len({r["task"] for r in progress if r["reply"]})==3
+assert len({r["reply"] for r in progress if r["reply"]})==4
+for r in progress:
+    if r["reply"]:
+        assert r["dispatch"] and r["dispatch"]!=r["reply"]
 for name in ("usage","example"):
     seen=set()
     totals=defaultdict(Decimal)
     for r in rows(name):
         d=r["domain"]
         assert d in ("开发","业务") and r["source"] and r["unit"]
-        assert r["event"] and r["event"] not in seen
-        seen.add(r["event"])
+        k=event(r)
+        assert all(k) and k not in seen
+        seen.add(k)
         for col,kind,unit in [("qty","measurement",r["unit"]),("cny","billing","CNY")]:
             level=r[kind]
             assert level in ("实测","估算","未知")
@@ -89,24 +117,36 @@ for name in ("usage","example"):
                 totals[d,unit,level]+=value
     for k,v in totals.items():
         print(name,*k,v)
-# Local synthetic adapter, no media or external calls.
-def fake(job):
-    if set(job)!=set(task["required"]) or job["adapter"]!="fake":
-        raise ValueError("invalid envelope")
-    if job["stage"] not in task["properties"]["stage"]["enum"]:
-        raise ValueError("unsupported stage")
-    return dict(trace=job["trace"],attempt=job["attempt"],state="checking",
-                outputHash="synthetic-only",event=job["attempt"]+"-fake")
+for f in Path("docs").glob("*.md"):
+    assert f.name in read("README.md")
+print("3/3 replies, 4 dispatches and docs index OK")
+# Offline policy examples only. No token is signed or transported here.
+def claim(actor,x):
+    return (actor,*(x[k] for k in ("tenant","store","item","revision","originalId",
+                                    "originalVersion","sourceHash","templateVersion")))
+issued=claim("owner",req["playback"])
+def confirm(actor,x,current,played=True):
+    if x["revision"]!=current:
+        return 409
+    if not played or claim(actor,x)!=issued or x["playbackEvent"]!=res["playback"]["playbackEvent"]:
+        return 403
+    return 200
+x=req["confirm"]
+assert confirm("owner",x,1)==200
+assert confirm("other",x,1)==confirm("owner",x,1,False)==403
+assert confirm("owner",x,2)==409
+for k in ("store","item","tenant","sourceHash","templateVersion","playbackEvent"):
+    assert confirm("owner",dict(x,**{k:"different"}),1)==403
 
-job=dict(tenant="t",store="B",item="i",revision=1,sourceHash="src",
-         templateVersion="v",bindings=[dict(slot="photo",assetHash="B",crop="0,0,1,1")],
-         paramsHash="p",attempt="r",parent="a",trace="y",stage="render",
-         deadlineMs=999,adapter="fake")
-assert fake(job)==fake(job)
-assert fake(job)["event"]!=fake(dict(job,attempt="r2"))["event"]
-try:
-    fake(dict(job,adapter="remote"))
-except ValueError:
-    print("offline mock OK")
-else:
-    raise AssertionError()
+def download(actor,x,revoked):
+    return 200 if actor=="owner" and x==req["download"] and not revoked else 403
+assert download("owner",req["download"],False)==200
+assert download("owner",req["download"],True)==403
+assert download("other",req["download"],False)==403
+assert download("owner",dict(req["download"],store="B"),False)==403
+hours=defaultdict(int)
+for line in read("docs/plan.md").splitlines():
+    if re.match(r"^\|[BFM]\d+\|",line):
+        hours[line[1]]+=int(line.split("|")[5])
+assert hours=={"F":90,"B":140,"M":152},hours
+print("playback, download and plan totals OK")

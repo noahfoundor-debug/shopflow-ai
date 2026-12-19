@@ -7,3 +7,5 @@
 - docs/data.md 数据与接口，contracts 下 schema.sql、openapi.json、task.json
 - docs/plan.md 排期与协作，ops/README.md 记账
 - apps/web、services/api、workers 为实现边界。
+
+python -B contracts/build.py 重生成契约。检查仅覆盖示例使用的结构、类型、枚举、正则、最小值与部分跨接口关联，不含完整规范验证、真实 HTTP、鉴权及媒体处理。

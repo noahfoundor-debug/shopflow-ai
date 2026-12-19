@@ -1,4 +1,4 @@
-domain,event,unit,qty,measurement,cny,billing,source
-业务,attempt1,秒,10,实测,2,估算,模拟计时乘假设0.2元每秒
-业务,attempt2,秒,5,实测,1,实测,模拟独立重试账单
-开发,session1,token,120,估算,,未知,模拟估算
+domain,tenant,store,stage,charge,attempt,unit,qty,measurement,cny,billing,source
+业务,t,A,render,compute,a,秒,10,实测,2,估算,模拟计时乘假设0.2元每秒
+业务,t,A,render,compute,r,秒,5,实测,1,实测,模拟独立重试账单
+开发,internal,team,init,AI,s1,token,120,估算,,未知,模拟估算

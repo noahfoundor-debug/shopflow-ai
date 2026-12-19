@@ -1,4 +1,8 @@
-task,receipt,reply,review
-FE01,msg_ee7150ebdfff,msg_cb389ad02bc9,页面修订设计通过未验代码
-BE01,msg_2744a551067f,msg_2744a551067f,数据任务契约部分采纳已整合待复审
-QA01,msg_024ba9291833,msg_024ba9291833,许可成本建议已收待核
+task,dispatch,reply,status
+FE01,msg_ee7150ebdfff,msg_62a0a78c0662,初稿退修
+FE01,msg_cb389ad02bc9,msg_3639dac43aae,修订设计通过未验代码
+BE01,msg_2744a551067f,msg_1293e953820b,部分采纳待复测
+QA01,msg_024ba9291833,msg_ee45349f1fc9,建议已收商用待核
+INIT,,,6f1b4fc已提交
+AUDIT,,,首轮发现绕过退修
+REWORK,,,本轮待独立复测

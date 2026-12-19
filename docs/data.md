@@ -1,5 +1,11 @@
-# 数据与协议
-contracts/schema.sql 为 SQLite 原型核心。t/s 是 tenant/store，全部查询从登录成员权限派生并与请求比对。rights 以内容摘要关联授权证据引用及 UTC 毫秒期限。revision 按方案项追加，最大 v 当前，snapshot 存完整规范化 JSON（原广告摘要、不可变模板版本含音轨、bindings 和参数），binding 展开素材外键。confirmation 的标识编码店域、item、v，play 指向播放审计事件。attempt 按 batch 分组，parent 限同项。audit 追加脱敏操作，trace 串联成本与日志。媒体加密分店，暂拟交付后30天清理，撤权立即冻结并按约删除，保留最少审计，备份恢复后重验撤销。
-OpenAPI 3.1 见 contracts/openapi.json。POST JSON UTF-8，时间段左闭右开，crop 为归一化 x,y,w,h 逗号分隔。preview 按预期 revision 创建新快照（首版1，后续比较当前再递增），confirm 比对全量快照与本人播放事件。BEGIN IMMEDIATE 内按 request 主键查规范化请求摘要，同体回放原响应，异体409，写状态与响应一起提交。status 每次轮询用新键。无匹配返回422 NO_MATCH。401重登、403拒绝、409刷新、422修正，429/503按Retry-After同键重发。
-服务层必须验证凭证范围、所有必选绑定、时间区间、审核角色分离及状态迁移。入库、整批事务、重试、交付和下载逐个重查原片与素材授权及版本，过期整批拒绝。改版冻结旧交付。快照表只许追加。SQL 不含成员、模板目录及账务系统，后续迁移补齐。
-渲染与审核输入 contracts/task.json，deadlineMs 绝对截止。queued → running → checking → review → approved → delivered；失败 failed、审核拒绝 blocked、取消 cancelled。按租约原子领取，心跳过期先核输出再重派。回调按 tenant/store/attempt/trace 校验租约，返回 state、outputHash 或 errorCode、计量事件ID，重复或晚到忽略。仅瞬时错误退避2/4秒最多两次，每次新attempt指向父项，人工retry只针对失败条。取消先标记再停子进程清临时文件。
+# 数据与协议 0.2
+contracts/build.py 生成 openapi.json 与 task.json。每操作有鉴权、幂等头、请求和各响应示例，下载成功为二进制流。样例 ID 与摘要用短代号，上传 SHA256 为实际值。上传示例 file 在文档中用 base64 展示，客户端解码为 multipart 文件字节；其余字段是同名表单项。1像素 PNG 仅验传输。其余请求 POST UTF-8 JSON，时间 UTC 毫秒。
+## 顺序与服务责任
+- 登录成员派生 tenant/store，对照请求与对象归属，不信客户端传值。upload 在私有临时目录限流写入，超20MiB、大小或SHA256不符、非JPEG/PNG、解码失败或超4000万像素返回422并清临时文件。校验商用凭证、用途、人物同意和期限，去定位并对净化文件重新摘要，按店域与摘要原子落盘，登记 rights 和媒体元数据，失败清孤儿。样例净化前后相同。预览前另查清晰度。
+- recommend 的 photos 引用本店摘要。服务端校验候选类型、有效期与左闭右开时间段，缺项时 candidates 可为空，返回原因。preview 新增模板用新 item 和 expectedRevision=0，首次写1；换模板或改裁剪用原 item 和当前版本，比较成功才加一。拒绝漏必选、重复槽、越界裁剪（归一化 x,y,w,h），以服务端模板和规范化参数重算摘要。revision.snapshot 存完整快照与音轨授权引用，binding 同事务展开，确认前比对两者。
+- playback 用服务端播放会话核本人完整播放与当前项、原视频ID/版本/摘要、模板版本。签发随机单次凭证，存摘要绑定用户、店域、项、版本、快照和五分钟期限。confirm 原子核销并留审计，冒用403、过期或变更409。同键回放不再核销。
+- batch 整体复核确认数组，禁止同项重复，稳定 lineId 由店域、batch、item 唯一映射，status 每次新键轮询。retry 必须指向失败末次，返回新 attempt 与 parent；临时错误最多退避2/4秒两次。cancel 示例为排队分支。租约领取、心跳续期、超时核产物后再派；回调核完整任务与租约，回传 trace、attempt、outputHash 或 errorCode、计量键，晚到忽略。
+- queued → running → checking → delivered。运行可 failed，审核可 blocked，非终态可 cancelled。checking 内先机器再独立人工，review 由角色决定 kind，成片摘要相同且两审通过才放行。deliver 用 BEGIN IMMEDIATE 复查当前版本、全链授权和输出文件摘要，写 delivered 和审计后发一次性短票。download 每次重验登录、店域、票据、有效版本、双审及权利再流式发送 MP4；revoke 同事务冻结引用与票据，中断活动流。禁止直接公开路径。
+- 所有写请求在同一事务按 request 的店域、actor、op、键比较规范化摘要，同体回放，异体409；敏感票据回放仍鉴权、验撤销。401重登、403拒绝、409刷新、422修正或无匹配，429/503按 Retry-After 同键退避。
+## 原型边界
+SQLite 每连接开启 foreign_keys 和 recursive_triggers，禁止客户端直接写库。t/s 对应 tenant/store。eligible 仅检查当前版本、绑定存在及原片和绑定权利。rights 按摘要撤销，失效后重新授权需另做证据版本迁移。review 的两种身份需服务端可信认证。原型未实现成员、播放凭证、票据、媒体存储、模板目录、快照语义比对、审计写入及账务事务。库文件管理者及关闭约束不在防护范围。私有媒体加密，交付后暂拟30天清理，撤权立即冻结再按约删除，备份恢复重验。
