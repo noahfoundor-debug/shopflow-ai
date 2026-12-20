@@ -15,7 +15,7 @@ import { mountSyntheticVideoPlaceholder, syntheticCoverDataUrl } from "./placeho
 import { captureContext, matchesSnapshot, matchesConfirmation, recoverRevision } from "./slots.js";
 import { normalizeCrop, sha256Text, canonicalJson, computeParamsHash, sha256Bytes } from "./sha256.js";
 import {
-  configureCatalog, catalog, genericDemo, industries, shopTypes, noTemplates, categoriesFor, acceptsSlot, shopIndustry, industryError,
+  declaredCategories, templateHint, configureCatalog, catalog, genericDemo, industries, shopTypes, noTemplates, categoriesFor, acceptsSlot, shopIndustry, industryError,
   buildParams,
   defaultBindingsForMatch,
   evaluateConfirmGate,
@@ -54,6 +54,7 @@ const state = {
   shop: null,
   correcting:null,
   catalogReady:false,
+  declarations:[],
   generic:false,
   library:[],
   shopLoading: false,
@@ -270,16 +271,21 @@ function renderIndustry(category) {
   document.querySelector(".brand p").textContent = name+"建档 · 照片校验 · 模板推荐 · 原片确认";
   $("shopHeading").textContent = "1. "+name+"建档";
   $("shopName").placeholder = config ? "例如："+config.example : "请输入门店名称";
-  $("slotHint").textContent = config?.hint || (category ? noTemplates : "先选择行业，查看素材建议");
+  const declared = declaredCategories(state.declarations,category);
+  $("slotHint").textContent = declared.length
+    ? config.guide+"。可上传："+declared.map(c=>c.label).join("、")
+    : config?.hint || (category ? noTemplates : "先选择行业，查看素材建议");
   $("sellingHint").textContent = config?.selling || (category ? noTemplates : "按所选行业匹配模板");
-  $("rightsText").textContent = config?.rights || noTemplates;
-  $("reviewHint").textContent = config?.review || noTemplates;
+  $("rightsText").textContent = config?.rights || templateHint(category,0);
+  $("reviewHint").textContent = config?.review || templateHint(category,0);
   $("photoFile").disabled = $("rightsConfirm").disabled = !config?.active;
   $("studioHeading").textContent = "4. "+name+"原片预览、槽位换选与确认";
   const select = $("photoCategory");
-  if (select.dataset.industry!==category) {
-    select.dataset.industry = category;
-    select.replaceChildren(...categoriesFor(category).map(c=>new Option(c.label+"（"+c.id+"）",c.id)));
+  const options = declared.length ? declared : categoriesFor(category);
+  const key = JSON.stringify([category,options]);
+  if (select.dataset.industry!==key) {
+    select.dataset.industry = key;
+    select.replaceChildren(...options.map(c=>new Option(c.label+"（"+c.id+"）",c.id)));
   }
 }
 
@@ -399,7 +405,7 @@ function renderPhotos() {
   if (state.photos.length === 0 && state.uploads.length === 0) {
     const empty = document.createElement("p");
     empty.className = "muted small";
-    empty.textContent = industries.get($("shopCategory").value)?.empty || noTemplates;
+    empty.textContent = state.shop ? (state.declarations.length ? templateHint(state.shop.category,state.declarations.length) : industries.get(state.shop.category)?.empty || noTemplates) : "建档后可添加已授权素材";
     list.append(empty);
     return;
   }
@@ -495,7 +501,7 @@ function renderRecommendations() {
 
   if (!state.shop) {
     status.hidden = false;
-    status.textContent = "请先完成门店建档。";
+    status.textContent = $("shopCategory").value ? "请先完成门店建档。" : templateHint("",0);
     return;
   }
   if (state.recommendLoading) {
@@ -505,11 +511,12 @@ function renderRecommendations() {
   }
   if (state.recommendation?.videoNote) {
     status.hidden = false;
-    status.textContent = state.recommendation.videoNote;
+    status.textContent = state.recommendation.videoNote.replaceAll("缺少原片","请补充照片");
   } else {
     status.hidden = true;
   }
   for (const hint of state.recommendation?.missingHints || []) {
+    if (hint.kind==="no_photos" || hint.kind==="photo_count") continue;
     const li = document.createElement("li");
     li.textContent = hint.message;
     hints.append(li);
@@ -522,7 +529,7 @@ function renderRecommendations() {
   if (matches.length === 0) {
     const empty = document.createElement("p");
     empty.className = "muted small";
-    empty.textContent = noTemplates+"。可先上传本店已授权素材。";
+    empty.textContent = isMockMode ? noTemplates+"。可先上传本店已授权素材。" : templateHint(state.shop.category,0);
     grid.append(empty);
     return;
   }
@@ -546,7 +553,7 @@ function renderRecommendations() {
     body.className = "template-body";
     const title = document.createElement("div");
     title.className = "template-title";
-    title.textContent = `#${match.rank} ${match.title}`;
+    title.textContent = `#${match.rank} ${match.title}` + (match.declaration?.category==="generic" ? " · 通用模板" : "");
     const sub = document.createElement("div");
     sub.className = "muted small";
     sub.textContent = [
@@ -609,7 +616,7 @@ function renderRecommendations() {
       }
       body.append(ul);
     }
-    const extraHints = match.missingHints.filter((hint) => hint.kind !== "slot");
+    const extraHints = match.missingHints.filter((hint) => !["slot","no_photos","photo_count"].includes(hint.kind));
     if (evaluation.optionalMissing.length > 0 || extraHints.length > 0) {
       const ul = document.createElement("ul");
       ul.className = "reason-list is-optional";
@@ -1170,6 +1177,7 @@ function resetWorkspace() {
   releaseObjectUrls();
   state.photos = [];
   state.library = [];
+  state.declarations = [];
   state.generic = false;
   state.uploads = [];
   state.recommendation = null;
@@ -1204,11 +1212,21 @@ async function refreshShopData({ refreshPreview = false } = {}) {
   const seq = ++recommendSeq;
   state.recommendLoading = true;
   renderRecommendations();
-  const [photosResult, recResult] = await Promise.allSettled([
+  const [photosResult, recResult, templatesResult] = await Promise.allSettled([
     api.listShopPhotos(state.shop.id),
     api.getShopRecommendations(state.shop.id,{generic:state.generic}),
+    isMockMode ? [] : api.getTemplates(state.shop.id),
   ]);
   if (seq !== recommendSeq) return;
+  if (templatesResult.status==="rejected") {
+    invalidateStudio();
+    state.recommendation = null;
+    state.recommendLoading = false;
+    renderAll();
+    showAlert("global",templatesResult.reason,refreshShopData);
+    return;
+  }
+  state.declarations = templatesResult.value;
   if (photosResult.status === "fulfilled") {
     const list = photosResult.value.data;
     const category = state.shop.category;
@@ -1220,7 +1238,7 @@ async function refreshShopData({ refreshPreview = false } = {}) {
       return;
     }
     state.library = list.photos;
-    state.photos = list.photos.filter(p=>!p.referenceOnly && (!p.industry || p.industry===category) && acceptsSlot(category,p.slot));
+    state.photos = list.photos.filter(p=>!p.referenceOnly && (!p.industry || p.industry===category) && validUploadSlot(category,p.slot));
     state.photosVideoNote = photosResult.value.data.videoNote;
     state.shop = { ...state.shop, photoCount: state.photos.length };
   } else {
@@ -1247,6 +1265,14 @@ async function refreshShopData({ refreshPreview = false } = {}) {
       const category = shopIndustry(state.shop,rec.category);
       if (rec.shopId && rec.shopId!==state.shop.id) throw Error("推荐门店不匹配");
       for (const match of rec.matches) {
+        if (!isMockMode) {
+          match.declaration = state.declarations.find(t=>t.template_version===match.templateVersion);
+          if (!match.declaration) throw Error("推荐模板未列入本店声明");
+          for (const slot of match.slots) {
+            slot.declared = true;
+            slot.label ||= match.declaration.slots.find(s=>s.slot===slot.slot)?.label;
+          }
+        }
         const error = industryError(match,category);
         if (error) throw Error(error);
       }
@@ -1357,7 +1383,7 @@ async function handleCreateShop(event) {
   try {
     const category = $("shopCategory").value;
     const { data, status } = state.correcting
-      ? await api.correctMockShop(state.correcting.id,category)
+      ? await api.correctShop(state.correcting.id,category)
       : await api.createShop({ name, category, identity:state.catalogReady });
     if (requestShop !== shopSeq) return;
     shopIndustry(data,category);
@@ -1398,9 +1424,14 @@ async function handleFileSelect() {
   renderPrecheck();
 }
 
+function validUploadSlot(category,slot) {
+  const options = declaredCategories(state.declarations,category);
+  return options.length ? options.some(c=>c.id===slot || c.id===getCategory(slot).id && c.id!=="general") : acceptsSlot(category,slot);
+}
+
 async function uploadNewPhoto({ file, slot, width = 0, height = 0, sha256, idempotencyKey, slotToBind = "" }) {
   if (!state.shop) return null;
-  if (!acceptsSlot(state.shop.category,slot)) {
+  if (!validUploadSlot(state.shop.category,slot)) {
     showAlert("global",Error("素材槽位与门店行业不匹配"));
     return null;
   }
@@ -1880,10 +1911,6 @@ function bindEvents() {
   $("shopForm").addEventListener("submit", handleCreateShop);
   $("reloadShopButton").addEventListener("click", () => state.shop && loadShop(state.shop.id, { restoring: true }));
   $("correctCategory").onclick = ()=>{
-    if (!isMockMode) {
-      showAlert("global",Error("真实接口尚未开放行业纠正，原档案与素材已保留。"));
-      return;
-    }
     state.correcting = state.shop;
     $("shopName").value = state.shop.name;
     store.saveDraft(shopKey(),{});
@@ -2029,12 +2056,20 @@ async function init() {
   $("settingDevUser").value = settings.devUser;
   $("settingTenant").value = settings.tenant;
   $("settingToken").value = settings.token;
+  $("shopSubmit").disabled = true;
+  $("photoFile").disabled = true;
+  $("shopCategory").replaceChildren();
   try {
     const {data} = await api.getCatalog();
     configureCatalog(data);
     state.catalogReady = true;
+    showAlert("global",null);
   } catch (error) {
-    showAlert("global",Error("行业目录接口不可用，当前使用本地目录快照，建档须以后端支持为准。"+error.message));
+    $("shopSubmit").disabled = true;
+    $("shopCategory").replaceChildren();
+    $("industryGroup").replaceChildren();
+    showAlert("global",Error("行业目录服务不可用，请重试。"+error.message),init);
+    return;
   }
   bindEvents();
   renderAll();
