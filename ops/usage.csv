@@ -13,3 +13,5 @@ domain,tenant,store,stage,charge,attempt,unit,qty,measurement,cny,billing,source
 开发,internal,team,phase2,compute,ctx_a736e1c7c1b7,秒,3.377,实测,,未知,INT06本地workers.test_render两项总耗时
 开发,internal,team,phase2,AI,ctx_82d6074092bf,AI额度,,未知,,未知,INT07无账单
 开发,internal,team,phase2,compute,ctx_82d6074092bf,秒,67.770,实测,,未知,INT07后端4e28e22渲染队列单测耗时
+开发,internal,team,phase2,AI,ctx_95fe3816ec13,AI额度,,未知,,未知,INT08无账单
+开发,internal,team,phase2,AI,ctx_7f48b5fa66df,AI额度,,未知,,未知,INT08本地复验无付费

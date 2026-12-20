@@ -16,3 +16,5 @@ INT03,ctx_14bb6459290b,,用户确认无可复用旧版。独立开发。集成�
 INT04,ctx_8c35cf556a8e,msg_3c306d253415,总工冻结批次规则。契约组维护生成与离线测试。联调待验见 docs/phase2/batch.md
 INT06,ctx_a736e1c7c1b7,,本地审核取件契约和独立渲染已验证。真实队列待联调见 docs/phase2/result.md
 INT07,ctx_82d6074092bf,,独立 HTTP 双审与取件通过。工作台提交 409 待修复。见 docs/phase2/portrait-trial.md
+INT08,ctx_95fe3816ec13,,工作台原请求整批提交200。真实队列和独立HTTP交付通过。独立审片页面待验
+INT08,ctx_7f48b5fa66df,,87b6a98 单测25通过。Chrome确认回读缺confirmation阻断入批。HTTP双片交付撤权通过。

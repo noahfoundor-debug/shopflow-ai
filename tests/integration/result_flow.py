@@ -108,11 +108,19 @@ def select_inputs(f, args):
         required = [s for s in match["slots"] if s["required"]]
         assert [s["slot"] for s in required] == slots
         assert all(hashes[s["slot"]] in s["candidates"] for s in required)
-        bindings, _ = f.profiles[name]
+        bindings, expected_public = f.profiles[name]
         assert bindings == api.bindings_for(hashes, slots, crop="0.1,0.1,0.8,0.8")
         req = api.preview_payload(f.shop, item=name, original_id=match["originalId"],
             source_hash=match["sourceHash"], template_version=match["templateVersion"], bindings=bindings)
         req["paramsHash"] = public_hash(req)
+        assert req["paramsHash"] == expected_public
+        with closing(sqlite3.connect(f.cfg.db_path.as_uri()+"?mode=ro",uri=True)) as db:
+            private = db.execute("SELECT preview_digest FROM synthetic_profiles WHERE shop_id=? AND template=?",
+                                 (f.shop["id"],name+"@1")).fetchone()[0]
+        assert private != expected_public
+        assert f.post("preview",dict(req,paramsHash=private),409).json()["code"]=="STALE_CONFIRMATION"
+        f.post("preview",dict(req,renderDigest=private),422)
+        print("PASS rejected private digest",name)
         pv = f.post("preview", req).json()
         assert pv["confirmable"] and pv["original"].startswith("/v1/playback/media/")
         ranges = verify(source, f"http://127.0.0.1:{f.client.port}"+pv["original"])
@@ -148,6 +156,7 @@ def select_inputs(f, args):
 
 
 def execute(f, batch):
+    f.query = dict(f.scope,batch=batch["batch"])
     for _ in templates:
         subprocess.run([sys.executable,"-B",str(root/"workers/batch_worker.py"),"--once",
                         "--synthetic","--data-dir",str(f.tmpdir),"--preview-dir",str(f.preview_dir)],
@@ -167,6 +176,7 @@ def execute(f, batch):
                    JOIN render_results USING(attempt) JOIN render_inputs USING(lineId)
                    WHERE attempt=?""",(line["attempt"],)).fetchone()
             name = json.loads(job)["template"].split("@")[0]
+            line["templateName"] = name
             assert name in templates and name not in seen
             seen.add(name)
             assert all(b["crop"]=="0.1,0.1,0.8,0.8" for b in json.loads(job)["slots"].values())
@@ -198,10 +208,12 @@ def movie(path, raw, expected_hash, duration):
 def delivery(f, lines, asset):
     reviewer = {"X-Dev-User":"inspector","X-Dev-Tenant":f.scope["tenant"]}
     client = f.client
+    inspector = api.HttpClient(client.port)
 
     def result(attempt, auth):
         url = result_path.format(store=f.scope["store"],attempt=attempt)
-        response = client.raw_request("GET",url,headers=auth)
+        session = inspector if auth is reviewer else client
+        response = session.raw_request("GET",url,headers=auth)
         if response.status in (404,501):
             pending("result route unavailable")
         data = checked(response).json()
@@ -211,7 +223,8 @@ def delivery(f, lines, asset):
         return data
 
     def post(op, body, auth, key=None):
-        return api.post_json(client,"/v1/"+op,dict(f.scope,**body),auth,key or uuid4().hex)
+        session = inspector if auth is reviewer else client
+        return api.post_json(session,"/v1/"+op,dict(f.scope,**body),auth,key or uuid4().hex)
 
     tickets = []
     for line in lines:
@@ -221,17 +234,27 @@ def delivery(f, lines, asset):
         assert not before["canDownload"] and before["previewUrl"] is None
         assert before["autoReview"]=="passed" and before["humanReview"]=="pending"
         checked(post("deliver",identity,f.auth),409)
-        view = result(attempt,reviewer)
+        locator = {"store":f.scope["store"],"attempt":attempt}
+        url = result_path.format(**locator)
+        checked(inspector.raw_request("GET",url),401)
+        checked(client.raw_request("GET",url,headers=dict(reviewer,**{"X-Dev-User":"outsider"})),403)
+        view = result(locator["attempt"],reviewer)
         digest = view["outputHash"]
         preview = view["previewUrl"]
         assert digest and preview and preview.startswith("/") and not preview.startswith("//")
-        clip = checked(client.raw_request("GET",preview,headers=reviewer))
+        checked(client.raw_request("GET",preview,headers=f.auth),403)
+        clip = checked(inspector.raw_request("GET",preview,headers=reviewer))
         assert sha256(clip.body).hexdigest()==digest
         review = dict(identity,outputHash=digest,passed=True,reason="OK")
         checked(post("review",review,f.auth),403)
         checked(post("review",dict(review,outputHash="0"*64),reviewer),409)
         checked(post("review",review,reviewer))
-        checked(client.raw_request("GET",preview,headers=reviewer),403)
+        checked(post("deliver",identity,reviewer),403)
+        checked(inspector.raw_request("GET",preview,headers=reviewer),403)
+        restored = f.post("status",f.query,auth=f.auth).json()["lines"]
+        assert any(row["attempt"]==attempt and row["state"]=="checking" for row in restored)
+        approved = result(attempt,f.auth)
+        assert approved["autoReview"]==approved["humanReview"]=="passed"
         issue_key = uuid4().hex
         issued = checked(post("deliver",identity,f.auth,issue_key)).json()
         assert checked(post("deliver",identity,f.auth,issue_key)).json()==issued
@@ -239,6 +262,7 @@ def delivery(f, lines, asset):
         assert after["autoReview"]==after["humanReview"]=="passed"
         assert after["canDownload"] and after["deliveryId"]
         assert issued["outputHash"]==after["outputHash"]==digest
+        checked(post("download",dict(ticket=issued["ticket"]),reviewer),403)
         for mime in ("application/json","video/mp4"):
             auth = dict(f.auth,Accept=mime)
             body = dict(ticket=issued["ticket"])
@@ -249,10 +273,11 @@ def delivery(f, lines, asset):
                 manifest = response.json()
                 assert manifest==dict(identity,deliveryId=after["deliveryId"],outputHash=digest)
             else:
-                name = line["item"]
+                name = line.get("templateName",line["item"])
                 movie(f.evidence/(name+"-download.mp4"),response.body,digest,templates[name][0])
             tickets.append((body,auth,key))
     assert len(tickets)==2*len(lines)
+    assert all(row["state"]=="delivered" for row in f.post("status",f.query,auth=f.auth).json()["lines"])
     assert checked(post("revoke",dict(assetHash=asset),f.auth)).json()["revoked"] is True
     for body,auth,key in tickets:
         assert checked(post("download",body,auth,key),403).json()["code"]=="REVOKED"
@@ -267,7 +292,7 @@ def isolated_delivery():
     RenderQueue.setUpClass()
     try:
         f = RenderQueue()
-        f.evidence = Path(os.environ["LOCALAPPDATA"])/"ShopFlowEvidence/INT07"/uuid4().hex
+        f.evidence = Path(os.environ["LOCALAPPDATA"])/"ShopFlowEvidence/INT08"/uuid4().hex
         f.evidence.mkdir(parents=True)
         print("Evidence",f.evidence,flush=True)
         f.preview_dir = Path(f.preview_dir)
@@ -295,7 +320,10 @@ def workbench(f):
             if process.returncode:
                 sys.exit(process.returncode)
         finally:
-            browser.terminate()
+            try:
+                browser.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                browser.terminate()
 
 
 def main():
@@ -342,12 +370,16 @@ def main():
                 input("Press Enter to stop and discard trial data. ")
                 return
             seed(f)
-            f.evidence = Path(os.environ["LOCALAPPDATA"])/"ShopFlowEvidence/INT07"/uuid4().hex
+            f.evidence = Path(os.environ["LOCALAPPDATA"])/"ShopFlowEvidence/INT08"/uuid4().hex
             f.evidence.mkdir(parents=True)
             print("Evidence", f.evidence, flush=True)
             if args.workbench:
                 workbench(f)
-                execute(f,json.loads((Path(tmp)/"submitted.json").read_bytes()))
+                batch = json.loads((Path(tmp)/"submitted.json").read_bytes())
+                assert len(batch["lines"])==2 and all(l["state"]=="queued" for l in batch["lines"])
+                lines = execute(f,batch)
+                print("PASS Chrome submission; continuing with isolated HTTP review")
+                delivery(f,lines,f.hashes["pot"])
                 return
             selected = select_inputs(f,args)
             if selected is None:

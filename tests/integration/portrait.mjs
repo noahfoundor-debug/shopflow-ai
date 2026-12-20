@@ -6,7 +6,7 @@ export async function portrait({shopId,send,js,wait,shot,events,batchRequests}){
   await js(`localStorage.setItem('shopflow.fe02.shopSession',${JSON.stringify(session)})`);
   await send('Page.reload',{ignoreCache:true});
   await sleep(800);
-  await wait('templateGrid.querySelectorAll("[data-template-key]").length===4');
+  await wait('document.querySelectorAll("#templateGrid [data-template-key]").length===4');
   for(const unsupported of ['promo','person']){
     assert(await js(`document.querySelector('[data-template-key="hotpot-${unsupported}@1"]').innerText.includes("不可入批")`));
   }

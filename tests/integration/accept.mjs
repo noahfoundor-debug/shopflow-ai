@@ -93,6 +93,7 @@ if(mode==='portrait'){
   const {portrait}=await import('./portrait.mjs');
   const batch=await portrait({shopId:process.argv[6],send,js,wait,shot,events,batchRequests});
   writeFileSync(join(tmp,'submitted.json'),JSON.stringify(batch));
+  await send('Browser.close');
   ws.close();
   process.exit(0);
 }
