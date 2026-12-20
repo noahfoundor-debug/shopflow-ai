@@ -1,40 +1,49 @@
 import { isValidCrop } from "./contract.js";
 
 export const PHOTO_CATEGORIES = [
-  { id: "signboard", label: "门店招牌", shortLabel: "门店招牌照", keywords: ["signboard", "sign", "招牌", "门头"] },
-  { id: "dish", label: "菜品商品", shortLabel: "菜品商品照", keywords: ["dish", "food", "product", "菜品", "商品", "锅底"] },
-  { id: "storefront", label: "店面环境", shortLabel: "店面环境照", keywords: ["storefront", "interior", "environment", "hall", "店面", "环境"] },
-  { id: "person", label: "人物出镜", shortLabel: "人物出镜照", keywords: ["person", "people", "staff", "host", "人物", "员工", "出镜"] },
-  { id: "logo", label: "Logo / 二维码", shortLabel: "Logo/二维码", keywords: ["logo", "qrcode", "qr", "brand", "二维码", "商标"] },
-  { id: "other", label: "其他素材", shortLabel: "其他素材", keywords: ["other", "misc", "其他"] },
+  { id: "pot", label: "锅底", shortLabel: "锅底照", keywords: ["pot", "锅底", "底料"] },
+  { id: "dish", label: "菜品", shortLabel: "菜品照", keywords: ["dish", "food", "product", "菜品", "商品"] },
+  { id: "storefront", label: "店面门头", shortLabel: "店面门头照", keywords: ["storefront", "signboard", "sign", "门头", "招牌", "店面"] },
+  { id: "interior", label: "店内环境", shortLabel: "店内环境照", keywords: ["interior", "environment", "hall", "店内", "环境"] },
+  { id: "menu", label: "菜单/价格", shortLabel: "菜单/价格照", keywords: ["menu", "price", "菜单", "价格", "价目"] },
+  { id: "person", label: "人物出镜", shortLabel: "人物出镜照", keywords: ["person", "people", "staff", "host", "人物", "出镜"] },
+  { id: "signature", label: "招牌标识", shortLabel: "招牌标识照", keywords: ["signature", "logo", "qrcode", "qr", "brand", "标识", "二维码"] },
+  { id: "general", label: "通用素材", shortLabel: "通用素材", keywords: ["general", "other", "misc", "通用", "其他"] },
 ];
 
 const CATEGORY_MAP = new Map(PHOTO_CATEGORIES.map((category) => [category.id, category]));
+const LEGACY_SLOT_ALIASES = {
+  signboard: "storefront",
+  logo: "signature",
+  qrcode: "signature",
+  other: "general",
+};
 
 export function getCategory(categoryId) {
-  return CATEGORY_MAP.get(categoryId) || CATEGORY_MAP.get("other");
+  const normalized = LEGACY_SLOT_ALIASES[categoryId] || categoryId;
+  return CATEGORY_MAP.get(normalized) || CATEGORY_MAP.get("general");
 }
 
 export function inferSlotCategory(slot) {
   const explicit = String(slot?.category || "").toLowerCase();
-  if (CATEGORY_MAP.has(explicit)) {
-    return explicit;
-  }
-  const haystack = `${slot?.slot || ""} ${slot?.label || ""} ${explicit}`.toLowerCase();
+  if (CATEGORY_MAP.has(explicit)) return explicit;
+  if (LEGACY_SLOT_ALIASES[explicit]) return LEGACY_SLOT_ALIASES[explicit];
+  const rawSlot = String(slot?.slot || "").toLowerCase();
+  if (CATEGORY_MAP.has(rawSlot)) return rawSlot;
+  if (LEGACY_SLOT_ALIASES[rawSlot]) return LEGACY_SLOT_ALIASES[rawSlot];
+  const haystack = `${rawSlot} ${slot?.label || ""}`.toLowerCase();
   for (const category of PHOTO_CATEGORIES) {
-    if (category.id === "other") continue;
+    if (category.id === "general") continue;
     if (category.keywords.some((keyword) => haystack.includes(keyword.toLowerCase()))) {
       return category.id;
     }
   }
-  return null;
+  return "general";
 }
 
 export function slotLabel(slot) {
   if (slot?.label) return slot.label;
-  const inferred = inferSlotCategory(slot);
-  if (inferred) return getCategory(inferred).label;
-  return slot?.slot || "未命名槽位";
+  return getCategory(inferSlotCategory(slot)).label;
 }
 
 export function formatMs(ms) {
@@ -56,8 +65,9 @@ export function photoMatchesSlot(photo, slot) {
   }
   if (slot.available === false) return false;
   const inferred = inferSlotCategory(slot);
-  if (!inferred) return true;
-  return photo.category === inferred;
+  if (inferred === "general") return true;
+  const photoSlot = photo.slot || photo.category;
+  return (LEGACY_SLOT_ALIASES[photoSlot] || photoSlot) === inferred;
 }
 
 export function getSlotOptions(slot, photos) {
@@ -69,7 +79,7 @@ export function getSlotOptions(slot, photos) {
     options.push({
       assetHash: hash,
       name: local ? local.name : `服务端候选 ${hash.slice(0, 8)}…`,
-      category: local ? local.category : inferSlotCategory(slot) || "other",
+      category: local ? local.slot || local.category : inferSlotCategory(slot),
       source: "server",
       missingLocal: !local,
     });
@@ -81,7 +91,7 @@ export function getSlotOptions(slot, photos) {
       options.push({
         assetHash: photo.assetHash,
         name: photo.name,
-        category: photo.category,
+        category: photo.slot || photo.category,
         source: "upload",
         missingLocal: false,
       });
@@ -94,9 +104,10 @@ export function getSlotOptions(slot, photos) {
 export function evaluateSlot(slot, bindings, photos) {
   const label = slotLabel(slot);
   const categoryId = inferSlotCategory(slot);
-  const categoryText = categoryId ? getCategory(categoryId).label : "匹配素材";
+  const categoryText = getCategory(categoryId).label;
   const binding = (bindings || []).find((item) => item.slot === slot.slot);
   const serverReason = normalizeServerReason(slot, label);
+  const serverCandidates = Array.isArray(slot.candidates) ? slot.candidates : [];
 
   if (slot.available === false) {
     return {
@@ -105,19 +116,28 @@ export function evaluateSlot(slot, bindings, photos) {
       required: slot.required,
       bound: Boolean(binding?.assetHash),
       ok: false,
-      reason: serverReason || `缺：${label}（服务端标记素材不可用或授权失效）`,
+      reason: serverReason || `缺：${label}（缺少 ${slot.slot} 槽位素材）`,
     };
   }
 
   if (!binding || !binding.assetHash) {
-    const hint = categoryId ? `需${categoryText}` : "未选择素材";
+    if (slot.available === true && serverCandidates.length > 0) {
+      return {
+        slot: slot.slot,
+        label,
+        required: slot.required,
+        bound: false,
+        ok: true,
+        reason: "",
+      };
+    }
     return {
       slot: slot.slot,
       label,
       required: slot.required,
       bound: false,
       ok: false,
-      reason: serverReason || `缺：${label}（${hint}）`,
+      reason: serverReason || `缺：${label}（需${categoryText}）`,
     };
   }
 
@@ -133,7 +153,7 @@ export function evaluateSlot(slot, bindings, photos) {
   }
 
   const localPhoto = (photos || []).find((photo) => photo.assetHash === binding.assetHash);
-  const isServerCandidate = Array.isArray(slot.candidates) && slot.candidates.includes(binding.assetHash);
+  const isServerCandidate = serverCandidates.includes(binding.assetHash);
   if (!localPhoto && !isServerCandidate) {
     return {
       slot: slot.slot,
@@ -152,7 +172,7 @@ export function evaluateSlot(slot, bindings, photos) {
       required: slot.required,
       bound: true,
       ok: false,
-      reason: `缺：${label}（当前照片分类为「${getCategory(localPhoto.category).label}」，需要「${categoryText}」）`,
+      reason: `缺：${label}（当前照片槽位为「${getCategory(localPhoto.slot || localPhoto.category).label}」，需要「${categoryText}」）`,
     };
   }
 
@@ -172,6 +192,10 @@ export function evaluateTemplate(match, bindings, photos) {
   const requiredMissing = evaluations.filter((item) => item.required && !item.ok);
   const optionalMissing = evaluations.filter((item) => !item.required && !item.ok);
   const requiredTotal = evaluations.filter((item) => item.required).length;
+  const photoCountShort =
+    Number.isInteger(match?.minPhotos) && match.minPhotos > (photos?.length || 0)
+      ? `照片不足：当前 ${photos?.length || 0} 张，模板建议至少 ${match.minPhotos} 张`
+      : "";
   return {
     evaluations,
     requiredMissing,
@@ -179,6 +203,7 @@ export function evaluateTemplate(match, bindings, photos) {
     requiredTotal,
     requiredSatisfied: requiredTotal - requiredMissing.length,
     slotsReady: requiredMissing.length === 0,
+    photoCountShort,
     missingText: requiredMissing.length ? `缺：${requiredMissing.map((item) => item.label).join("、")}` : "",
   };
 }
@@ -230,32 +255,37 @@ export function evaluateConfirmGate(input) {
   if (slotEval && !slotEval.slotsReady) {
     reasons.push(slotEval.missingText);
   }
-  if (previewDirty) {
-    reasons.push("槽位素材已变更，需重新生成预览快照");
+  if (slotEval?.photoCountShort) {
+    reasons.push(slotEval.photoCountShort);
   }
-  if (template && !preview) {
-    reasons.push("尚未创建服务端预览快照");
+
+  const hasVideo = Boolean(template?.hasVideo) && (!preview || preview.source !== "local" ? preview?.hasVideo !== false : preview.hasVideo);
+  if (template && !hasVideo) {
+    reasons.push("暂无视频（has_video=false）：未提供视频原片，禁止确认");
   }
-  if (preview) {
-    if (!preview.confirmable) {
-      reasons.push(
-        preview.missingSlots.length
-          ? `服务端拦截：缺 ${preview.missingSlots.join("、")}`
-          : "服务端标记当前快照不可确认（confirmable=false）",
-      );
-    }
-    if (preview.missingSlots.length > 0) {
+  if (preview?.confirmable === false) {
+    reasons.push(
+      preview.missingSlots?.length
+        ? `服务端拦截：缺 ${preview.missingSlots.join("、")}`
+        : "服务端预览标记 confirmable=false，禁止确认",
+    );
+  }
+
+  if (hasVideo) {
+    if (previewDirty) reasons.push("槽位素材已变更，需重新生成预览快照");
+    if (template && !preview) reasons.push("尚未创建服务端预览快照");
+    if (preview?.missingSlots?.length > 0) {
       reasons.push(`服务端缺项：${preview.missingSlots.join("、")}`);
     }
-  }
-  const now = Date.now();
-  const playbackValid =
-    playback &&
-    playback.playbackEvent &&
-    (!playback.revision || !preview || playback.revision === preview.revision) &&
-    (!playback.expiresMs || playback.expiresMs > now);
-  if (!playbackValid) {
-    reasons.push("需完整播放当前版本原片以获取有效播放凭证");
+    const now = Date.now();
+    const playbackValid =
+      playback &&
+      playback.playbackEvent &&
+      (!playback.revision || !preview || playback.revision === preview.revision) &&
+      (!playback.expiresMs || playback.expiresMs > now);
+    if (!playbackValid) {
+      reasons.push("需完整播放当前版本原片以获取有效播放凭证");
+    }
   }
 
   const uniqueReasons = [...new Set(reasons.filter(Boolean))];

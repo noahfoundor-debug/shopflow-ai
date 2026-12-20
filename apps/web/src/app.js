@@ -2,7 +2,6 @@ import { createApiClient, newIdempotencyKey } from "./api.js";
 import {
   DEFAULT_SHOP_CATEGORY,
   describeApiError,
-  toIndustry,
   validateImageFileMeta,
 } from "./contract.js";
 import { mountSyntheticVideoPlaceholder, syntheticCoverDataUrl } from "./placeholder.js";
@@ -23,12 +22,16 @@ import { createStore } from "./store.js";
 
 const $ = (id) => document.getElementById(id);
 const store = createStore(window);
+const isMockMode = new URLSearchParams(window.location.search).get("mock") === "1";
 const api = createApiClient(() => ({
+  devUser: state.settings.devUser,
   tenant: state.settings.tenant,
   token: state.settings.token,
+  mock: isMockMode,
 }));
 
 const objectUrls = new Set();
+const thumbnailPromises = new Map();
 let pendingFile = null;
 let recommendSeq = 0;
 let previewSeq = 0;
@@ -40,10 +43,10 @@ const state = {
   shop: null,
   shopLoading: false,
   photos: [],
+  photosVideoNote: "",
   uploads: [],
-  matches: [],
+  recommendation: null,
   recommendLoading: false,
-  recommendTrace: "",
   recommendWarnings: [],
   selectedKey: "",
   bindings: [],
@@ -60,19 +63,18 @@ const state = {
   videoMode: "server",
   videoStatus: "idle",
   videoError: null,
-  mockBackend: false,
 };
 
-function matchKey(match) {
-  return `${match.originalId}@${match.templateVersion}`;
+function currentMatch() {
+  return state.recommendation?.matches.find((match) => match.key === state.selectedKey) || null;
 }
 
-function selectedMatch() {
-  return state.matches.find((match) => matchKey(match) === state.selectedKey) || null;
+function shopKey(shop = state.shop) {
+  return shop ? `${shop.tenant}:${shop.id}` : "";
 }
 
-function makeItemId(shopId, originalId) {
-  const input = `${shopId}:${originalId}`;
+function makeItemId(shopId, templateId) {
+  const input = `${shopId}:${templateId}`;
   let hash = 0;
   for (let i = 0; i < input.length; i += 1) {
     hash = (Math.imul(hash, 31) + input.charCodeAt(i)) >>> 0;
@@ -92,6 +94,7 @@ function trackObjectUrl(url) {
 function releaseObjectUrls() {
   for (const url of objectUrls) URL.revokeObjectURL(url);
   objectUrls.clear();
+  thumbnailPromises.clear();
 }
 
 function readFileAsDataUrl(file) {
@@ -138,7 +141,6 @@ function showAlert(prefix, error, retryFn) {
   if (!box) return;
   if (!error) {
     box.hidden = true;
-    if (prefix === "global") box.dataset.retry = "";
     return;
   }
   const info = describeApiError(error);
@@ -150,7 +152,7 @@ function showAlert(prefix, error, retryFn) {
     error?.path ? `路径：${error.path}` : "",
   ].filter(Boolean).join(" · ");
   if ([401, 403].includes(error?.status)) {
-    $(`${prefix}ErrorMessage`).textContent += " 可在右上角「接口与授权设置」检查租户与令牌后重试。";
+    $(`${prefix}ErrorMessage`).textContent += " 可在右上角「接口与授权设置」核对 X-Dev-User / X-Dev-Tenant 后重试。";
   }
   const retryButton = $(`${prefix}Retry`);
   if (retryButton) {
@@ -165,19 +167,14 @@ function showAlert(prefix, error, retryFn) {
   box.hidden = false;
 }
 
-function setMockFlag(mock) {
-  if (mock) state.mockBackend = true;
-  renderEnvBadge();
-}
-
 function renderEnvBadge() {
   const badge = $("envBadge");
-  if (state.mockBackend) {
-    badge.textContent = "本地合成接口（测试数据）";
+  if (isMockMode) {
+    badge.textContent = "显式模拟模式（?mock=1）";
     badge.className = "pill pill-warning";
   } else {
-    badge.textContent = "同源接口";
-    badge.className = "pill pill-info";
+    badge.textContent = "真实同源服务";
+    badge.className = "pill pill-success";
   }
 }
 
@@ -186,7 +183,7 @@ function renderStepper() {
   const hasPhotos = state.photos.length > 0;
   $("stepShop").className = hasShop ? "is-done" : "is-active";
   $("stepPhotos").className = hasShop ? (hasPhotos ? "is-done" : "is-active") : "";
-  $("stepTemplate").className = hasPhotos ? "is-active" : "";
+  $("stepTemplate").className = hasShop ? "is-active" : "";
 }
 
 function renderShop() {
@@ -197,13 +194,22 @@ function renderShop() {
   $("shopActions").hidden = !shop;
   $("shopSummary").hidden = !shop;
   if (shop) {
-    $("shopSummary").replaceChildren();
+    const summary = $("shopSummary");
+    summary.replaceChildren();
     const line = document.createElement("div");
-    line.innerHTML = `<strong>${escapeHtml(shop.name)}</strong> · 品类：火锅（${escapeHtml(shop.category)}） · 门店 ID：<code>${escapeHtml(shop.id)}</code>`;
-    const hint = document.createElement("div");
-    hint.className = "muted small";
-    hint.textContent = `tenant=${state.settings.tenant} · store=${shop.id}（/v1 接口按契约使用 tenant + store 作用域）`;
-    $("shopSummary").append(line, hint);
+    const strong = document.createElement("strong");
+    strong.textContent = shop.name;
+    line.append(
+      strong,
+      document.createTextNode(` · 品类：火锅（${shop.category}） · 门店 ID：`),
+    );
+    const code = document.createElement("code");
+    code.textContent = shop.id;
+    line.append(code);
+    const meta = document.createElement("div");
+    meta.className = "muted small";
+    meta.textContent = `tenant=${shop.tenant} · owner=${shop.owner || state.settings.devUser} · 服务端照片数=${shop.photoCount} · has_video=${shop.hasVideo}`;
+    summary.append(line, meta);
   }
   $("shopSubmit").disabled = state.shopLoading;
   $("shopSubmit").textContent = state.shopLoading ? "处理中…" : "创建门店档案";
@@ -249,6 +255,42 @@ function renderPrecheck() {
   $("uploadSubmit").disabled = !check.ok || !$("rightsConfirm").checked || !state.shop;
 }
 
+function applyThumbnail(img, photo) {
+  if (photo.previewDataUrl) {
+    img.src = photo.previewDataUrl;
+    return;
+  }
+  if (photo.objectUrl) {
+    img.src = photo.objectUrl;
+    return;
+  }
+  img.alt = `${photo.name}（加载中…）`;
+  const key = `${photo.id}:${photo.url}`;
+  if (!thumbnailPromises.has(key)) {
+    thumbnailPromises.set(
+      key,
+      api.fetchMediaBlob(photo.url)
+        .then((blob) => {
+          const url = trackObjectUrl(URL.createObjectURL(blob));
+          photo.objectUrl = url;
+          return url;
+        })
+        .catch(() => {
+          thumbnailPromises.delete(key);
+          return "";
+        }),
+    );
+  }
+  thumbnailPromises.get(key).then((url) => {
+    if (url && img.isConnected) {
+      img.src = url;
+      img.alt = photo.name;
+    } else if (!url && img.isConnected) {
+      img.alt = `${photo.name}（无权限读取或加载失败）`;
+    }
+  });
+}
+
 function renderPhotos() {
   const list = $("photoList");
   list.replaceChildren();
@@ -256,7 +298,7 @@ function renderPhotos() {
   if (state.photos.length === 0 && state.uploads.length === 0) {
     const empty = document.createElement("p");
     empty.className = "muted small";
-    empty.textContent = "暂无素材。建议先上传「菜品商品」和「门店招牌」照片。";
+    empty.textContent = "服务端暂无照片。建议先按模板上传「锅底 pot」「菜品 dish」「店面门头 storefront」照片。";
     list.append(empty);
     return;
   }
@@ -284,7 +326,7 @@ function renderPhotos() {
     }
     const cat = document.createElement("span");
     cat.className = "muted";
-    cat.textContent = getCategory(upload.category).label;
+    cat.textContent = `slot=${upload.slot}（${getCategory(upload.slot).label}）`;
     info.append(title, pill, cat);
     if (upload.error) {
       const err = document.createElement("div");
@@ -310,8 +352,7 @@ function renderPhotos() {
     item.className = "photo-item";
     const img = document.createElement("img");
     img.className = "photo-thumb";
-    img.alt = photo.name;
-    img.src = photo.previewDataUrl || photo.objectUrl || syntheticCoverDataUrl({ originalId: "照片" });
+    applyThumbnail(img, photo);
     const info = document.createElement("div");
     info.className = "photo-info";
     const title = document.createElement("div");
@@ -322,28 +363,19 @@ function renderPhotos() {
     badges.className = "row-actions";
     const catPill = document.createElement("span");
     catPill.className = "pill pill-neutral";
-    catPill.textContent = getCategory(photo.category).label;
-    const val = photo.validation || { status: "passed", reasons: [], warnings: [] };
+    catPill.textContent = `slot=${photo.slot}`;
     const valPill = document.createElement("span");
-    valPill.className = val.status === "failed" ? "pill pill-error" : val.status === "warning" ? "pill pill-warning" : "pill pill-success";
-    valPill.textContent = val.status === "failed" ? "不通过" : val.status === "warning" ? "警告" : "通过";
+    valPill.className = "pill pill-success";
+    valPill.textContent = "服务端已入库";
     badges.append(catPill, valPill);
+    const meta = document.createElement("div");
+    meta.className = "muted";
+    meta.textContent = `${photo.width}×${photo.height} · ${(photo.size / 1024).toFixed(1)} KiB`;
     const hash = document.createElement("code");
     hash.className = "muted";
-    hash.textContent = `${photo.assetHash.slice(0, 12)}…`;
-    hash.title = photo.assetHash;
-    info.append(title, badges, hash);
-    const reasons = [...(val.reasons || []), ...(val.warnings || [])];
-    if (reasons.length) {
-      const ul = document.createElement("ul");
-      ul.className = "photo-reasons";
-      for (const reason of reasons) {
-        const li = document.createElement("li");
-        li.textContent = reason;
-        ul.append(li);
-      }
-      info.append(ul);
-    }
+    hash.textContent = `${photo.sha256.slice(0, 12)}…`;
+    hash.title = photo.sha256;
+    info.append(title, badges, meta, hash);
     item.append(img, info);
     list.append(item);
   }
@@ -351,74 +383,100 @@ function renderPhotos() {
 
 function renderRecommendations() {
   const status = $("recommendStatus");
+  const hints = $("recommendHints");
   const grid = $("templateGrid");
-  const canRecommend = Boolean(state.shop) && state.photos.length > 0;
-  $("recommendRefresh").disabled = !canRecommend || state.recommendLoading;
+  const matches = state.recommendation?.matches || [];
+  $("recommendRefresh").disabled = !state.shop || state.recommendLoading;
   $("recommendRefresh").textContent = state.recommendLoading ? "推荐中…" : "重新推荐";
   grid.replaceChildren();
+  hints.replaceChildren();
 
   if (!state.shop) {
     status.hidden = false;
     status.textContent = "请先完成门店建档。";
     return;
   }
-  if (!canRecommend) {
-    status.hidden = false;
-    status.textContent = "请至少上传 1 张照片以触发模板推荐（无需上传视频）。";
-    return;
-  }
   if (state.recommendLoading) {
     status.hidden = false;
-    status.textContent = "正在根据已上传照片请求模板推荐…";
+    status.textContent = "正在从服务端获取模板推荐与槽位缺项…";
     return;
   }
-  if (state.matches.length === 0) {
+  if (state.recommendation?.videoNote) {
     status.hidden = false;
-    status.textContent = "暂无匹配模板。可补充菜品或招牌照片后点击「重新推荐」。";
+    status.textContent = state.recommendation.videoNote;
+  } else {
+    status.hidden = true;
+  }
+  for (const hint of state.recommendation?.missingHints || []) {
+    const li = document.createElement("li");
+    li.textContent = hint.message;
+    hints.append(li);
+  }
+  for (const warning of state.recommendWarnings) {
+    const li = document.createElement("li");
+    li.textContent = `契约提示：${warning}`;
+    hints.append(li);
+  }
+  if (matches.length === 0) {
+    const empty = document.createElement("p");
+    empty.className = "muted small";
+    empty.textContent = "当前品类暂无可用模板。";
+    grid.append(empty);
     return;
   }
 
-  status.hidden = state.recommendWarnings.length === 0;
-  if (state.recommendWarnings.length > 0) {
-    status.textContent = `契约兼容提示：${state.recommendWarnings.join("；")}`;
-  }
-
-  for (const match of state.matches) {
-    const key = matchKey(match);
-    const evaluation = evaluateTemplate(match, state.selectedKey === key ? state.bindings : defaultBindingsForMatch(match, state.photos), state.photos);
+  for (const match of matches) {
+    const key = match.key;
+    const isSelected = state.selectedKey === key;
+    const evalBindings = isSelected ? state.bindings : defaultBindingsForMatch(match, state.photos);
+    const evaluation = evaluateTemplate(match, evalBindings, state.photos);
     const card = document.createElement("article");
-    card.className = `template-card${state.selectedKey === key ? " is-selected" : ""}`;
+    card.className = `template-card${isSelected ? " is-selected" : ""}`;
     card.dataset.templateKey = key;
 
     const cover = document.createElement("img");
     cover.className = "template-cover";
-    cover.alt = `${match.originalId} 封面（测试占位）`;
-    cover.src = match.cover || syntheticCoverDataUrl(match);
+    cover.alt = `${match.title} 封面（测试占位）`;
+    cover.src = match.cover || syntheticCoverDataUrl({ ...match, originalId: match.title });
 
     const body = document.createElement("div");
     body.className = "template-body";
     const title = document.createElement("div");
     title.className = "template-title";
-    title.textContent = match.title || `原片 ${match.originalId}`;
+    title.textContent = `#${match.rank} ${match.title}`;
     const sub = document.createElement("div");
     sub.className = "muted small";
-    sub.textContent = `模板 ${match.templateVersion} · 原片 v${match.originalVersion} · ${match.reason}`;
+    sub.textContent = [
+      match.templateVersion,
+      match.aspectRatio,
+      `建议≥${match.minPhotos}张`,
+      match.score !== null ? `匹配分 ${match.score}` : "",
+    ].filter(Boolean).join(" · ");
     body.append(title, sub);
+    if (match.description) {
+      const desc = document.createElement("div");
+      desc.className = "muted small";
+      desc.textContent = match.description;
+      body.append(desc);
+    }
 
     const badges = document.createElement("div");
     badges.className = "row-actions";
-    const confirmPill = document.createElement("span");
-    if (!match.original) {
-      confirmPill.className = "pill pill-warning";
-      confirmPill.textContent = "暂无视频（模板未提供原片）";
-    } else if (evaluation.slotsReady) {
-      confirmPill.className = "pill pill-success";
-      confirmPill.textContent = "必选项已齐 · 可进入确认";
+    const videoPill = document.createElement("span");
+    videoPill.className = match.hasVideo ? "pill pill-success" : "pill pill-warning";
+    videoPill.textContent = match.hasVideo ? "有视频原片" : "暂无视频（has_video=false）";
+    const slotPill = document.createElement("span");
+    if (evaluation.requiredMissing.length > 0) {
+      slotPill.className = "pill pill-error";
+      slotPill.textContent = `缺 ${evaluation.requiredMissing.length} 项必选`;
+    } else if (evaluation.photoCountShort) {
+      slotPill.className = "pill pill-warning";
+      slotPill.textContent = "必选槽位已齐 · 照片数不足";
     } else {
-      confirmPill.className = "pill pill-error";
-      confirmPill.textContent = `缺 ${evaluation.requiredMissing.length} 项必选`;
+      slotPill.className = "pill pill-success";
+      slotPill.textContent = "必选槽位已齐";
     }
-    badges.append(confirmPill);
+    badges.append(videoPill, slotPill);
     body.append(badges);
 
     const chips = document.createElement("div");
@@ -427,7 +485,7 @@ function renderRecommendations() {
       const slot = match.slots.find((item) => item.slot === slotEval.slot);
       const chip = document.createElement("span");
       chip.className = slotEval.ok ? "slot-chip" : slot.required ? "slot-chip is-missing" : "slot-chip is-optional";
-      chip.textContent = `${slot.required ? "" : "可选·"}${slotEval.ok ? "✓ " : ""}${slotEval.label} ${formatMs(slot.startMs)}–${formatMs(slot.endMs)}`;
+      chip.textContent = `${slot.required ? "" : "可选·"}${slotEval.ok ? "✓ " : ""}${slotEval.label}（${slot.slot}）`;
       chips.append(chip);
     }
     body.append(chips);
@@ -442,12 +500,18 @@ function renderRecommendations() {
       }
       body.append(ul);
     }
-    if (evaluation.optionalMissing.length > 0) {
+    const extraHints = match.missingHints.filter((hint) => hint.kind !== "slot");
+    if (evaluation.optionalMissing.length > 0 || extraHints.length > 0) {
       const ul = document.createElement("ul");
       ul.className = "reason-list is-optional";
       for (const missing of evaluation.optionalMissing) {
         const li = document.createElement("li");
-        li.textContent = `可选项${missing.reason}`;
+        li.textContent = `可选项：${missing.reason}`;
+        ul.append(li);
+      }
+      for (const hint of extraHints) {
+        const li = document.createElement("li");
+        li.textContent = hint.message;
         ul.append(li);
       }
       body.append(ul);
@@ -455,8 +519,8 @@ function renderRecommendations() {
 
     const selectButton = document.createElement("button");
     selectButton.type = "button";
-    selectButton.className = state.selectedKey === key ? "btn btn-small" : "btn btn-small btn-primary";
-    selectButton.textContent = state.selectedKey === key ? "已选择（查看下方预览）" : "选择模板";
+    selectButton.className = isSelected ? "btn btn-small" : "btn btn-small btn-primary";
+    selectButton.textContent = isSelected ? "已选择（查看下方预览）" : "选择模板";
     selectButton.onclick = () => selectTemplate(key, { scroll: true });
     body.append(selectButton);
     card.append(cover, body);
@@ -465,9 +529,9 @@ function renderRecommendations() {
 }
 
 function currentVideoSrc() {
-  const match = selectedMatch();
-  if (!match) return "";
-  return state.preview?.original || match.original || "";
+  const match = currentMatch();
+  if (!match || !match.hasVideo) return "";
+  return state.preview?.videoUrl || match.videoUrl || "";
 }
 
 function stopSynthetic() {
@@ -477,12 +541,38 @@ function stopSynthetic() {
   }
 }
 
+function renderOriginalPhotos() {
+  const wrap = $("originalPhotosWrap");
+  const box = $("originalPhotos");
+  const previewPhotos =
+    state.preview?.originalPreview?.photos ||
+    state.recommendation?.originalPreview?.photos ||
+    [];
+  box.replaceChildren();
+  if (!state.shop || currentMatch()?.hasVideo || previewPhotos.length === 0) {
+    wrap.hidden = true;
+    return;
+  }
+  wrap.hidden = false;
+  for (const photo of previewPhotos) {
+    const local = state.photos.find((p) => p.sha256 === photo.sha256) || photo;
+    const item = document.createElement("div");
+    item.className = "original-photo";
+    const img = document.createElement("img");
+    img.alt = local.name;
+    applyThumbnail(img, local);
+    const label = document.createElement("span");
+    label.textContent = `${local.name}（${local.slot}）`;
+    item.append(img, label);
+    box.append(item);
+  }
+}
+
 function renderVideo() {
   const video = $("originalVideo");
   const box = $("videoState");
-  const match = selectedMatch();
+  const match = currentMatch();
   if (!match) return;
-  const src = currentVideoSrc();
 
   if (state.videoMode === "synthetic") {
     video.hidden = true;
@@ -492,20 +582,35 @@ function renderVideo() {
       disposeSynthetic = mountSyntheticVideoPlaceholder(box);
     }
     $("syntheticVideoButton").textContent = "返回模板原片";
+    renderOriginalPhotos();
     return;
   }
 
   stopSynthetic();
   $("syntheticVideoButton").textContent = "查看本地测试占位画面";
-  if (!src) {
+  const src = currentVideoSrc();
+  if (!match.hasVideo || !src) {
     video.hidden = true;
+    video.pause();
     video.removeAttribute("src");
     box.hidden = false;
     box.className = "video-placeholder is-empty";
-    box.innerHTML = '<div class="placeholder-badge">暂无视频（模板未提供原片）</div><p>该模板未返回 original 视频地址，仍可查看时间轴与槽位缺项，但无法获取播放凭证进行确认。</p>';
+    box.replaceChildren();
+    const badge = document.createElement("div");
+    badge.className = "placeholder-badge";
+    badge.textContent = "暂无视频（has_video=false）";
+    const text = document.createElement("p");
+    text.textContent =
+      state.preview?.videoNote ||
+      state.preview?.note ||
+      state.recommendation?.videoNote ||
+      "服务端未提供视频原片（has_video=false，video_status=not_available），original 仅为本店真实照片，禁止作为视频播放或确认。";
+    box.append(badge, text);
+    renderOriginalPhotos();
     return;
   }
 
+  renderOriginalPhotos();
   box.hidden = true;
   video.hidden = false;
   if (state.videoStatus === "error") {
@@ -530,8 +635,13 @@ function renderVideo() {
 function renderPlaybackStatus() {
   const el = $("playbackStatus");
   const video = $("originalVideo");
+  const match = currentMatch();
   if (state.videoMode === "synthetic") {
     el.textContent = "当前为本地合成测试占位画面，不会向服务端申领真实播放凭证。";
+    return;
+  }
+  if (match && !match.hasVideo) {
+    el.textContent = "暂无视频原片（has_video=false），无法完成播放核验与模板确认。";
     return;
   }
   if (state.playbackLoading) {
@@ -561,21 +671,20 @@ function renderPlaybackStatus() {
 
 function renderStudio() {
   const section = $("studioSection");
-  const match = selectedMatch();
+  const match = currentMatch();
   section.hidden = !match;
   if (!match) return;
 
   const item = state.itemByKey[state.selectedKey] || "";
-  $("studioSubtitle").textContent = `${match.title || match.originalId} · 模板 ${match.templateVersion} · 原片 v${match.originalVersion}`;
+  $("studioSubtitle").textContent = `${match.title} · 模板 ${match.templateVersion} · 画幅 ${match.aspectRatio || "未标注"}`;
   const meta = $("previewMeta");
   meta.replaceChildren();
   const tags = [
     `item: ${item}`,
-    state.preview ? `revision: r${state.preview.revision}` : "revision: 待创建",
+    state.preview?.source === "v1" ? `revision: r${state.preview.revision}` : "revision: 本地绑定草稿（无视频快照）",
     state.preview ? `confirmable: ${state.preview.confirmable}` : "",
-    state.preview?.missingSlots?.length ? `服务端缺项: ${state.preview.missingSlots.join("、")}` : "",
+    `has_video: ${match.hasVideo}`,
     state.preview?.trace ? `trace: ${state.preview.trace}` : "",
-    match.sourceHash ? `sourceHash: ${match.sourceHash.slice(0, 12)}` : "sourceHash: 未提供",
   ].filter(Boolean);
   for (const text of tags) {
     const pill = document.createElement("span");
@@ -584,7 +693,7 @@ function renderStudio() {
     meta.append(pill);
   }
 
-  const duration = Math.max(1000, ...match.slots.map((slot) => slot.endMs));
+  const duration = Math.max(1000, match.durationMs || 0, ...match.slots.map((slot) => slot.endMs));
   const evaluation = evaluateTemplate(match, state.bindings, state.photos);
   const timeline = $("timelineBar");
   timeline.replaceChildren();
@@ -600,8 +709,7 @@ function renderStudio() {
     seg.onclick = () => $(`slot-card-${CSS.escape(slot.slot)}`)?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     timeline.append(seg);
   }
-  const labels = $("timelineLabels");
-  labels.innerHTML = `<span>0.0s</span><span>总时长 ${formatMs(duration)}（左闭右开区间，单位 ms）</span>`;
+  $("timelineLabels").innerHTML = `<span>0.0s</span><span>总时长 ${formatMs(duration)}（左闭右开区间，单位 ms）</span>`;
 
   const slotList = $("slotList");
   slotList.replaceChildren();
@@ -630,7 +738,7 @@ function renderStudio() {
 
     const time = document.createElement("div");
     time.className = "muted small";
-    time.textContent = `${formatMs(slot.startMs)} – ${formatMs(slot.endMs)} (${slot.startMs}–${slot.endMs}ms)${slot.aspectRatio ? ` · 比例 ${slot.aspectRatio}` : ""}`;
+    time.textContent = `${formatMs(slot.startMs)} – ${formatMs(slot.endMs)} (${slot.startMs}–${slot.endMs}ms)${slot.description ? ` · ${slot.description}` : ""}`;
 
     const controls = document.createElement("div");
     controls.className = "slot-controls";
@@ -645,7 +753,7 @@ function renderStudio() {
     for (const option of options) {
       const opt = document.createElement("option");
       opt.value = option.assetHash;
-      opt.textContent = `${option.name} · ${getCategory(option.category).label}${option.source === "server" ? "（服务端候选）" : ""}`;
+      opt.textContent = `${option.name} · slot=${option.category}${option.source === "server" ? "（服务端候选）" : ""}`;
       opt.selected = option.assetHash === boundHash;
       select.append(opt);
     }
@@ -664,10 +772,9 @@ function renderStudio() {
     addLabel.textContent = "增选照片";
     const addInput = document.createElement("input");
     addInput.type = "file";
-    addInput.accept = "image/jpeg,image/png";
+    addInput.accept = "image/jpeg,image/png,image/webp";
     addInput.hidden = true;
     addInput.dataset.slot = slot.slot;
-    addInput.dataset.category = inferSlotCategory(slot) || "other";
     addLabel.append(addInput);
     controls.append(selectLabel, addLabel);
 
@@ -697,7 +804,7 @@ function renderStudio() {
   const gate = evaluateConfirmGate({
     shopReady: Boolean(state.shop),
     template: match,
-    bindings: state.bindings,
+    bindings: state.previewSnapshot?.bindings || state.bindings,
     photos: state.photos,
     preview: state.preview,
     previewDirty: state.previewDirty || state.previewLoading,
@@ -709,9 +816,11 @@ function renderStudio() {
   if (evaluation.requiredMissing.length > 0) {
     summary.className = "missing-summary is-missing";
     summary.textContent = evaluation.missingText;
-  } else if (!match.original) {
+  } else if (!match.hasVideo) {
     summary.className = "missing-summary is-missing";
-    summary.textContent = "暂无视频（模板未提供原片），无法完成确认";
+    summary.textContent = evaluation.photoCountShort
+      ? `必选槽位已满足，但暂无视频原片（has_video=false）；${evaluation.photoCountShort}`
+      : "必选槽位已满足，但暂无视频原片（has_video=false），禁止确认";
   } else {
     summary.className = "missing-summary is-ready";
     summary.textContent = `必选槽位已全部满足（${evaluation.requiredSatisfied}/${evaluation.requiredTotal}）`;
@@ -756,9 +865,10 @@ function renderAll() {
 }
 
 function persistDraft() {
-  if (!state.shop) return;
-  const previous = store.getDraft(state.shop.id);
-  store.saveDraft(state.shop.id, {
+  const key = shopKey();
+  if (!key) return;
+  const previous = store.getDraft(key);
+  store.saveDraft(key, {
     selectedKey: state.selectedKey,
     bindings: state.bindings,
     bindingsByKey: {
@@ -782,9 +892,10 @@ function persistDraft() {
 
 function resetWorkspace() {
   stopSynthetic();
+  releaseObjectUrls();
   state.photos = [];
   state.uploads = [];
-  state.matches = [];
+  state.recommendation = null;
   state.selectedKey = "";
   state.bindings = [];
   state.itemByKey = {};
@@ -803,20 +914,56 @@ function resetWorkspace() {
   $("originalVideo").removeAttribute("src");
 }
 
+async function refreshShopData({ refreshPreview = false } = {}) {
+  if (!state.shop) return;
+  const seq = ++recommendSeq;
+  state.recommendLoading = true;
+  renderRecommendations();
+  const [photosResult, recResult] = await Promise.allSettled([
+    api.listShopPhotos(state.shop.id),
+    api.getShopRecommendations(state.shop.id),
+  ]);
+  if (seq !== recommendSeq) return;
+  if (photosResult.status === "fulfilled") {
+    state.photos = photosResult.value.data.photos;
+    state.photosVideoNote = photosResult.value.data.videoNote;
+    state.shop = { ...state.shop, photoCount: state.photos.length };
+  } else {
+    showAlert("global", photosResult.reason, refreshShopData);
+  }
+  if (recResult.status === "fulfilled") {
+    showAlert("global", null);
+    state.recommendation = recResult.value.data;
+    state.recommendWarnings = recResult.value.data.warnings;
+    const match = currentMatch();
+    if (!match && state.selectedKey) {
+      state.selectedKey = "";
+      state.preview = null;
+      state.previewSnapshot = null;
+      state.confirmation = null;
+    }
+    if (currentMatch()) {
+      restoreSelectedTemplate(state.selectedKey, { fillMissing: true, forcePreview: refreshPreview });
+    }
+  } else {
+    showAlert("global", recResult.reason, refreshShopData);
+  }
+  state.recommendLoading = false;
+  renderAll();
+}
+
 async function loadShop(id, { restoring = false } = {}) {
   state.shopLoading = true;
   showAlert("global", null);
   $("shopError").hidden = true;
   renderShop();
   try {
-    const { data, mock } = await api.getShop(id);
-    setMockFlag(mock);
-    showAlert("global", null);
+    const { data } = await api.getShop(id);
     state.shop = data;
-    store.setShopId(data.id);
+    store.setShopSession({ shopId: data.id, tenant: data.tenant, owner: data.owner || state.settings.devUser });
     resetWorkspace();
-    state.photos = store.getPhotos(data.id).map((photo) => ({ ...photo, objectUrl: "" }));
-    const draft = store.getDraft(data.id);
+    state.shop = data;
+    const draft = store.getDraft(shopKey(data));
     state.itemByKey = draft.itemByKey || {};
     state.revisionByItem = draft.revisionByItem || {};
     state.selectedKey = draft.selectedKey || "";
@@ -827,22 +974,17 @@ async function loadShop(id, { restoring = false } = {}) {
         : [];
     if (!restoring) announce(`门店 ${data.name} 建档成功`);
     renderAll();
-    if (state.photos.length > 0) {
-      await loadRecommendations();
-    } else if (state.selectedKey) {
-      restoreSelectedTemplate(state.selectedKey);
-    }
+    await refreshShopData({ refreshPreview: restoring });
   } catch (error) {
-    const info = describeApiError(error);
     if (error?.status === 404) {
-      store.setShopId("");
+      store.setShopSession(null);
       state.shop = null;
       $("shopError").textContent = "未找到已保存的门店（404），请重新建档。";
       $("shopError").hidden = false;
     } else {
       showAlert("global", error, () => loadShop(id, { restoring }));
       if (!state.shop) {
-        $("shopError").textContent = `门店回读失败：${info.message}`;
+        $("shopError").textContent = `门店回读失败：${describeApiError(error).message}`;
         $("shopError").hidden = false;
       }
     }
@@ -865,13 +1007,14 @@ async function handleCreateShop(event) {
   state.shopLoading = true;
   renderShop();
   try {
-    const { data, mock } = await api.createShop({ name, category: DEFAULT_SHOP_CATEGORY });
-    setMockFlag(mock);
+    const { data, status } = await api.createShop({ name, category: DEFAULT_SHOP_CATEGORY });
     state.shop = data;
-    store.setShopId(data.id);
+    store.setShopSession({ shopId: data.id, tenant: data.tenant, owner: data.owner || state.settings.devUser });
     resetWorkspace();
+    state.shop = data;
     renderAll();
-    announce(`门店 ${data.name} 创建成功`);
+    announce(`门店 ${data.name} 创建成功（HTTP ${status}）`);
+    await refreshShopData();
     $("photoFile").focus();
   } catch (error) {
     const info = describeApiError(error);
@@ -899,13 +1042,13 @@ async function handleFileSelect() {
   renderPrecheck();
 }
 
-async function uploadNewPhoto({ file, category, width = 0, height = 0, sha256, idempotencyKey, slotToBind = "" }) {
+async function uploadNewPhoto({ file, slot, width = 0, height = 0, sha256, idempotencyKey, slotToBind = "" }) {
   if (!state.shop) return null;
   const digest = sha256 || sha256Bytes(await file.arrayBuffer());
   const entry = {
     id: newIdempotencyKey("pending"),
     file,
-    category,
+    slot,
     name: file.name,
     size: file.size,
     width,
@@ -927,56 +1070,30 @@ async function performUpload(entry) {
   entry.error = null;
   $("uploadError").hidden = true;
   renderPhotos();
-  const expiresMs = Date.now() + state.settings.rightsDays * 86_400_000;
   try {
-    const { data, mock } = await api.uploadPhoto({
-      tenant: state.settings.tenant,
-      store: state.shop.id,
-      grant: state.settings.grant,
-      expiresMs,
+    const { data, status } = await api.uploadShopPhoto({
+      shopId: state.shop.id,
+      slot: entry.slot,
       sha256: entry.sha256,
       size: entry.size,
       file: entry.file,
       idempotencyKey: entry.idempotencyKey,
     });
-    setMockFlag(mock);
     const previewDataUrl = await readFileAsDataUrl(entry.file);
-    const photo = {
-      assetHash: data.assetHash,
-      category: entry.category,
-      name: entry.name,
-      size: entry.size,
-      width: entry.width,
-      height: entry.height,
-      trace: data.trace,
-      validation: data.validation,
-      previewDataUrl,
-      objectUrl: trackObjectUrl(URL.createObjectURL(entry.file)),
-    };
-    const existingIndex = state.photos.findIndex((item) => item.assetHash === photo.assetHash);
-    if (existingIndex >= 0) {
-      state.photos[existingIndex] = { ...state.photos[existingIndex], ...photo };
-    } else {
-      state.photos.push(photo);
-    }
+    data.previewDataUrl = previewDataUrl;
+    data.objectUrl = trackObjectUrl(URL.createObjectURL(entry.file));
     state.uploads = state.uploads.filter((item) => item.id !== entry.id);
-    store.savePhotos(state.shop.id, state.photos);
-    announce(`照片 ${entry.name} 上传成功`);
-    renderAll();
-    await loadRecommendations();
+    announce(`照片 ${entry.name} 已上传到槽位 ${data.slot}（HTTP ${status}）`);
+    await refreshShopData();
     if (entry.slotToBind) {
-      bindSlot(entry.slotToBind, photo.assetHash);
+      bindSlot(entry.slotToBind, data.sha256);
     }
-    return photo;
+    return data;
   } catch (error) {
-    entry.status = error?.status === 422 ? "invalid" : "error";
+    entry.status = [413, 415, 422].includes(error?.status) ? "invalid" : "error";
     entry.error = error;
     renderPhotos();
-    if (entry.status === "invalid") {
-      $("uploadError").textContent = `不通过：${describeApiError(error).message}`;
-    } else {
-      $("uploadError").textContent = `上传失败：${describeApiError(error).message}`;
-    }
+    $("uploadError").textContent = `${entry.status === "invalid" ? "不通过" : "上传失败"}：${describeApiError(error).message}`;
     $("uploadError").hidden = false;
     return null;
   }
@@ -994,7 +1111,7 @@ async function handleUploadSubmit(event) {
   const current = pendingFile;
   const photo = await uploadNewPhoto({
     file: current.file,
-    category: $("photoCategory").value,
+    slot: $("photoCategory").value,
     width: current.width,
     height: current.height,
     sha256: current.sha256,
@@ -1006,50 +1123,8 @@ async function handleUploadSubmit(event) {
   }
 }
 
-async function loadRecommendations() {
-  if (!state.shop || state.photos.length === 0) return;
-  const seq = ++recommendSeq;
-  state.recommendLoading = true;
-  renderRecommendations();
-  try {
-    const { data, mock } = await api.recommend({
-      tenant: state.settings.tenant,
-      store: state.shop.id,
-      photos: state.photos.map((photo) => photo.assetHash),
-      industry: toIndustry(state.shop.category),
-      idempotencyKey: newIdempotencyKey("recommend"),
-    });
-    if (seq !== recommendSeq) return;
-    setMockFlag(mock);
-    showAlert("global", null);
-    state.matches = data.matches;
-    state.recommendTrace = data.trace;
-    state.recommendWarnings = data.warnings;
-    if (!selectedMatch() && state.selectedKey) {
-      state.selectedKey = "";
-      state.preview = null;
-      state.previewSnapshot = null;
-      state.confirmation = null;
-    }
-    const match = selectedMatch();
-    if (match) {
-      restoreSelectedTemplate(state.selectedKey, { fillMissing: true });
-    } else {
-      renderAll();
-    }
-  } catch (error) {
-    if (seq !== recommendSeq) return;
-    showAlert("global", error, loadRecommendations);
-  } finally {
-    if (seq === recommendSeq) {
-      state.recommendLoading = false;
-      renderRecommendations();
-    }
-  }
-}
-
 function selectTemplate(key, { scroll = false } = {}) {
-  const match = state.matches.find((item) => matchKey(item) === key);
+  const match = state.recommendation?.matches.find((item) => item.key === key);
   if (!match || !state.shop) return;
   if (key === state.selectedKey && state.preview && !state.previewDirty) {
     if (scroll) $("studioSection").scrollIntoView({ behavior: "smooth", block: "start" });
@@ -1062,10 +1137,10 @@ function selectTemplate(key, { scroll = false } = {}) {
   }
 }
 
-function restoreSelectedTemplate(key, { fillMissing = false } = {}) {
-  const match = state.matches.find((item) => matchKey(item) === key);
+function restoreSelectedTemplate(key, { fillMissing = false, forcePreview = false } = {}) {
+  const match = state.recommendation?.matches.find((item) => item.key === key);
   if (!match || !state.shop) return;
-  const draft = store.getDraft(state.shop.id);
+  const draft = store.getDraft(shopKey());
   const savedBindings = Array.isArray(draft.bindingsByKey?.[key])
     ? draft.bindingsByKey[key].filter((binding) => match.slots.some((slot) => slot.slot === binding.slot))
     : defaultBindingsForMatch(match, state.photos);
@@ -1085,17 +1160,18 @@ function restoreSelectedTemplate(key, { fillMissing = false } = {}) {
 
   state.bindings = savedBindings;
   if (!state.itemByKey[key]) {
-    state.itemByKey[key] = makeItemId(state.shop.id, match.originalId);
+    state.itemByKey[key] = makeItemId(state.shop.id, match.templateId);
   }
   const savedPreview = draft.previewByKey?.[key];
   const savedConfirmation = draft.confirmationByKey?.[key] || null;
   const bindingsUnchanged =
     savedPreview &&
     savedPreview.snapshot?.matchKey === key &&
-    canonicalJson(savedPreview.snapshot.bindings) === canonicalJson(state.bindings);
+    canonicalJson(savedPreview.snapshot.bindings) === canonicalJson(state.bindings) &&
+    savedPreview.preview?.hasVideo === match.hasVideo;
 
   state.playback = null;
-  if (bindingsUnchanged) {
+  if (bindingsUnchanged && !forcePreview) {
     state.preview = savedPreview.preview;
     state.previewSnapshot = savedPreview.snapshot;
     state.previewDirty = false;
@@ -1126,6 +1202,7 @@ function setupVideo(forceReload = false) {
     state.videoStatus = "empty";
     video.pause();
     video.removeAttribute("src");
+    video.removeAttribute("data-src");
     return;
   }
   if (forceReload || video.dataset.src !== src) {
@@ -1138,84 +1215,44 @@ function setupVideo(forceReload = false) {
   }
 }
 
-async function handleVideoError() {
-  if (state.videoMode !== "server") return;
-  const src = currentVideoSrc();
-  if (!src) {
-    state.videoStatus = "empty";
-    renderStudio();
-    return;
-  }
-  const probe = await api.probeVideo(src);
-  setMockFlag(probe.mock);
-  if (!currentVideoSrc() || state.videoMode !== "server") return;
-  if ([404, 410, 204].includes(probe.status)) {
-    state.videoStatus = "empty";
-    state.videoError = null;
-  } else {
-    state.videoStatus = "error";
-    state.videoError = {
-      status: probe.status,
-      message:
-        probe.status === 401 || probe.status === 403
-          ? `原片访问被拒绝（HTTP ${probe.status}），请检查登录态或门店授权后重试。`
-          : `原片加载失败（${probe.status ? `HTTP ${probe.status}` : "网络或解码错误"}），请重试。`,
-    };
-  }
-  renderStudio();
-}
-
-async function requestPlayback() {
-  const match = selectedMatch();
-  if (!match || !state.preview || state.previewDirty || state.videoMode !== "server") return;
-  state.playbackLoading = true;
-  showAlert("studio", null);
-  renderStudio();
-  try {
-    const { data, mock } = await api.playback({
-      tenant: state.settings.tenant,
-      store: state.shop.id,
-      item: state.preview.item,
-      revision: state.preview.revision,
-      originalId: match.originalId,
-      originalVersion: match.originalVersion,
-      sourceHash: match.sourceHash,
-      templateVersion: match.templateVersion,
-      sessionId: state.preview.sessionId,
-    });
-    setMockFlag(mock);
-    state.playback = { ...data, revision: state.preview.revision };
-    announce("已获取完整播放凭证，可确认模板");
-  } catch (error) {
-    showAlert("studio", error, requestPlayback);
-  } finally {
-    state.playbackLoading = false;
-    renderStudio();
-  }
-}
-
 function schedulePreview() {
   clearTimeout(previewTimer);
   previewTimer = setTimeout(() => loadPreview(), 250);
 }
 
 async function loadPreview() {
-  const match = selectedMatch();
+  const match = currentMatch();
   if (!match || !state.shop) return;
   const seq = ++previewSeq;
-  const item = state.itemByKey[state.selectedKey] || makeItemId(state.shop.id, match.originalId);
-  state.itemByKey[state.selectedKey] = item;
   const bindingsSnapshot = state.bindings.map((binding) => ({ ...binding }));
-  const params = buildParams(match, bindingsSnapshot);
-  const paramsHash = computeParamsHash(params);
   state.previewLoading = true;
   state.previewDirty = true;
   state.playback = null;
   showAlert("studio", null);
   renderStudio();
   try {
-    const { data, mock } = await api.preview({
-      tenant: state.settings.tenant,
+    if (!match.hasVideo) {
+      const { data } = await api.getShopPreview(state.shop.id);
+      if (seq !== previewSeq) return;
+      state.preview = data;
+      state.previewSnapshot = {
+        bindings: bindingsSnapshot,
+        paramsHash: "",
+        matchKey: state.selectedKey,
+      };
+      state.previewDirty = false;
+      state.playback = null;
+      persistDraft();
+      renderAll();
+      return;
+    }
+
+    const params = buildParams(match, bindingsSnapshot);
+    const paramsHash = computeParamsHash(params);
+    const item = state.itemByKey[state.selectedKey] || makeItemId(state.shop.id, match.templateId);
+    state.itemByKey[state.selectedKey] = item;
+    const { data } = await api.preview({
+      tenant: state.shop.tenant,
       store: state.shop.id,
       item,
       expectedRevision: state.revisionByItem[item] || 0,
@@ -1224,14 +1261,13 @@ async function loadPreview() {
       paramsHash,
     });
     if (seq !== previewSeq) return;
-    setMockFlag(mock);
     state.preview = data;
     state.previewSnapshot = { bindings: bindingsSnapshot, paramsHash, matchKey: state.selectedKey };
     state.revisionByItem[item] = data.revision;
     state.previewDirty = false;
     state.playback = null;
     persistDraft();
-    if (data.original && $("originalVideo").dataset.src !== data.original) {
+    if (data.videoUrl && $("originalVideo").dataset.src !== data.videoUrl) {
       setupVideo(true);
     }
     renderAll();
@@ -1243,6 +1279,43 @@ async function loadPreview() {
       state.previewLoading = false;
       renderStudio();
     }
+  }
+}
+
+async function handleVideoError() {
+  if (state.videoMode !== "server" || !currentMatch()?.hasVideo) return;
+  state.videoStatus = "error";
+  state.videoError = {
+    message: "视频原片加载或解码失败（可能是鉴权过期、地址失效或格式不支持），请重试。",
+  };
+  renderStudio();
+}
+
+async function requestPlayback() {
+  const match = currentMatch();
+  if (!match || !match.hasVideo || !state.preview || state.preview.source !== "v1" || state.previewDirty || state.videoMode !== "server") return;
+  state.playbackLoading = true;
+  showAlert("studio", null);
+  renderStudio();
+  try {
+    const { data } = await api.playback({
+      tenant: state.shop.tenant,
+      store: state.shop.id,
+      item: state.preview.item,
+      revision: state.preview.revision,
+      originalId: match.originalId,
+      originalVersion: match.originalVersion,
+      sourceHash: match.sourceHash,
+      templateVersion: match.templateVersion,
+      sessionId: state.preview.sessionId,
+    });
+    state.playback = { ...data, revision: state.preview.revision };
+    announce("已获取完整播放凭证，可确认模板");
+  } catch (error) {
+    showAlert("studio", error, requestPlayback);
+  } finally {
+    state.playbackLoading = false;
+    renderStudio();
   }
 }
 
@@ -1274,7 +1347,6 @@ function updateCrop(slotName, crop) {
 async function handleSlotAddPhoto(input) {
   const file = input.files?.[0];
   const slotName = input.dataset.slot;
-  const category = input.dataset.category || "other";
   input.value = "";
   if (!file || !slotName) return;
   if (!$("rightsConfirm").checked) {
@@ -1288,11 +1360,11 @@ async function handleSlotAddPhoto(input) {
     showAlert("studio", new Error(`不通过：${check.errors.join("；")}`));
     return;
   }
-  await uploadNewPhoto({ file, category, width: dims.width, height: dims.height, slotToBind: slotName });
+  await uploadNewPhoto({ file, slot: slotName, width: dims.width, height: dims.height, slotToBind: slotName });
 }
 
 async function handleConfirm() {
-  const match = selectedMatch();
+  const match = currentMatch();
   const gate = evaluateConfirmGate({
     shopReady: Boolean(state.shop),
     template: match,
@@ -1303,7 +1375,7 @@ async function handleConfirm() {
     playback: state.playback,
     busy: state.confirming || state.playbackLoading,
   });
-  if (!gate.allowed || !match || !state.preview || !state.previewSnapshot || !state.playback) {
+  if (!gate.allowed || !match?.hasVideo || !state.preview || state.preview.source !== "v1" || !state.previewSnapshot || !state.playback) {
     renderStudio();
     return;
   }
@@ -1311,8 +1383,8 @@ async function handleConfirm() {
   showAlert("studio", null);
   renderStudio();
   try {
-    const { data, mock } = await api.confirm({
-      tenant: state.settings.tenant,
+    const { data } = await api.confirm({
+      tenant: state.shop.tenant,
       store: state.shop.id,
       item: state.preview.item,
       revision: state.preview.revision,
@@ -1324,7 +1396,6 @@ async function handleConfirm() {
       paramsHash: state.previewSnapshot.paramsHash,
       playbackEvent: state.playback.playbackEvent,
     });
-    setMockFlag(mock);
     state.confirmation = {
       confirmation: data.confirmation,
       trace: data.trace,
@@ -1353,21 +1424,11 @@ async function handleConfirm() {
   }
 }
 
-function escapeHtml(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (char) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  })[char]);
-}
-
 function bindEvents() {
   $("shopForm").addEventListener("submit", handleCreateShop);
   $("reloadShopButton").addEventListener("click", () => state.shop && loadShop(state.shop.id, { restoring: true }));
   $("resetShopButton").addEventListener("click", () => {
-    store.setShopId("");
+    store.setShopSession(null);
     state.shop = null;
     resetWorkspace();
     showAlert("global", null);
@@ -1379,25 +1440,24 @@ function bindEvents() {
   $("settingsForm").addEventListener("submit", (event) => {
     event.preventDefault();
     state.settings = {
-      tenant: $("settingTenant").value.trim() || "local-dev",
+      devUser: $("settingDevUser").value.trim() || "employee",
+      tenant: $("settingTenant").value.trim() || "local",
       token: $("settingToken").value.trim(),
-      grant: $("settingGrant").value.trim() || "synthetic-grant",
-      rightsDays: Math.max(1, Math.min(3650, Number($("settingRightsDays").value) || 365)),
     };
     store.saveSettings(state.settings);
     $("settingsSaved").textContent = "已保存";
     setTimeout(() => { $("settingsSaved").textContent = ""; }, 2000);
     renderShop();
-    if (state.shop && state.photos.length > 0) loadRecommendations();
+    if (state.shop) loadShop(state.shop.id, { restoring: true });
   });
 
   $("photoCategory").innerHTML = PHOTO_CATEGORIES.map(
-    (category) => `<option value="${category.id}">${category.label}</option>`,
+    (category) => `<option value="${category.id}">${category.label}（${category.id}）</option>`,
   ).join("");
   $("photoFile").addEventListener("change", handleFileSelect);
   $("rightsConfirm").addEventListener("change", renderPrecheck);
   $("uploadForm").addEventListener("submit", handleUploadSubmit);
-  $("recommendRefresh").addEventListener("click", loadRecommendations);
+  $("recommendRefresh").addEventListener("click", refreshShopData);
   $("changeTemplateButton").addEventListener("click", () => $("recommendSection").scrollIntoView({ behavior: "smooth" }));
 
   $("slotList").addEventListener("change", (event) => {
@@ -1425,8 +1485,8 @@ function bindEvents() {
     state.videoStatus = "ready";
     renderPlaybackStatus();
   });
-  video.addEventListener("timeupdate", renderPlaybackStatus);
   video.addEventListener("error", handleVideoError);
+  video.addEventListener("timeupdate", renderPlaybackStatus);
   video.addEventListener("ended", requestPlayback);
   $("syntheticVideoButton").addEventListener("click", () => {
     state.videoMode = state.videoMode === "synthetic" ? "server" : "synthetic";
@@ -1438,15 +1498,18 @@ function bindEvents() {
 
 async function init() {
   const settings = state.settings;
+  $("settingDevUser").value = settings.devUser;
   $("settingTenant").value = settings.tenant;
   $("settingToken").value = settings.token;
-  $("settingGrant").value = settings.grant;
-  $("settingRightsDays").value = String(settings.rightsDays);
   bindEvents();
   renderAll();
-  const savedShopId = store.getShopId();
-  if (savedShopId) {
-    await loadShop(savedShopId, { restoring: true });
+  const saved = store.getShopSession();
+  if (saved?.shopId) {
+    state.settings.tenant = saved.tenant;
+    if (saved.owner) state.settings.devUser = saved.owner;
+    $("settingTenant").value = state.settings.tenant;
+    $("settingDevUser").value = state.settings.devUser;
+    await loadShop(saved.shopId, { restoring: true });
   }
 }
 

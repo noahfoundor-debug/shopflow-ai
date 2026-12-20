@@ -1,7 +1,6 @@
-import { DEFAULT_RIGHTS_DAYS, DEFAULT_SHOP_CATEGORY } from "./contract.js";
+import { DEFAULT_DEV_USER, DEFAULT_SHOP_CATEGORY, DEFAULT_TENANT } from "./contract.js";
 
 const PREFIX = "shopflow.fe02";
-const MAX_INLINE_PREVIEW_BYTES = 1024 * 1024;
 
 function safeGet(storage, key) {
   try {
@@ -43,66 +42,60 @@ export function createStore(win = globalThis) {
   const session = win.sessionStorage;
 
   return {
-    getShopId() {
-      return safeGet(local, `${PREFIX}.shopId`) || "";
+    getShopSession() {
+      const data = readJson(local, `${PREFIX}.shopSession`, null);
+      if (data && typeof data.shopId === "string" && data.shopId) {
+        return {
+          shopId: data.shopId,
+          tenant: typeof data.tenant === "string" && data.tenant ? data.tenant : DEFAULT_TENANT,
+          owner: typeof data.owner === "string" ? data.owner : "",
+        };
+      }
+      const legacyId = safeGet(local, `${PREFIX}.shopId`);
+      if (legacyId) {
+        const settings = this.getSettings();
+        return { shopId: legacyId, tenant: settings.tenant, owner: settings.devUser };
+      }
+      return null;
     },
-    setShopId(id) {
-      if (id) safeSet(local, `${PREFIX}.shopId`, id);
-      else safeRemove(local, `${PREFIX}.shopId`);
+    setShopSession(sessionData) {
+      if (sessionData?.shopId) {
+        safeSet(local, `${PREFIX}.shopSession`, JSON.stringify({
+          shopId: sessionData.shopId,
+          tenant: sessionData.tenant || DEFAULT_TENANT,
+          owner: sessionData.owner || "",
+        }));
+      } else {
+        safeRemove(local, `${PREFIX}.shopSession`);
+      }
+      safeRemove(local, `${PREFIX}.shopId`);
     },
     getSettings() {
       return {
-        tenant: safeGet(local, `${PREFIX}.tenant`) || "local-dev",
-        grant: safeGet(local, `${PREFIX}.grant`) || "synthetic-grant",
-        rightsDays: Number(safeGet(local, `${PREFIX}.rightsDays`)) || DEFAULT_RIGHTS_DAYS,
-        token: safeGet(session, `${PREFIX}.token`) || "",
+        devUser: safeGet(local, `${PREFIX}.devUser`) || DEFAULT_DEV_USER,
+        tenant: safeGet(local, `${PREFIX}.tenant`) || DEFAULT_TENANT,
+        token: safeGet(session, `${PREFIX}.shopToken`) || "",
       };
     },
     saveSettings(settings) {
-      if (settings.tenant !== undefined) safeSet(local, `${PREFIX}.tenant`, settings.tenant.trim() || "local-dev");
-      if (settings.grant !== undefined) safeSet(local, `${PREFIX}.grant`, settings.grant.trim() || "synthetic-grant");
-      if (settings.rightsDays !== undefined) {
-        const days = Math.max(1, Math.min(3650, Number(settings.rightsDays) || DEFAULT_RIGHTS_DAYS));
-        safeSet(local, `${PREFIX}.rightsDays`, String(days));
+      if (settings.devUser !== undefined) {
+        safeSet(local, `${PREFIX}.devUser`, settings.devUser.trim() || DEFAULT_DEV_USER);
+      }
+      if (settings.tenant !== undefined) {
+        safeSet(local, `${PREFIX}.tenant`, settings.tenant.trim() || DEFAULT_TENANT);
       }
       if (settings.token !== undefined) {
-        if (settings.token) safeSet(session, `${PREFIX}.token`, settings.token.trim());
-        else safeRemove(session, `${PREFIX}.token`);
+        if (settings.token) safeSet(session, `${PREFIX}.shopToken`, settings.token.trim());
+        else safeRemove(session, `${PREFIX}.shopToken`);
       }
     },
-    getPhotos(shopId) {
-      if (!shopId) return [];
-      const rows = readJson(local, `${PREFIX}.photos.${shopId}`, []);
-      return Array.isArray(rows) ? rows.filter((row) => row && typeof row.assetHash === "string") : [];
+    getDraft(shopKey) {
+      if (!shopKey) return {};
+      return readJson(local, `${PREFIX}.draft.${shopKey}`, {}) || {};
     },
-    savePhotos(shopId, photos) {
-      if (!shopId) return;
-      const serializable = photos.map((photo) => ({
-        assetHash: photo.assetHash,
-        category: photo.category,
-        name: photo.name,
-        size: photo.size,
-        width: photo.width || 0,
-        height: photo.height || 0,
-        trace: photo.trace || "",
-        validation: photo.validation || null,
-        previewDataUrl:
-          photo.previewDataUrl && photo.size <= MAX_INLINE_PREVIEW_BYTES ? photo.previewDataUrl : "",
-      }));
-      safeSet(local, `${PREFIX}.photos.${shopId}`, JSON.stringify(serializable));
-    },
-    getDraft(shopId) {
-      if (!shopId) return {};
-      return readJson(local, `${PREFIX}.draft.${shopId}`, {}) || {};
-    },
-    saveDraft(shopId, draft) {
-      if (!shopId) return;
-      safeSet(local, `${PREFIX}.draft.${shopId}`, JSON.stringify(draft));
-    },
-    clearShopData(shopId) {
-      if (!shopId) return;
-      safeRemove(local, `${PREFIX}.photos.${shopId}`);
-      safeRemove(local, `${PREFIX}.draft.${shopId}`);
+    saveDraft(shopKey, draft) {
+      if (!shopKey) return;
+      safeSet(local, `${PREFIX}.draft.${shopKey}`, JSON.stringify(draft));
     },
   };
 }

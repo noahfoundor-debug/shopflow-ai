@@ -22,26 +22,22 @@
           <summary>接口与授权设置</summary>
           <form id="settingsForm" class="settings-body">
             <label>
-              租户标识 tenant
-              <input id="settingTenant" name="tenant" autocomplete="off" placeholder="local-dev" />
+              开发身份 X-Dev-User
+              <input id="settingDevUser" name="devUser" autocomplete="off" placeholder="employee" />
             </label>
             <label>
-              会话令牌 Bearer Token（仅保存在本次会话）
-              <input id="settingToken" name="token" type="password" autocomplete="off" placeholder="未登录时可留空，401 时在此填写" />
+              租户标识 X-Dev-Tenant
+              <input id="settingTenant" name="tenant" autocomplete="off" placeholder="local" />
             </label>
             <label>
-              素材商用授权凭证 grant
-              <input id="settingGrant" name="grant" autocomplete="off" placeholder="synthetic-grant" />
-            </label>
-            <label>
-              授权有效期（天）
-              <input id="settingRightsDays" name="rightsDays" type="number" min="1" max="3650" value="365" />
+              门店令牌 X-Shop-Token（可选，仅本次会话）
+              <input id="settingToken" name="token" type="password" autocomplete="off" placeholder="留空则使用 X-Dev-User 开发者身份" />
             </label>
             <div class="settings-actions">
               <button type="submit" class="btn btn-small btn-primary">保存设置</button>
               <span id="settingsSaved" class="muted" role="status"></span>
             </div>
-            <p class="muted small">所有请求均发往当前页面同源地址（本地预览 http://127.0.0.1:8765）。</p>
+            <p class="muted small">默认直连同源真实服务；仅 URL 显式带 ?mock=1 时进入模拟模式。凭据不写入日志、URL 或截图。</p>
           </form>
         </details>
       </div>
@@ -95,18 +91,18 @@
         <div class="section-head">
           <div>
             <h2 id="uploadHeading">2. 照片分类上传与校验</h2>
-            <p class="muted">仅需上传照片，无需上传视频。支持 JPEG / PNG，单张不超过 20MiB、不超过 4000 万像素。</p>
+            <p class="muted">按模板槽位上传照片（pot / dish / storefront / menu 等），无需上传视频。支持 JPEG / PNG / WebP，单张不超过 20MiB、不超过 4000 万像素。</p>
           </div>
         </div>
         <div class="upload-layout">
           <form id="uploadForm" class="upload-form">
             <label>
-              照片分类
-              <select id="photoCategory" name="category"></select>
+              照片槽位 slot
+              <select id="photoCategory" name="slot"></select>
             </label>
             <label>
               选择照片文件
-              <input id="photoFile" name="file" type="file" accept="image/jpeg,image/png" />
+              <input id="photoFile" name="file" type="file" accept="image/jpeg,image/png,image/webp" />
             </label>
             <div id="filePrecheck" class="precheck muted">尚未选择文件。</div>
             <label class="checkbox-row">
@@ -131,7 +127,8 @@
           </div>
           <button id="recommendRefresh" type="button" class="btn btn-small" disabled>重新推荐</button>
         </div>
-        <div id="recommendStatus" class="status-box muted">请先完成建档并至少上传 1 张照片。</div>
+        <div id="recommendStatus" class="status-box muted">请先完成建档，服务端将按已传照片计算模板匹配与缺项。</div>
+        <ul id="recommendHints" class="reason-list is-optional"></ul>
         <div id="templateGrid" class="template-grid"></div>
       </section>
 
@@ -167,6 +164,10 @@
               <p id="playbackStatus" class="muted small">完整播放原片后，将自动向服务端申请播放凭证。</p>
               <button id="syntheticVideoButton" type="button" class="btn btn-small btn-ghost">查看本地测试占位画面</button>
             </div>
+            <div id="originalPhotosWrap" class="original-photos-wrap" hidden>
+              <h3>原片引用的本店真实照片</h3>
+              <div id="originalPhotos" class="original-photos"></div>
+            </div>
 
             <div class="timeline-card">
               <h3>模板时间轴与槽位</h3>
@@ -183,7 +184,7 @@
               <div id="missingSummary" class="missing-summary"></div>
               <ul id="gateReasons" class="gate-reasons"></ul>
               <button id="confirmButton" type="button" class="btn btn-primary btn-block" disabled>确认模板</button>
-              <p class="muted small">本阶段仅确认模板与槽位绑定，不会启动视频生成或产生生成费用。</p>
+              <p class="muted small">本阶段仅确认模板与槽位绑定，不会启动视频生成或产生生成费用；has_video=false 时禁止确认。</p>
               <div id="confirmResult" class="alert alert-success" role="status" hidden></div>
             </div>
           </div>
