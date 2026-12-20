@@ -72,7 +72,8 @@ class Tests(unittest.TestCase):
     def test_batch_review_is_exact(self):
         for pairs, count in ((sync.BATCH_IMAGES, 2), (sync.BATCH_LEDGERS, 4),
                              (sync.BATCH_TOKEN_FIXTURES, 24),
-                             (sync.REVIEW_LEDGERS, 4), (sync.REVIEW_MATCHES, 26)):
+                             (sync.REVIEW_LEDGERS, 4), (sync.REVIEW_MATCHES, 59),
+                             (sync.INT11_TESTS, 1), (sync.INT11_MATCHES, 33)):
             self.assertEqual(len(pairs), count)
             for path, oid in pairs:
                 with self.subTest(path=path, oid=oid):

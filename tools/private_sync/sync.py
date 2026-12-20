@@ -122,7 +122,11 @@ REVIEW_LEDGERS = {
     ("ops/usage.csv", "e08b8f2a8a132da78fe1b13fa0b643b52ad4b5d1"),
 }
 
-LEDGERS = BATCH_LEDGERS | REVIEW_LEDGERS | {
+INT11_TESTS = {
+    ("apps/web/tests/industry.chrome.cjs", "0c3dd764201d3e57bb603eded4e01420192f0254"),
+}
+
+LEDGERS = BATCH_LEDGERS | REVIEW_LEDGERS | INT11_TESTS | {
     # b15ad50: reviewed integration snapshot.
     ("ops/progress.csv", "b89be6de6e118e954d9b8ca36870ecf7e071efbe"),
     ("ops/progress.csv", "180625b78e61161ab10d59f21d10a731dd5b3105"),
@@ -203,7 +207,43 @@ TOKEN_FIXTURES = BATCH_TOKEN_FIXTURES | {
 
 # Character spans in the exact decoded blobs, including a mock MP4
 # filename caught by the email pattern. Other matches remain blocked.
-REVIEW_MATCHES = {
+INT11_MATCHES = {
+    ("apps/web/src/app.js", "369bf2467cc891d351158077a5fd0c9012b01cdc"): {(69155, 69180), (1371, 1398), (69043, 69057)},
+    ("apps/web/src/app.js", "90564a561b2bdde20558d7abbe776e30a4db4b24"): {(70687, 70701), (70799, 70824), (1405, 1432)},
+    ("apps/web/src/mock.js", "07aac53e27f5f56e5996eff6db608c400a1682aa"): {(2883, 2906)},
+    ("apps/web/src/slots.js", "ca72056097648d5465b33863e0951a71292039d2"): {(113204, 113215)},
+    ("apps/web/src/slots.js", "df108b845e4a68f769fedb3a46cb4baf3c125411"): {(113204, 113215)},
+    ("apps/web/tests/unit.test.mjs", "bba6f0aa5ead05d1d45aaeaf94d8b2039be02644"): {(37638, 37650), (4272, 4302), (39063, 39077), (37849, 37862), (34018, 34032), (15694, 15712), (38282, 38296)},
+    ("apps/web/tests/unit.test.mjs", "c2bb2c6425aac50b02987c74e008252a652a41fb"): {(37638, 37650), (4272, 4302), (39063, 39077), (37849, 37862), (34018, 34032), (15694, 15712), (38282, 38296)},
+    ("contracts/build.py", "401bfacfa228880de65c11872da0622245b3ab58"): {(13524, 13538)},
+    ("contracts/build.py", "49c8a630dfc816b7c744738722f102cc8347b91f"): {(7393, 7407)},
+    ("contracts/build.py", "bfddca3f6090ff5b694f0a94fc3182d983cbdf08"): {(10568, 10582)},
+    ("contracts/build.py", "cff5534d6f1adee46e623766359ae961e4463cd6"): {(14480, 14494)},
+    ("contracts/build.py", "f53b6816a5f0ed728495c88c5ebd07180d55af44"): {(9478, 9492)},
+    ("contracts/catalog.identity.json", "dfb672d0541650afbc90ee58a166d54144299770"): {(127442, 127453)},
+    ("contracts/industry-catalog.json", "d8ec6ecb0db2530be023b75e10bb106972a47e00"): {(34739, 34750)},
+    ("contracts/openapi.local.json", "3f9bec1fbff0d993d10eb5f428c344ec2b71bcf0"): {(195133, 195149)},
+    ("contracts/openapi.local.json", "d01ee3598af455b4af8c51d9d8249491857fb651"): {(196502, 196518), (293329, 293340)},
+    ("contracts/openapi.local.json", "d155bc6b8168e2b5b5feaa7a2e76637f71067e39"): {(194910, 194926)},
+    ("contracts/openapi.local.json", "e223e7add2145c81b330962ac5e602231fd9d7b2"): {(195374, 195390)},
+    ("contracts/openapi.local.json", "ffc55f519439ad35fad94c3936f380c03aaa6ee5"): {(194910, 194926)},
+    ("services/api/batch_queue.py", "58c50d8cf0286450150dc45e09e21f305d890c48"): {(14170, 14197)},
+    ("services/api/batch_queue.py", "6feb934eb9afcc6deae5740296718e91eec3d135"): {(14363, 14390)},
+    ("services/api/batch_queue.py", "d218c2d268feaaa7e7165d49e1ead024a8c8c9fd"): {(14425, 14452)},
+    ("services/api/server.py", "2d7a9e3506329c21c12fb0d10b18b7228aba5c7e"): {(14417, 14441)},
+    ("services/api/server.py", "886981819a87cc27c2727f2456a143f63cece9ae"): {(14417, 14441)},
+    ("services/api/tests/batch_fixture.py", "b89538ce6f75be02983f82055b75d2c27f3623ef"): {(6153, 6170), (4998, 5015)},
+    ("services/api/tests/batch_fixture.py", "c49a0ef6dc7b8f4a24c7982d479a09e54d2016da"): {(6368, 6385), (5213, 5230)},
+    ("services/api/tests/batch_fixture.py", "e29e024728d819b1801677917e5ba3853c94dfe6"): {(6327, 6344), (5172, 5189)},
+    ("services/api/tests/test_api.py", "100be0918db6a16acf4937cdf3c26f06cf4e563e"): {(51012, 51026), (49032, 49050), (52403, 52418), (87965, 87979), (52599, 52614), (53871, 53885)},
+    ("services/api/tests/test_api.py", "166ab9e0c85a3544359d79f68b701f0e9fdc1e46"): {(50926, 50941), (51122, 51137), (49535, 49549), (47555, 47573), (52394, 52408), (86443, 86457)},
+    ("services/api/tests/test_api.py", "60ce8960d4bb5f552b518fcd05f48d2557cefd11"): {(49028, 49046), (52595, 52610), (52399, 52414), (87916, 87930), (53867, 53881), (51008, 51022)},
+    ("services/api/tests/test_render_queue.py", "2ea81c018184e3739898cf293bb3fa106f336a62"): {(23758, 23777), (4522, 4539), (4750, 4767)},
+    ("services/api/tests/test_render_queue.py", "89e5f608ae652522f0064e5f76ba5f5ac208c9ad"): {(4716, 4733), (23687, 23706), (4488, 4505)},
+    ("services/api/tests/test_render_queue.py", "d64727787f6eefb69439f5586bb7e32f5473c938"): {(2473, 2490), (20656, 20675), (2701, 2718)},
+}
+
+REVIEW_MATCHES = INT11_MATCHES | {
     ("apps/web/src/app.js", "4e9869035ff563924b8241c170e83363cc4fcc56"): {(1158, 1185)},
     ("apps/web/tests/unit.test.mjs", "8e8109acee1f00b3ba2d4c21d3173748307a6cbb"): {(4272, 4302), (15694, 15712), (34018, 34032)},
     ("services/api/batch_queue.py", "2335da29ef3d97896cf213afa90d6711362cdd3c"): {(13541, 13568)},
