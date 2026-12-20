@@ -21,8 +21,9 @@ def reject(value, spec):
 root = Path(__file__).resolve().parents[2] / "contracts"
 with TemporaryDirectory() as tmp:
     script = copyfile(root / "build.py", Path(tmp) / "build.py")
+    copyfile(root / "catalog.identity.json", Path(tmp) / "catalog.identity.json")
     subprocess.run([sys.executable, str(script)], check=True)
-    for name in ("openapi.json", "openapi.local.json", "task.json"):
+    for name in ("openapi.json", "openapi.local.json", "task.json", "industry-catalog.json"):
         assert (Path(tmp) / name).read_text(encoding="utf8") == (root / name).read_text(encoding="utf8"), name
 
 base = json.loads((root / "openapi.json").read_bytes())["paths"]
