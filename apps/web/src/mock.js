@@ -192,3 +192,51 @@ function buildMockRecommend(shop, list) {
     recommendations,
   };
 }
+
+// Explicit test fixture only. No production shop receives a grant here.
+export function batchFixture(access) {
+  const history = new Map(), batches = new Map();
+  let serial = 0;
+  return async (path, {body, idempotencyKey}) => {
+    const {user,tenant,store,granted,stale} = access;
+    const fail = (status,code)=>{ throw Object.assign(Error(code),{status,code}); };
+    if (!user) fail(401,"LOGIN");
+    if (user !== access.owner || tenant !== body.tenant || store !== body.store) fail(403,"DENIED");
+    const read = path === "/v1/status";
+    if (!read && !granted) fail(403,"REVOKED");
+    if (!read && stale) fail(409,"STALE_CONFIRMATION");
+    const key = JSON.stringify([user,tenant,store,path,idempotencyKey]);
+    const saved = history.get(key);
+    const text = JSON.stringify(body);
+    if (saved && saved.text !== text) fail(409,"CONFLICT");
+    if (saved && !read) return structuredClone(saved.result);
+    const data = {trace:"fixture"};
+    if (path === "/v1/batch") {
+      data.batch = "b"+ ++serial;
+      data.lines = body.items.map(({item,revision})=>({item,revision,lineId:"l"+ ++serial,attempt:"a"+ ++serial,state:"queued"}));
+      batches.set(data.batch,data.lines.map(l=>({...l,state:"failed",reason:"TIMEOUT"})));
+    } else if (read) {
+      const lines = batches.get(body.batch);
+      if (!lines) fail(403,"DENIED");
+      data.lines = lines.map(l=>({...l,reason:!granted ? "REVOKED" : stale ? "STALE_CONFIRMATION" : l.reason}));
+    } else {
+      const line = [...batches.values()].flat().find(l=>l.attempt === body.attempt);
+      if (!line) fail(409,"CONFLICT");
+      if (path === "/v1/cancel") {
+        if (line.state !== "queued") fail(409,"CONFLICT");
+        data.state = line.state = "cancelled";
+        line.reason = "CANCELLED";
+      } else {
+        if (!batches.get(body.batch)?.includes(line) || line.lineId !== body.lineId ||
+          line.state !== "failed" || !["TIMEOUT","WORKER_LOST","RENDER_ERROR"].includes(line.reason)) fail(409,"CONFLICT");
+        data.parent = line.attempt;
+        Object.assign(line,{attempt:"a"+ ++serial,state:"queued",reason:"NONE"});
+        const {reason,...child} = line;
+        Object.assign(data,child);
+      }
+    }
+    const result = {data};
+    history.set(key,{text,result:read ? null : structuredClone(result)});
+    return result;
+  };
+}

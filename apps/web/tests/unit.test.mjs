@@ -543,3 +543,87 @@ test("显式模拟模式仅在 mock=true 时启用，默认不触发模拟", asy
   await assert.rejects(realClient.getHealth(), (err) => err instanceof ApiError && err.kind === "network");
   assert.equal(networkCalled, true);
 });
+
+import {eligible, controls, batchClient} from "../src/api.js";
+test("同店逐条有效确认并去重",()=>{
+  const row = {item:"i",revision:1,store:"s",confirmation:"c",valid:true};
+  const result = eligible([row,row,{...row,store:"x"},{...row,valid:false},{...row,confirmation:null}],"s");
+  assert.deepEqual(result.items,[{item:"i",revision:1,confirmation:"c"}]);
+  assert.equal(result.errors.length,4);
+});
+test("状态、取消、重试与交付门槛",()=>{
+  for (const state of ["queued","running","checking","delivered","cancelled","blocked","failed"]) {
+    const c = controls({state,reason:"TIMEOUT"});
+    assert.equal(c.cancel,state==="queued");
+    assert.equal(c.retry,state==="failed");
+    assert.equal(c.video,"");
+    assert.notEqual(c.label,"成功");
+  }
+  for (const reason of ["STALE","REVOKED","PHOTO","UNKNOWN"])
+    assert.equal(controls({state:"failed",reason}).retry,false);
+  assert.equal(controls({state:"failed",reason:"TIMEOUT"},true).retry,false);
+  assert.equal(controls({state:"delivered",reason:"NONE",videoUrl:"/media/a.mp4"}).label,"成功");
+  assert.equal(controls({state:"delivered",reason:"NONE",videoUrl:"//bad/a.mp4"}).video,"");
+});
+test("阻止连点、稳定重放和 409",async()=>{
+  const keys=[];
+  const call=batchClient(async(path,opts)=>{
+    keys.push(opts.idempotencyKey);
+    if(keys.length===3) throw {status:409};
+    return {data:{batch:"b",lines:[{lineId:"l",attempt:"a",item:"i",state:"queued"}]}};
+  });
+  const submit=()=>call("batch",{tenant:"t",store:"s"},{items:[{item:"i"}]});
+  const first=submit();
+  assert.equal(await submit(),undefined);
+  assert.deepEqual(await first,await submit());
+  assert.equal(keys[0],keys[1]);
+  await assert.rejects(submit(),/409/);
+});
+
+import {batchFixture} from "../src/mock.js";
+test("INT04 白名单、撤权和旧版拦截",()=>{
+  for (const reason of ["TIMEOUT","WORKER_LOST","RENDER_ERROR"])
+    assert.equal(controls({state:"failed",reason}).retry,true);
+  for (const reason of ["BUSY","SYSTEM","NONE","CANCELLED","REVOKED","STALE_CONFIRMATION"]) {
+    assert.equal(controls({state:"failed",reason}).retry,false);
+    if (reason !== "NONE") assert.equal(controls({state:"delivered",reason,videoUrl:"/a.mp4"}).video,"");
+  }
+});
+test("显式夹具：先鉴权、写重放、实时状态、唯一子尝试和排队取消",async()=>{
+  const scope={tenant:"t",store:"s"};
+  const access={...scope,user:"u",owner:"u",granted:false};
+  const request=batchFixture(access);
+  const call=batchClient(request);
+  const submit=()=>call("batch",scope,{items:[{item:"i",revision:1,confirmation:"c"}]});
+  await assert.rejects(submit(),/授权/);
+  access.granted=true;
+  const original=await submit();
+  access.user="";
+  await assert.rejects(submit(),/登录/);
+  access.user="x";
+  await assert.rejects(submit(),/权限/);
+  access.user="u";
+  access.stale=true;
+  await assert.rejects(submit(),/重新确认/);
+  access.stale=false;
+  assert.deepEqual(await submit(),original);
+  const {batch}=original;
+  const status=async()=>(await call("status",scope,{batch})).lines[0];
+  const {attempt,lineId,reason}=await status();
+  assert.equal(reason,"TIMEOUT");
+  await assert.rejects(call("cancel",scope,{attempt}),/409/);
+  const fields={batch,lineId,attempt};
+  const child=await call("retry",scope,fields);
+  assert.equal(child.parent,attempt);
+  assert.deepEqual(await call("retry",scope,fields),child);
+  await assert.rejects(request("/v1/retry",{body:{...scope,...fields},idempotencyKey:"other"}),{status:409});
+  assert.equal((await status()).attempt,child.attempt);
+  await call("cancel",scope,{attempt:child.attempt});
+  assert.equal((await status()).reason,"CANCELLED");
+  access.granted=false;
+  assert.equal((await status()).reason,"REVOKED");
+  await assert.rejects(submit(),/授权/);
+  const read=batch=>request("/v1/status",{body:{...scope,batch},idempotencyKey:"fixed"});
+  await read(batch);
+  await assert.rejects(read("different"),{status:409});
+});

@@ -969,7 +969,25 @@ function renderStudio() {
   renderPlaybackStatus();
 }
 
+import { eligible, controls, batchClient } from "./api.js";
+const updateCenter = mountCenter(api.batchRequest, () => {
+  if (!state.shop) return null;
+  const draft = store.getDraft(shopKey());
+  const rows = Object.entries(state.itemByKey).map(([key,item]) => {
+    const match = state.recommendation?.matches.find(m=>m.key === key);
+    const c = draft.confirmationByKey?.[key];
+    const saved = draft.previewByKey?.[key];
+    return {store:state.shop.id,...c,key,item,valid:Boolean(match?.hasVideo && c && c.templateKey === key &&
+      saved?.preview?.item === item && saved.preview.revision === c.revision &&
+      state.revisionByItem[item] === c.revision && draft.videoIdentityByKey?.[key] === videoIdentity(match) &&
+      canonicalJson(saved.snapshot?.bindings) === canonicalJson(draft.bindingsByKey[key]) &&
+      (key !== state.selectedKey || (!state.previewDirty && state.confirmation?.confirmation === c.confirmation)))};
+  });
+  return {scope:{tenant:state.shop.tenant,store:state.shop.id},rows,user:state.settings.devUser,mock:isMockMode};
+});
+
 function renderAll() {
+  updateCenter();
   renderEnvBadge();
   renderStepper();
   renderShop();
@@ -1593,12 +1611,14 @@ async function handleConfirm() {
       playbackEvent: state.playback.playbackEvent,
     });
     state.confirmation = {
+      store: state.shop.id,
       confirmation: data.confirmation,
       trace: data.trace,
       revision: state.preview.revision,
       templateKey: state.selectedKey,
     };
     persistDraft();
+    updateCenter();
     state.playback = null;
     renderRecommendations();
     announce("模板已确认。本阶段不启动视频生成。");
@@ -1727,3 +1747,124 @@ window.addEventListener("beforeunload", () => {
 });
 
 init();
+
+export function mountCenter(request, context) {
+  const $ = id=>document.getElementById(id);
+  const send = batchClient(request);
+  let owner, batch, lines = [], busy = false, timer;
+  const selection = ctx=>eligible(ctx.rows,ctx.scope.store);
+  function render() {
+    const ctx = context();
+    $("center").hidden = !ctx;
+    const key = ctx && JSON.stringify(["batch",ctx.mock,ctx.user,ctx.scope]);
+    if (owner !== key) {
+      clearTimeout(timer);
+      owner = key;
+      lines = [];
+      batch = "";
+      $("batchMessage").textContent = "";
+      try { batch = key && localStorage.getItem(key) || ""; } catch {}
+      $("batchId").value = batch;
+      if (batch) queueMicrotask(()=>run("status"));
+    }
+    if (!ctx) return;
+    const {items,errors} = selection(ctx);
+    $("candidates").textContent = [ctx.mock ? "显式模拟" : "本店", "可提交 "+items.length+" 条",
+      ...items.map(i=>i.item+" r"+i.revision), ...errors, !ctx.rows.length ? "请先逐条播放并确认模板" : ""].filter(Boolean).join(" · ");
+    $("submitBatch").disabled = busy || !items.length;
+    $("refreshBatch").disabled = $("batchId").disabled = busy;
+    const counts = new Map();
+    $("lines").replaceChildren();
+    for (const line of lines) {
+      const row = ctx.rows.find(r=>r.item === line.item);
+      const c = controls(line, row && (!row.valid || row.revision !== line.revision));
+      counts.set(c.label,(counts.get(c.label)||0)+1);
+      const article = document.createElement("article");
+      const info = document.createElement("span");
+      info.textContent = [line.lineId,line.item,"r"+line.revision,c.label,line.reason === "NONE" ? "" : line.reason,c.hint].filter(Boolean).join(" · ");
+      article.append(info);
+      for (const [op,title,allowed] of [["cancel","取消",c.cancel],["retry","重试",c.retry]]) {
+        const button = document.createElement("button");
+        button.className = "btn";
+        button.textContent = title;
+        button.title = allowed ? title : op === "cancel" ? "仅排队中可取消" : c.hint;
+        button.disabled = busy || !allowed;
+        button.onclick = ()=>run(op,line);
+        article.append(button);
+      }
+      if (c.video) {
+        const link = document.createElement("a");
+        link.href = c.video;
+        link.download = "";
+        link.textContent = "下载成片";
+        article.append(link);
+      }
+      $("lines").append(article);
+    }
+    $("counts").textContent = batch ? ["批次 "+batch,"共 "+lines.length+" 条", ...Array.from(counts,([k,v])=>k+" "+v),"仅排队中可取消"].join(" · ") : "";
+  }
+
+  async function run(op,line) {
+    const ctx = context();
+    if (busy || !ctx) return;
+    const key = owner;
+    const id = op === "restore" ? $("batchId").value.trim() : batch;
+    if (op === "restore") op = "status";
+    const {items} = selection(ctx);
+    if (op === "batch" ? !items.length : !id) {
+      $("batchMessage").textContent = op === "batch" ? "请先逐条确认" : "请输入批次 ID";
+      return;
+    }
+    busy = true;
+    clearTimeout(timer);
+    $("batchMessage").textContent = "";
+    render();
+    try {
+      if (!ctx.mock && (op === "batch" || op === "retry")) {
+        for (const entry of line ? [line] : items) {
+          const path = "/api/shops/" + encodeURIComponent(ctx.scope.store) +
+            "/confirmations/" + encodeURIComponent(entry.item);
+          const {data} = await request(path);
+          if (owner !== key) return;
+          if (!data?.valid || data.item !== entry.item || data.revision !== entry.revision) {
+            throw Object.assign(Error("确认已失效，请重新播放并确认"), {code:"STALE_CONFIRMATION"});
+          }
+        }
+        if (JSON.stringify(selection(context()).items) !== JSON.stringify(items))
+          throw Error("条目已变更，请重新确认");
+      }
+      const fields = op === "batch" ? {items} : op === "status" ? {batch:id} :
+        op === "cancel" ? {attempt:line.attempt} : {batch:id,lineId:line.lineId,attempt:line.attempt};
+      const data = await send(op,ctx.scope,fields);
+      if (key !== owner) return;
+      if (line) {
+        lines = lines.map(l=>l === line ? {...l,state:"unknown",reason:"待刷新"} : l);
+        const status = await send("status",ctx.scope,{batch:id});
+        if (owner === key) lines = status.lines;
+      } else {
+        batch = op === "batch" ? data.batch : id;
+        lines = data.lines;
+        if (op === "batch" || $("batchId").value === id) $("batchId").value = batch;
+        try { localStorage.setItem(key,batch); } catch {}
+        if (op === "batch") {
+          const latest = await send("status",ctx.scope,{batch});
+          if (owner === key) lines = latest.lines;
+        }
+      }
+    } catch (e) {
+      if (key === owner && (e.status === 401 || e.code === "DENIED")) lines = [];
+      if (key === owner && ["REVOKED","STALE_CONFIRMATION"].includes(e.code))
+        lines = lines.map(l=>e.code === "REVOKED" || !line || l === line ? {...l,reason:e.code} : l);
+      if (key === owner) $("batchMessage").textContent = e.message+"，请手动刷新核实";
+    } finally {
+      busy = false;
+      render();
+      if (key !== owner && batch) queueMicrotask(()=>run("status"));
+      else if (lines.some(l=>["queued","running","checking"].includes(l.state)))
+        timer = setTimeout(()=>run("status"),5000);
+    }
+  }
+  $("submitBatch").onclick = ()=>run("batch");
+  $("refreshBatch").onclick = ()=>run("restore");
+  return render;
+}

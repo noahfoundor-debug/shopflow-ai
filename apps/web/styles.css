@@ -899,3 +899,8 @@ input:focus, select:focus, button:focus-visible, summary:focus-visible {
     padding: 8px;
   }
 }
+#center { grid-column:1/-1; padding:24px; overflow-wrap:anywhere }
+.batch-tools,#lines article { display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-top:16px }
+#lines article { border-top:1px solid #d6dfdf; padding:14px 0 }
+#lines span { flex:1 1 260px }
+#batchMessage {color:#a33923}
