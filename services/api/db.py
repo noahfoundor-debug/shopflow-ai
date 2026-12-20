@@ -1,0 +1,459 @@
+"""SQLite persistence layer and seed data for the ShopFlow local API (BE02).
+
+All schema creation and seeding is idempotent so restarting the server on an
+existing data directory is safe.
+"""
+import hashlib
+import json
+import sqlite3
+import time
+
+SCHEMA_VERSION = 1
+DEFAULT_TENANT = "local"
+SUPPORTED_CATEGORIES = ("hotpot",)
+CATEGORY_LABELS = {"hotpot": "火锅"}
+
+
+def now_ms():
+    return int(time.time() * 1000)
+
+
+def connect(db_path):
+    conn = sqlite3.connect(str(db_path), timeout=10.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    conn.execute("PRAGMA busy_timeout = 10000")
+    return conn
+
+
+def canonical_json(obj):
+    return json.dumps(obj, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def digest_json(obj):
+    return hashlib.sha256(canonical_json(obj).encode("utf-8")).hexdigest()
+
+
+SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS shops (
+    id TEXT PRIMARY KEY,
+    tenant TEXT NOT NULL,
+    owner TEXT NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    shop_token TEXT NOT NULL UNIQUE,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_shops_tenant_owner ON shops(tenant, owner);
+
+CREATE TABLE IF NOT EXISTS photos (
+    id TEXT PRIMARY KEY,
+    shop_id TEXT NOT NULL REFERENCES shops(id) ON DELETE CASCADE,
+    tenant TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size INTEGER NOT NULL CHECK(size > 0),
+    format TEXT NOT NULL,
+    width INTEGER NOT NULL CHECK(width > 0),
+    height INTEGER NOT NULL CHECK(height > 0),
+    slot TEXT NOT NULL DEFAULT 'general',
+    filename TEXT NOT NULL DEFAULT '',
+    content_type TEXT NOT NULL,
+    storage_path TEXT NOT NULL,
+    grant_id TEXT,
+    expires_ms INTEGER,
+    actor TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'local',
+    created_at INTEGER NOT NULL,
+    UNIQUE(shop_id, sha256, slot)
+);
+CREATE INDEX IF NOT EXISTS idx_photos_shop_created ON photos(shop_id, created_at, id);
+
+CREATE TABLE IF NOT EXISTS templates (
+    template_id TEXT NOT NULL,
+    version INTEGER NOT NULL,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    description TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    aspect_ratio TEXT NOT NULL,
+    min_photos INTEGER NOT NULL,
+    slots_json TEXT NOT NULL,
+    material_requirements_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (template_id, version)
+);
+CREATE INDEX IF NOT EXISTS idx_templates_category ON templates(category);
+
+CREATE TABLE IF NOT EXISTS idempotency (
+    tenant TEXT NOT NULL,
+    shop_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    op TEXT NOT NULL,
+    key TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    status_code INTEGER NOT NULL,
+    response_body TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant, shop_id, actor, op, key)
+);
+
+CREATE TABLE IF NOT EXISTS schema_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+"""
+
+
+TEMPLATES = [
+    {
+        "template_id": "hotpot-classic",
+        "version": 1,
+        "name": "沸腾锅底招牌",
+        "category": "hotpot",
+        "description": "展示沸腾锅底、招牌菜品与门店门头，适合火锅店基础种草短视频模板。",
+        "duration_ms": 15000,
+        "aspect_ratio": "9:16",
+        "min_photos": 3,
+        "slots": [
+            {"slot": "pot", "label": "锅底", "required": True, "startMs": 0, "endMs": 5000,
+             "description": "沸腾锅底或锅底特写"},
+            {"slot": "dish", "label": "招牌菜品", "required": True, "startMs": 5000, "endMs": 10000,
+             "description": "菜品摆盘或下锅特写"},
+            {"slot": "storefront", "label": "店面门头", "required": True, "startMs": 10000, "endMs": 15000,
+             "description": "门店招牌、门头或店内环境"},
+        ],
+        "material_requirements": {
+            "min_photos": 3,
+            "preferred_aspect": "9:16",
+            "accepted_formats": ["jpeg", "png", "webp"],
+            "required_slots": ["pot", "dish", "storefront"],
+            "optional_slots": [],
+            "requires_person_consent": False,
+            "notes": "原片仅使用本地已上传的真实照片，无视频要求。",
+        },
+    },
+    {
+        "template_id": "hotpot-signature",
+        "version": 1,
+        "name": "烟火气探店",
+        "category": "hotpot",
+        "description": "从门头、店内环境、锅底到菜品的完整探店叙事，素材要求更完整。",
+        "duration_ms": 20000,
+        "aspect_ratio": "9:16",
+        "min_photos": 4,
+        "slots": [
+            {"slot": "storefront", "label": "店面门头", "required": True, "startMs": 0, "endMs": 5000,
+             "description": "门店招牌或门头"},
+            {"slot": "interior", "label": "店内环境", "required": True, "startMs": 5000, "endMs": 10000,
+             "description": "店内环境或就餐氛围"},
+            {"slot": "pot", "label": "锅底", "required": True, "startMs": 10000, "endMs": 15000,
+             "description": "沸腾锅底特写"},
+            {"slot": "dish", "label": "招牌菜品", "required": True, "startMs": 15000, "endMs": 20000,
+             "description": "招牌菜品或下锅画面"},
+            {"slot": "person", "label": "人物出镜", "required": False, "startMs": 15000, "endMs": 18000,
+             "description": "已取得肖像同意的食客或店员"},
+        ],
+        "material_requirements": {
+            "min_photos": 4,
+            "preferred_aspect": "9:16",
+            "accepted_formats": ["jpeg", "png", "webp"],
+            "required_slots": ["storefront", "interior", "pot", "dish"],
+            "optional_slots": ["person"],
+            "requires_person_consent": True,
+            "notes": "人物出镜槽位为可选，但使用前须确认已取得肖像同意。",
+        },
+    },
+    {
+        "template_id": "hotpot-promo",
+        "version": 1,
+        "name": "超值套餐种草",
+        "category": "hotpot",
+        "description": "横屏套餐促销模板，突出锅底、菜品与菜单价格信息。",
+        "duration_ms": 12000,
+        "aspect_ratio": "16:9",
+        "min_photos": 3,
+        "slots": [
+            {"slot": "pot", "label": "锅底", "required": True, "startMs": 0, "endMs": 4000,
+             "description": "锅底特写"},
+            {"slot": "dish", "label": "套餐菜品", "required": True, "startMs": 4000, "endMs": 8000,
+             "description": "套餐菜品组合"},
+            {"slot": "menu", "label": "菜单/价格", "required": True, "startMs": 8000, "endMs": 12000,
+             "description": "菜单、价目牌或套餐说明"},
+            {"slot": "signature", "label": "招牌标识", "required": False, "startMs": 8000, "endMs": 10000,
+             "description": "品牌标识或招牌"},
+        ],
+        "material_requirements": {
+            "min_photos": 3,
+            "preferred_aspect": "16:9",
+            "accepted_formats": ["jpeg", "png", "webp"],
+            "required_slots": ["pot", "dish", "menu"],
+            "optional_slots": ["signature"],
+            "requires_person_consent": False,
+            "notes": "横屏模板；价格信息须真实，不得虚构优惠。",
+        },
+    },
+    {
+        "template_id": "hotpot-person",
+        "version": 1,
+        "name": "食客出镜推荐",
+        "category": "hotpot",
+        "description": "真人出镜试吃推荐，突出人物、锅底与菜品。",
+        "duration_ms": 18000,
+        "aspect_ratio": "9:16",
+        "min_photos": 3,
+        "slots": [
+            {"slot": "person", "label": "人物出镜", "required": True, "startMs": 0, "endMs": 6000,
+             "description": "已同意出镜的食客或店员"},
+            {"slot": "pot", "label": "锅底", "required": True, "startMs": 6000, "endMs": 12000,
+             "description": "沸腾锅底"},
+            {"slot": "dish", "label": "菜品", "required": True, "startMs": 12000, "endMs": 18000,
+             "description": "招牌菜品"},
+        ],
+        "material_requirements": {
+            "min_photos": 3,
+            "preferred_aspect": "9:16",
+            "accepted_formats": ["jpeg", "png", "webp"],
+            "required_slots": ["person", "pot", "dish"],
+            "optional_slots": [],
+            "requires_person_consent": True,
+            "notes": "人物素材须核验肖像同意与期限。",
+        },
+    },
+]
+
+
+def _migrate_photos_unique(conn):
+    """Upgrade legacy photos(UNIQUE(shop_id,sha256)) to include slot.
+
+    Idempotent: only runs when the existing table definition lacks the slot
+    column in its unique constraint.
+    """
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='photos'"
+    ).fetchone()
+    if not row or not row[0]:
+        return
+    normalized = " ".join(row[0].split()).lower()
+    if "unique(shop_id, sha256, slot)" in normalized:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        conn.execute("DROP INDEX IF EXISTS idx_photos_shop_created")
+        conn.execute("ALTER TABLE photos RENAME TO photos_legacy_v1")
+        conn.execute(
+            "CREATE TABLE photos ("
+            " id TEXT PRIMARY KEY,"
+            " shop_id TEXT NOT NULL REFERENCES shops(id) ON DELETE CASCADE,"
+            " tenant TEXT NOT NULL,"
+            " sha256 TEXT NOT NULL,"
+            " size INTEGER NOT NULL CHECK(size > 0),"
+            " format TEXT NOT NULL,"
+            " width INTEGER NOT NULL CHECK(width > 0),"
+            " height INTEGER NOT NULL CHECK(height > 0),"
+            " slot TEXT NOT NULL DEFAULT 'general',"
+            " filename TEXT NOT NULL DEFAULT '',"
+            " content_type TEXT NOT NULL,"
+            " storage_path TEXT NOT NULL,"
+            " grant_id TEXT,"
+            " expires_ms INTEGER,"
+            " actor TEXT NOT NULL,"
+            " source TEXT NOT NULL DEFAULT 'local',"
+            " created_at INTEGER NOT NULL,"
+            " UNIQUE(shop_id, sha256, slot)"
+            ")"
+        )
+        conn.execute(
+            "INSERT INTO photos(id, shop_id, tenant, sha256, size, format, width, height, slot,"
+            " filename, content_type, storage_path, grant_id, expires_ms, actor, source, created_at)"
+            " SELECT id, shop_id, tenant, sha256, size, format, width, height, slot,"
+            " filename, content_type, storage_path, grant_id, expires_ms, actor, source, created_at"
+            " FROM photos_legacy_v1"
+        )
+        conn.execute("DROP TABLE photos_legacy_v1")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_photos_shop_created ON photos(shop_id, created_at, id)"
+        )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
+def init_db(db_path):
+    """Create tables and seed templates idempotently."""
+    conn = connect(db_path)
+    try:
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        conn.executescript(SCHEMA_SQL)
+        _migrate_photos_unique(conn)
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            ts = now_ms()
+            for t in TEMPLATES:
+                conn.execute(
+                    "INSERT OR IGNORE INTO templates(template_id, version, name, category, description,"
+                    " duration_ms, aspect_ratio, min_photos, slots_json, material_requirements_json, created_at)"
+                    " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                    (
+                        t["template_id"], t["version"], t["name"], t["category"], t["description"],
+                        t["duration_ms"], t["aspect_ratio"], t["min_photos"],
+                        canonical_json(t["slots"]), canonical_json(t["material_requirements"]), ts,
+                    ),
+                )
+            conn.execute(
+                "INSERT INTO schema_meta(key, value) VALUES('schema_version', ?)"
+                " ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                (str(SCHEMA_VERSION),),
+            )
+            current = conn.execute("PRAGMA user_version").fetchone()[0]
+            if current < SCHEMA_VERSION:
+                conn.execute("PRAGMA user_version = %d" % SCHEMA_VERSION)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    finally:
+        conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Shops
+# ---------------------------------------------------------------------------
+
+def get_shop(conn, shop_id):
+    return conn.execute("SELECT * FROM shops WHERE id = ?", (shop_id,)).fetchone()
+
+
+def count_photos(conn, shop_id):
+    return conn.execute("SELECT COUNT(*) FROM photos WHERE shop_id = ?", (shop_id,)).fetchone()[0]
+
+
+def serialize_shop(row, photo_count=0, include_token=False):
+    data = dict(row)
+    out = {
+        "id": data["id"],
+        "name": data["name"],
+        "category": data["category"],
+        "tenant": data["tenant"],
+        "owner": data["owner"],
+        "created_at": data["created_at"],
+        "photo_count": photo_count,
+        "has_video": False,
+        "video_status": "not_available",
+    }
+    if include_token:
+        out["shop_token"] = data["shop_token"]
+        out["token_header"] = "X-Shop-Token"
+        out["auth_note"] = (
+            "使用 X-Shop-Token: <shop_token> 或 Authorization: Bearer <shop_token> 访问本店；"
+            "也可用创建者 X-Dev-User 且 X-Dev-Tenant 与店铺租户一致。"
+        )
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Photos
+# ---------------------------------------------------------------------------
+
+def get_photo_by_sha(conn, shop_id, sha256):
+    return conn.execute(
+        "SELECT * FROM photos WHERE shop_id = ? AND sha256 = ?"
+        " ORDER BY created_at ASC, id ASC LIMIT 1",
+        (shop_id, sha256),
+    ).fetchone()
+
+
+def get_photo_by_sha_slot(conn, shop_id, sha256, slot):
+    return conn.execute(
+        "SELECT * FROM photos WHERE shop_id = ? AND sha256 = ? AND slot = ?",
+        (shop_id, sha256, slot),
+    ).fetchone()
+
+
+def list_photos(conn, shop_id):
+    return conn.execute(
+        "SELECT * FROM photos WHERE shop_id = ? ORDER BY created_at ASC, id ASC", (shop_id,)
+    ).fetchall()
+
+
+def serialize_photo(row):
+    data = dict(row)
+    shop_id = data["shop_id"]
+    sha = data["sha256"]
+    return {
+        "id": data["id"],
+        "shop_id": shop_id,
+        "sha256": sha,
+        "size": data["size"],
+        "format": data["format"],
+        "width": data["width"],
+        "height": data["height"],
+        "slot": data["slot"],
+        "filename": data["filename"],
+        "content_type": data["content_type"],
+        "url": "/api/shops/%s/photos/%s/content" % (shop_id, sha),
+        "metadata_url": "/api/shops/%s/photos/%s" % (shop_id, sha),
+        "source": data["source"],
+        "grant_id": data["grant_id"],
+        "expires_ms": data["expires_ms"],
+        "created_at": data["created_at"],
+        "has_video": False,
+        "video_status": "not_available",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Templates
+# ---------------------------------------------------------------------------
+
+def parse_template_row(row):
+    data = dict(row)
+    return {
+        "template_id": data["template_id"],
+        "version": data["version"],
+        "template_version": "%s@%d" % (data["template_id"], data["version"]),
+        "name": data["name"],
+        "category": data["category"],
+        "description": data["description"],
+        "duration_ms": data["duration_ms"],
+        "aspect_ratio": data["aspect_ratio"],
+        "min_photos": data["min_photos"],
+        "slots": json.loads(data["slots_json"]),
+        "material_requirements": json.loads(data["material_requirements_json"]),
+        "created_at": data["created_at"],
+    }
+
+
+def list_templates(conn, category=None):
+    if category:
+        rows = conn.execute(
+            "SELECT * FROM templates WHERE category = ? ORDER BY template_id ASC, version DESC",
+            (category,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM templates ORDER BY category ASC, template_id ASC, version DESC"
+        ).fetchall()
+    return [parse_template_row(r) for r in rows]
+
+
+# ---------------------------------------------------------------------------
+# Idempotency
+# ---------------------------------------------------------------------------
+
+def idem_get(conn, tenant, shop_id, actor, op, key):
+    row = conn.execute(
+        "SELECT request_hash, status_code, response_body FROM idempotency"
+        " WHERE tenant=? AND shop_id=? AND actor=? AND op=? AND key=?",
+        (tenant, shop_id, actor, op, key),
+    ).fetchone()
+    return dict(row) if row else None
+
+
+def idem_put(conn, tenant, shop_id, actor, op, key, request_hash, status_code, response_body):
+    conn.execute(
+        "INSERT INTO idempotency(tenant, shop_id, actor, op, key, request_hash, status_code, response_body, created_at)"
+        " VALUES(?,?,?,?,?,?,?,?,?)",
+        (tenant, shop_id, actor, op, key, request_hash, status_code, response_body, now_ms()),
+    )
