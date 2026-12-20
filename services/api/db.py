@@ -8,7 +8,7 @@ import json
 import sqlite3
 import time
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 DEFAULT_TENANT = "local"
 SUPPORTED_CATEGORIES = ("hotpot",)
 CATEGORY_LABELS = {"hotpot": "火锅"}
@@ -139,7 +139,10 @@ CREATE TABLE IF NOT EXISTS preview_sessions (
     has_video INTEGER NOT NULL DEFAULT 0,
     played_at INTEGER,
     expires_ms INTEGER NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    first_original_get_ms INTEGER,
+    last_original_get_ms INTEGER,
+    original_get_count INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_item ON preview_sessions(tenant, shop_id, item);
 
@@ -201,6 +204,29 @@ CREATE TABLE IF NOT EXISTS confirmations (
     FOREIGN KEY(event_hash) REFERENCES playback_events(event_hash)
 );
 CREATE INDEX IF NOT EXISTS idx_confirmations_item ON confirmations(tenant, shop_id, item, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS media_ranges (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_hash TEXT NOT NULL,
+    token_hash TEXT NOT NULL,
+    start_byte INTEGER NOT NULL,
+    end_byte INTEGER NOT NULL,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY(session_hash) REFERENCES preview_sessions(session_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_media_ranges_session ON media_ranges(session_hash);
+
+CREATE TABLE IF NOT EXISTS template_media_tokens (
+    token_hash TEXT PRIMARY KEY,
+    tenant TEXT NOT NULL,
+    shop_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    template_id TEXT NOT NULL,
+    template_version TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    expires_ms INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
 """
 
 
@@ -379,6 +405,30 @@ def _migrate_photos_unique(conn):
         raise
 
 
+def _migrate_preview_sessions_columns(conn):
+    """Add playback-progress columns for existing v2 preview_sessions tables."""
+    rows = conn.execute("PRAGMA table_info(preview_sessions)").fetchall()
+    if not rows:
+        return
+    existing = {row["name"] for row in rows}
+    additions = [
+        ("first_original_get_ms", "INTEGER"),
+        ("last_original_get_ms", "INTEGER"),
+        ("original_get_count", "INTEGER NOT NULL DEFAULT 0"),
+    ]
+    missing = [(name, decl) for name, decl in additions if name not in existing]
+    if not missing:
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        for name, decl in missing:
+            conn.execute("ALTER TABLE preview_sessions ADD COLUMN %s %s" % (name, decl))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+
+
 def init_db(db_path):
     """Create tables and seed templates idempotently."""
     conn = connect(db_path)
@@ -387,6 +437,7 @@ def init_db(db_path):
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.executescript(SCHEMA_SQL)
         _migrate_photos_unique(conn)
+        _migrate_preview_sessions_columns(conn)
         conn.execute("BEGIN IMMEDIATE")
         try:
             ts = now_ms()
@@ -599,6 +650,20 @@ def get_media_token(conn, token_hash):
     return conn.execute(
         "SELECT * FROM media_tokens WHERE token_hash = ?", (token_hash,)
     ).fetchone()
+
+
+def get_template_media_token(conn, token_hash):
+    return conn.execute(
+        "SELECT * FROM template_media_tokens WHERE token_hash = ?", (token_hash,)
+    ).fetchone()
+
+
+def list_media_ranges(conn, session_hash):
+    return conn.execute(
+        "SELECT start_byte, end_byte, created_at FROM media_ranges"
+        " WHERE session_hash = ? ORDER BY start_byte ASC, end_byte ASC",
+        (session_hash,),
+    ).fetchall()
 
 
 def get_event(conn, event_hash):

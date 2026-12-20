@@ -2,8 +2,13 @@
 from db import CATEGORY_LABELS
 
 VIDEO_NOTE = (
-    "本服务未接入视频处理能力，且本店没有视频素材：has_video=false，"
-    "video_status=not_available；原片仅引用本地真实上传的照片，不伪造视频。"
+    "本店模板暂无可用授权原片视频：has_video=false，"
+    "video_status=not_available；仅返回照片原片占位预览，不伪造视频。"
+)
+VIDEO_NOTE_AVAILABLE = (
+    "后端已按 preview-dir 中真实模板视频文件校验摘要与元数据："
+    "has_video=true 的 match 给出实际视频 sourceHash、originalId/Version、templateVersion "
+    "与 duration_ms（取自 MP4 元数据，不使用固定估计值）。"
 )
 
 
@@ -53,19 +58,25 @@ def build_original_preview(shop, photos):
     }
 
 
-def rank_templates(shop, photos, templates):
+def rank_templates(shop, photos, templates, videos=None):
     """Rank templates for a shop deterministically.
 
     Ordering key: score desc, covered required slots desc, version desc,
     template_id asc. Score only uses local facts: category, slot-tagged photo
-    coverage, photo count and preferred aspect ratio.
+    coverage, photo count and preferred aspect ratio. When ``videos`` maps a
+    template_id to inspected real video metadata, duration_ms/has_video/
+    video_status reflect the actual template video rather than fixed values.
     """
     category = shop["category"]
     total = len(photos)
+    videos = videos or {}
     results = []
     for t in templates:
         if t["category"] != category:
             continue
+        video = videos.get(t["template_id"]) or {}
+        has_video = bool(video.get("available"))
+        video_duration_ms = int(video.get("duration_ms") or 0) if has_video else 0
         slots = t["slots"]
         required_slots = [s for s in slots if s.get("required")]
         by_slot = {}
@@ -154,7 +165,7 @@ def rank_templates(shop, photos, templates):
             "name": t["name"],
             "category": t["category"],
             "description": t["description"],
-            "duration_ms": t["duration_ms"],
+            "duration_ms": video_duration_ms,
             "aspect_ratio": t["aspect_ratio"],
             "min_photos": t["min_photos"],
             "material_requirements": t["material_requirements"],
@@ -165,8 +176,8 @@ def rank_templates(shop, photos, templates):
             "slots": slot_details,
             "reasons": reasons,
             "missing_hints": missing_hints,
-            "has_video": False,
-            "video_status": "not_available",
+            "has_video": has_video,
+            "video_status": "available" if has_video else "not_available",
             "_sort_key": (-score, -len(covered_required), -int(t["version"]), t["template_id"]),
         })
     results.sort(key=lambda r: r["_sort_key"])
@@ -198,17 +209,18 @@ def overall_missing_hints(shop, photos, recommendations):
     return hints
 
 
-def build_local_recommendation(shop, photos, templates, trace):
-    recs = rank_templates(shop, photos, templates)
+def build_local_recommendation(shop, photos, templates, trace, videos=None):
+    recs = rank_templates(shop, photos, templates, videos)
     preview = build_original_preview(shop, photos)
+    any_video = any(rec["has_video"] for rec in recs)
     return {
         "trace": trace,
         "shop_id": shop["id"],
         "category": shop["category"],
         "category_label": CATEGORY_LABELS.get(shop["category"], shop["category"]),
-        "has_video": False,
-        "video_status": "not_available",
-        "video_note": VIDEO_NOTE,
+        "has_video": any_video,
+        "video_status": "available" if any_video else "not_available",
+        "video_note": VIDEO_NOTE_AVAILABLE if any_video else VIDEO_NOTE,
         "photo_count": len(photos),
         "photos": [dict(
             id=p["id"], sha256=p["sha256"], slot=p["slot"], format=p["format"],
@@ -236,16 +248,27 @@ def _slot_coverage(photos):
     return coverage
 
 
-def build_contract_recommendation(shop, photos, templates, trace):
-    """Build a /v1/recommend payload: contract fields plus documented video fields."""
-    recs = rank_templates(shop, photos, templates)
+def build_contract_recommendation(shop, photos, templates, trace, videos=None, video_urls=None):
+    """Build a /v1/recommend payload with real template-video information.
+
+    When a template has a valid whitelisted preview video, the match describes
+    that actual video (has_video=true, sourceHash=actual sha256, originalId/
+    originalVersion/templateVersion of the video, duration_ms from real MP4
+    metadata). Otherwise has_video=false, sourceHash/originalId fall back to the
+    shop photo original and no duration_ms is fabricated.
+    """
+    videos = videos or {}
+    video_urls = video_urls or {}
+    recs = rank_templates(shop, photos, templates, videos)
     preview = build_original_preview(shop, photos)
     primary = photos[0] if photos else None
-    original_id = primary["id"] if primary else "shop-%s" % shop["id"]
-    source_hash = primary["sha256"] if primary else "no-photo"
-    original_url = primary["url"] if primary else "/api/shops/%s/preview" % shop["id"]
+    photo_original_id = primary["id"] if primary else "shop-%s" % shop["id"]
+    photo_source_hash = primary["sha256"] if primary else "no-photo"
+    photo_original_url = primary["url"] if primary else "/api/shops/%s/preview" % shop["id"]
     matches = []
     for rec in recs:
+        video = videos.get(rec["template_id"]) or {}
+        has_video = bool(video.get("available"))
         slots = []
         for s in rec["slots"]:
             slots.append({
@@ -257,16 +280,17 @@ def build_contract_recommendation(shop, photos, templates, trace):
                 "missingReason": s["missingReason"],
                 "candidates": list(s["candidates"]),
             })
-        matches.append({
+        match = {
             # Contract-required fields
-            "originalId": original_id,
+            "originalId": ("video:" + rec["template_id"]) if has_video else photo_original_id,
             "originalVersion": 1,
-            "sourceHash": source_hash,
+            "sourceHash": video["sha256"] if has_video else photo_source_hash,
             "templateVersion": rec["template_version"],
             "reason": "；".join(rec["reasons"]),
-            "original": original_url,
+            "original": (video_urls.get(rec["template_id"]) or "/v1/preview")
+                        if has_video else photo_original_url,
             "slots": slots,
-            # Additive fields (documented deviation from additionalProperties:false)
+            # Documented extension fields (explicitly listed by coordinator contract)
             "template_id": rec["template_id"],
             "template_name": rec["name"],
             "rank": rec["rank"],
@@ -275,17 +299,20 @@ def build_contract_recommendation(shop, photos, templates, trace):
             "covered_slots": rec["covered_slots"],
             "missing_slots": rec["missing_slots"],
             "missing_hints": rec["missing_hints"],
-            "duration_ms": rec["duration_ms"],
             "aspect_ratio": rec["aspect_ratio"],
-            "has_video": False,
-            "video_status": "not_available",
-        })
+            "has_video": has_video,
+            "video_status": "available" if has_video else "not_available",
+        }
+        if has_video:
+            match["duration_ms"] = int(video["duration_ms"])
+        matches.append(match)
+    any_video = any(match["has_video"] for match in matches)
     return {
         "trace": trace,
         "matches": matches,
-        "has_video": False,
-        "video_status": "not_available",
-        "video_note": VIDEO_NOTE,
+        "has_video": any_video,
+        "video_status": "available" if any_video else "not_available",
+        "video_note": VIDEO_NOTE_AVAILABLE if any_video else VIDEO_NOTE,
         "original_preview": preview,
         "missing_hints": overall_missing_hints(shop, photos, recs),
         "photo_count": len(photos),
