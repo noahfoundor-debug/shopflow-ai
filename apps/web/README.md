@@ -60,3 +60,12 @@ python -B apps/web/tests/http_test.py
 ## 集成版
 
 有照片时基于本店真实摘要请求 /v1/recommend。选择多个模板后可分别切换、换选素材、移除与确认。草稿按店与模板持久化，短时媒体地址及确认信息只留在浏览器会话。没有有效原片时仅展示照片，禁止确认。完整播放和版本规则、启动与验收命令见 docs/phase2/handoff.md。
+
+## F4 批量提交与进度中心
+
+从仓库根目录运行 `python -B services/api/server.py --port 55173 --data-dir apps/web/tests/f4-data`，端口需空闲，访问 /web/index.html。单测使用 `node --test apps/web/tests/unit.test.mjs`。
+
+- 按 57990b7 的四个 POST 结构提交，沿用现有身份头。静态白名单限制下，适配器 batchClient 在 src/api.js，界面 mountCenter 在 src/app.js。普通门店不会自动获得授权。显式授权仅供测试导入 mock.js 的 batchFixture。
+- 按本店有效确认集合提交，按 item 排序后使用请求体 SHA-256 派生操作键。提交和重试前 GET 本店 confirmations/{item} 校验版本，最终授权和快照由后端复核。只有 TIMEOUT、WORKER_LOST、RENDER_ERROR 开放重试。
+- 当前身份和门店仅记录最近批次 ID，刷新或手输 ID 后实时 POST status，活动条目每 5 秒轮询。四接口没有批次列表，清空浏览器存储后需提供 ID。写入后以 status 回读为准。
+- 冻结契约没有成片字段，delivered 仍显示成片不可用。预留仅限同源根路径 MP4 的 videoUrl 扩展，需 reason 为 NONE，未联调。9d42bbd 四接口实测均为 HTTP 501 NOT_IMPLEMENTED，retryable 为 false，trace 每次不同。

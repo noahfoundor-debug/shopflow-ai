@@ -148,6 +148,7 @@ export function createApiClient(getSettings, fetchImpl) {
   }
 
   return {
+    batchRequest: request,
     getHealth({ signal } = {}) {
       return request("/health", { signal });
     },
@@ -285,5 +286,61 @@ export function createApiClient(getSettings, fetchImpl) {
         signal,
       });
     },
+  };
+}
+
+export function eligible(rows, store) {
+  const items = new Map(), errors = [];
+  for (const row of rows) {
+    const {item, revision, confirmation} = row;
+    const reason = row.store !== store ? "跨店禁止提交" :
+      !confirmation ? "尚未确认" :
+      !row.valid || !item || !Number.isInteger(revision) || revision < 1 ? "确认已失效，请重新确认" :
+      items.has(item) ? "重复条目" : "";
+    if (reason) errors.push(row.key + " · " + reason);
+    else items.set(item, {item, revision, confirmation});
+  }
+  return {items:[...items.values()].sort((a,b)=>a.item.localeCompare(b.item)), errors};
+}
+
+export function controls(line, stale = false) {
+  const {state, reason = "", videoUrl} = line;
+  const video = state === "delivered" && !stale && reason === "NONE" && typeof videoUrl === "string" &&
+    /^\/(?!\/)[^\\\s?#]+\.mp4$/i.test(videoUrl) ? videoUrl : "";
+  const label = ({queued:"排队中", running:"生成中", checking:"生成中", cancelled:"已取消",
+    failed:"失败", blocked:"已拦截", delivered:video ? "成功" : "成片不可用"})[state] || "状态未知";
+  const hint = /REVOK|GRANT|DENIED|AUTH|RIGHT/.test(reason) ? "请重新授权并确认" :
+    stale || /STALE|VERSION|REVISION|CONFIRM|OLD/.test(reason) ? "请重新确认当前版本" :
+    /PHOTO|ASSET|MATERIAL|INPUT/.test(reason) ? "请更换素材并重新确认" :
+    state !== "failed" ? "仅失败项可重试" :
+    ["TIMEOUT","WORKER_LOST","RENDER_ERROR"].includes(reason) && line.retryable !== false ? "" : "请核查失败原因";
+  return {label, video, cancel:state === "queued", retry:!hint, hint};
+}
+
+export function batchClient(request) {
+  let pending = false;
+  return async (op, scope, fields) => {
+    if (pending) return;
+    pending = true;
+    try {
+      const body = {...scope,...fields};
+      const bytes = new TextEncoder().encode(JSON.stringify(body));
+      const digest = await crypto.subtle.digest("SHA-256", bytes);
+      const key = op + "-" + (
+        Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,"0")).join(""));
+      const {data} = await request("/v1/"+op,{method:"POST",body,idempotencyKey:key});
+      if ((op === "batch" && !data?.batch) || (["batch","status"].includes(op) &&
+        (!Array.isArray(data?.lines) || !data.lines.length || data.lines.some(l=>!l.lineId || !l.attempt || !l.item || !l.state || (op === "status" && !l.reason?.trim()))))) {
+        throw Error("批次响应不完整，请刷新");
+      }
+      return data;
+    } catch (e) {
+      if (e.status === 401) throw Object.assign(Error("请重新登录后恢复批次"),{status:401});
+      if (e.code === "REVOKED") throw Object.assign(Error("授权已撤销或过期，请重新授权"),{code:e.code});
+      if (e.code === "STALE_CONFIRMATION") throw Object.assign(Error("旧确认已失效，请重新确认"),{code:e.code});
+      if (e.status === 409) throw Error("409 请求冲突：幂等键与内容不匹配或版本已变化，请刷新并重新确认");
+      if (e.status === 403) throw Object.assign(Error("无权限，请重新授权"),{code:"DENIED"});
+      throw e;
+    } finally { pending = false; }
   };
 }

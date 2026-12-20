@@ -194,6 +194,19 @@
           </div>
         </div>
       </section>
+      <section id="center" class="panel" hidden>
+        <h2>批量提交与进度中心</h2>
+        <p id="candidates"></p>
+        <button class="btn btn-primary" id="submitBatch" type="button">批量提交</button>
+        <span class="muted">新店尚未获得商用授权，需另行授权。时长与费用待核，请人工核对预算。仅限本地测试。</span>
+        <div class="batch-tools">
+          <input id="batchId" placeholder="输入批次 ID 恢复" aria-label="批次 ID">
+          <button class="btn" id="refreshBatch" type="button">恢复 / 刷新</button>
+        </div>
+        <p id="batchMessage" role="alert"></p>
+        <p id="counts" role="status"></p>
+        <div id="lines"></div>
+      </section>
     </main>
 
     <div id="liveRegion" class="sr-only" aria-live="polite"></div>
