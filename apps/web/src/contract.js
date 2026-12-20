@@ -1,3 +1,5 @@
+import { checkVideoPlayable } from "./playback.js";
+
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_IMAGE_PIXELS = 40_000_000;
 export const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
@@ -301,13 +303,24 @@ function normalizeRecommendation(raw, index, warnings, topVideo) {
     ? raw.missing_slots.filter(isNonEmptyString)
     : raw.slots.filter((s) => s && s.required && s.available === false).map((s) => s.slot);
   const slots = raw.slots.map((slot, slotIndex) => normalizeSlot(slot, slotIndex, warnings));
-  return {
-    key: templateVersion,
+  const declaredDurationMs = Number.isInteger(raw.duration_ms) ? raw.duration_ms : 0;
+  const candidate = {
     originalId: isNonEmptyString(raw.originalId) ? raw.originalId.trim() : templateId,
     originalVersion: Number.isInteger(raw.originalVersion) && raw.originalVersion >= 1 ? raw.originalVersion : 1,
     sourceHash: typeof raw.sourceHash === "string" ? raw.sourceHash : "",
     templateId,
     templateVersion,
+    declaredDurationMs,
+    durationMs: declaredDurationMs > 0 ? declaredDurationMs : Math.max(0, ...slots.map((s) => s.endMs)),
+    hasVideo: Boolean(hasVideo && videoUrl),
+    videoUrl,
+  };
+  const playable = checkVideoPlayable(candidate);
+  return {
+    key: templateVersion,
+    ...candidate,
+    hasVideo: playable.ok,
+    videoInvalidReason: playable.ok ? "" : playable.reason,
     version: Number.isInteger(raw.version) ? raw.version : 1,
     title: isNonEmptyString(raw.name) ? raw.name.trim() : isNonEmptyString(raw.template_name) ? raw.template_name.trim() : isNonEmptyString(raw.title) ? raw.title.trim() : templateId,
     description: typeof raw.description === "string" ? raw.description : "",
@@ -317,14 +330,11 @@ function normalizeRecommendation(raw, index, warnings, topVideo) {
     score: typeof raw.score === "number" ? raw.score : null,
     coverage: typeof raw.coverage === "number" ? raw.coverage : null,
     aspectRatio: typeof raw.aspect_ratio === "string" ? raw.aspect_ratio : "",
-    durationMs: Number.isInteger(raw.duration_ms) ? raw.duration_ms : Math.max(0, ...slots.map((s) => s.endMs)),
     minPhotos: Number.isInteger(raw.min_photos) ? raw.min_photos : 1,
     coveredSlots: Array.isArray(raw.covered_slots) ? raw.covered_slots.filter(isNonEmptyString) : slots.filter((s) => s.available).map((s) => s.slot),
     missingSlots,
     missingHints: normalizeHints(raw.missing_hints),
-    hasVideo: Boolean(hasVideo && videoUrl),
-    videoStatus,
-    videoUrl,
+    videoStatus: playable.ok ? videoStatus : videoStatus || "invalid",
     cover: isNonEmptyString(raw.cover) ? raw.cover.trim() : isNonEmptyString(raw.poster) ? raw.poster.trim() : "",
     slots,
   };

@@ -4,6 +4,14 @@ import {
   describeApiError,
   validateImageFileMeta,
 } from "./contract.js";
+import {
+  checkVideoPlayable,
+  evaluatePlayedCoverage,
+  isPlaybackExpired,
+  serializePlayedRangesHeader,
+  timeRangesToMs,
+  videoIdentity,
+} from "./playback.js";
 import { mountSyntheticVideoPlaceholder, syntheticCoverDataUrl } from "./placeholder.js";
 import { canonicalJson, computeParamsHash, sha256Bytes } from "./sha256.js";
 import {
@@ -63,6 +71,8 @@ const state = {
   videoMode: "server",
   videoStatus: "idle",
   videoError: null,
+  playedRanges: [],
+  playedTrackKey: "",
 };
 
 function currentMatch() {
@@ -530,8 +540,78 @@ function renderRecommendations() {
 
 function currentVideoSrc() {
   const match = currentMatch();
-  if (!match || !match.hasVideo) return "";
+  if (!checkVideoPlayable(match).ok) return "";
   return state.preview?.videoUrl || match.videoUrl || "";
+}
+
+function currentTrackKey() {
+  const match = currentMatch();
+  if (!match) return "";
+  const revision = state.preview?.source === "v1" ? state.preview.revision : "draft";
+  return `${videoIdentity(match)}:r${revision}`;
+}
+
+function resetPlayedTracking() {
+  state.playedRanges = [];
+  state.playedTrackKey = "";
+  state.playback = null;
+}
+
+function effectiveDurationMs(match) {
+  const video = $("originalVideo");
+  if (Number.isInteger(match?.declaredDurationMs) && match.declaredDurationMs > 0) {
+    return match.declaredDurationMs;
+  }
+  if (Number.isFinite(video.duration) && video.duration > 0) {
+    return Math.round(video.duration * 1000);
+  }
+  return match?.durationMs || 0;
+}
+
+function syncPlayedRanges() {
+  const match = currentMatch();
+  const video = $("originalVideo");
+  if (!match?.hasVideo || state.videoMode !== "server" || video.hidden || video.error) return;
+  const key = currentTrackKey();
+  if (state.playedTrackKey !== key) {
+    resetPlayedTracking();
+    state.playedTrackKey = key;
+  }
+  const durationMs = effectiveDurationMs(match);
+  state.playedRanges = timeRangesToMs(video.played, durationMs);
+  renderPlayedRanges();
+  renderPlaybackStatus();
+}
+
+function renderPlayedRanges() {
+  const match = currentMatch();
+  const bar = $("playedRangesBar");
+  const layer = document.querySelector(".timeline-played-layer");
+  if (layer) layer.remove();
+  if (!match?.hasVideo || state.videoMode !== "server") {
+    bar.hidden = true;
+    return;
+  }
+  const durationMs = effectiveDurationMs(match);
+  const coverage = evaluatePlayedCoverage(state.playedRanges, durationMs);
+  bar.hidden = false;
+  bar.className = coverage.covered ? "played-ranges-bar" : "played-ranges-bar is-incomplete";
+  const pct = Math.round(coverage.ratio * 100);
+  bar.textContent = `已播区间 X-Played-Ranges: ${serializePlayedRangesHeader(coverage.mergedRanges)} · 覆盖 ${pct}%${coverage.covered ? "（首尾与中间段已覆盖）" : `（${coverage.reason}）`} · 仅为本地流程完整性校验，不证明真人观看`;
+
+  const timeline = $("timelineBar");
+  if (timeline && durationMs > 0 && coverage.mergedRanges.length > 0) {
+    const overlay = document.createElement("div");
+    overlay.className = "timeline-played-layer";
+    for (const [start, end] of coverage.mergedRanges) {
+      const seg = document.createElement("div");
+      seg.className = "timeline-played-segment";
+      seg.style.left = `${(Math.min(start, durationMs) / durationMs) * 100}%`;
+      seg.style.width = `${(Math.max(0, Math.min(end, durationMs) - Math.min(start, durationMs)) / durationMs) * 100}%`;
+      overlay.append(seg);
+    }
+    timeline.append(overlay);
+  }
 }
 
 function stopSynthetic() {
@@ -637,20 +717,28 @@ function renderPlaybackStatus() {
   const video = $("originalVideo");
   const match = currentMatch();
   if (state.videoMode === "synthetic") {
-    el.textContent = "当前为本地合成测试占位画面，不会向服务端申领真实播放凭证。";
+    el.textContent = "当前为本地合成测试占位画面，不会向服务端申领真实播放凭证（仅为本地流程完整性校验，不证明真人观看）。";
     return;
   }
   if (match && !match.hasVideo) {
-    el.textContent = "暂无视频原片（has_video=false），无法完成播放核验与模板确认。";
+    el.textContent = match.videoInvalidReason || "暂无视频原片（has_video=false），无法完成播放核验与模板确认。";
+    return;
+  }
+  if (state.videoError) {
+    el.textContent = "视频加载失败，confirmable=false，禁止申请播放凭证与确认。";
     return;
   }
   if (state.playbackLoading) {
-    el.textContent = "完整播放结束，正在向服务端申请播放凭证…";
+    el.textContent = "完整播放结束且区间覆盖达标，正在携带 X-Played-Ranges 向服务端申请播放凭证…";
+    return;
+  }
+  if (isPlaybackExpired(state.playback)) {
+    el.textContent = "播放凭证已过期，请重新完整播放原片以重新采集已播区间并申领凭证。";
     return;
   }
   if (state.playback?.playbackEvent) {
     const expiry = state.playback.expiresMs ? `，有效期至 ${new Date(state.playback.expiresMs).toLocaleTimeString()}` : "";
-    el.textContent = `已获取当前版本（r${state.playback.revision}）完整播放凭证${expiry}。`;
+    el.textContent = `已获取当前版本（r${state.playback.revision}）完整播放凭证${expiry}（仅为本地流程完整性校验，不证明真人观看）。`;
     return;
   }
   if (state.videoStatus === "empty") {
@@ -658,15 +746,15 @@ function renderPlaybackStatus() {
     return;
   }
   if (state.previewDirty || state.previewLoading) {
-    el.textContent = "槽位或快照变更后，需重新完整播放当前版本原片。";
+    el.textContent = "槽位或快照变更后，需重新采集已播区间并完整播放当前版本原片。";
     return;
   }
   if (video.duration && Number.isFinite(video.duration)) {
     const pct = Math.min(100, Math.round((video.currentTime / video.duration) * 100));
-    el.textContent = `原片时长 ${video.duration.toFixed(1)}s · 本次播放进度 ${pct}%（完整播完后自动申领凭证）`;
+    el.textContent = `原片时长 ${video.duration.toFixed(1)}s · 当前进度 ${pct}%（须播至 ended 且首尾与中间段无大空洞才申领凭证；不证明真人观看）`;
     return;
   }
-  el.textContent = "完整播放原片后，将自动向服务端申请播放凭证。";
+  el.textContent = "完整播放原片（覆盖片头、片尾与中间段）后，将自动携带 X-Played-Ranges 申请播放凭证。";
 }
 
 function renderStudio() {
@@ -710,6 +798,7 @@ function renderStudio() {
     timeline.append(seg);
   }
   $("timelineLabels").innerHTML = `<span>0.0s</span><span>总时长 ${formatMs(duration)}（左闭右开区间，单位 ms）</span>`;
+  renderPlayedRanges();
 
   const slotList = $("slotList");
   slotList.replaceChildren();
@@ -807,7 +896,7 @@ function renderStudio() {
     bindings: state.previewSnapshot?.bindings || state.bindings,
     photos: state.photos,
     preview: state.preview,
-    previewDirty: state.previewDirty || state.previewLoading,
+    previewDirty: state.previewDirty || state.previewLoading || Boolean(state.videoError),
     playback: state.playback,
     busy: state.confirming || state.playbackLoading,
   });
@@ -819,8 +908,11 @@ function renderStudio() {
   } else if (!match.hasVideo) {
     summary.className = "missing-summary is-missing";
     summary.textContent = evaluation.photoCountShort
-      ? `必选槽位已满足，但暂无视频原片（has_video=false）；${evaluation.photoCountShort}`
-      : "必选槽位已满足，但暂无视频原片（has_video=false），禁止确认";
+      ? `必选槽位已满足，但${match.videoInvalidReason || "暂无视频原片（has_video=false）"}；${evaluation.photoCountShort}`
+      : `必选槽位已满足，但${match.videoInvalidReason || "暂无视频原片（has_video=false）"}，禁止确认`;
+  } else if (state.videoError) {
+    summary.className = "missing-summary is-missing";
+    summary.textContent = "视频原片加载失败，confirmable=false，禁止确认";
   } else {
     summary.className = "missing-summary is-ready";
     summary.textContent = `必选槽位已全部满足（${evaluation.requiredSatisfied}/${evaluation.requiredTotal}）`;
@@ -828,11 +920,13 @@ function renderStudio() {
 
   const reasons = $("gateReasons");
   reasons.replaceChildren();
-  for (const reason of gate.reasons) {
+  const allReasons = state.videoError ? ["视频原片加载失败，confirmable=false，禁止确认", ...gate.reasons] : gate.reasons;
+  for (const reason of allReasons) {
     const li = document.createElement("li");
     li.textContent = reason;
     reasons.append(li);
   }
+  $("replayVideoButton").hidden = !match.hasVideo || state.videoMode !== "server";
 
   const confirmButton = $("confirmButton");
   confirmButton.disabled = !gate.allowed;
@@ -885,6 +979,10 @@ function persistDraft() {
       ...(previous.confirmationByKey || {}),
       ...(state.selectedKey && state.confirmation ? { [state.selectedKey]: state.confirmation } : {}),
     },
+    videoIdentityByKey: {
+      ...(previous.videoIdentityByKey || {}),
+      ...(state.selectedKey ? { [state.selectedKey]: videoIdentity(currentMatch()) } : {}),
+    },
     itemByKey: state.itemByKey,
     revisionByItem: state.revisionByItem,
   });
@@ -903,7 +1001,7 @@ function resetWorkspace() {
   state.preview = null;
   state.previewSnapshot = null;
   state.previewDirty = false;
-  state.playback = null;
+  resetPlayedTracking();
   state.confirmation = null;
   state.videoStatus = "idle";
   state.videoError = null;
@@ -1164,13 +1262,16 @@ function restoreSelectedTemplate(key, { fillMissing = false, forcePreview = fals
   }
   const savedPreview = draft.previewByKey?.[key];
   const savedConfirmation = draft.confirmationByKey?.[key] || null;
+  const identityChanged = draft.videoIdentityByKey?.[key] !== videoIdentity(match);
   const bindingsUnchanged =
+    !identityChanged &&
     savedPreview &&
     savedPreview.snapshot?.matchKey === key &&
     canonicalJson(savedPreview.snapshot.bindings) === canonicalJson(state.bindings) &&
-    savedPreview.preview?.hasVideo === match.hasVideo;
+    savedPreview.preview?.hasVideo === match.hasVideo &&
+    savedPreview.preview?.videoUrl === match.videoUrl;
 
-  state.playback = null;
+  resetPlayedTracking();
   if (bindingsUnchanged && !forcePreview) {
     state.preview = savedPreview.preview;
     state.previewSnapshot = savedPreview.snapshot;
@@ -1200,12 +1301,15 @@ function setupVideo(forceReload = false) {
   const src = currentVideoSrc();
   if (!src) {
     state.videoStatus = "empty";
+    resetPlayedTracking();
     video.pause();
     video.removeAttribute("src");
     video.removeAttribute("data-src");
     return;
   }
   if (forceReload || video.dataset.src !== src) {
+    resetPlayedTracking();
+    state.playedTrackKey = currentTrackKey();
     video.dataset.src = src;
     state.videoStatus = "loading";
     video.src = src;
@@ -1227,7 +1331,7 @@ async function loadPreview() {
   const bindingsSnapshot = state.bindings.map((binding) => ({ ...binding }));
   state.previewLoading = true;
   state.previewDirty = true;
-  state.playback = null;
+  resetPlayedTracking();
   showAlert("studio", null);
   renderStudio();
   try {
@@ -1265,7 +1369,8 @@ async function loadPreview() {
     state.previewSnapshot = { bindings: bindingsSnapshot, paramsHash, matchKey: state.selectedKey };
     state.revisionByItem[item] = data.revision;
     state.previewDirty = false;
-    state.playback = null;
+    resetPlayedTracking();
+    state.playedTrackKey = currentTrackKey();
     persistDraft();
     if (data.videoUrl && $("originalVideo").dataset.src !== data.videoUrl) {
       setupVideo(true);
@@ -1284,32 +1389,53 @@ async function loadPreview() {
 
 async function handleVideoError() {
   if (state.videoMode !== "server" || !currentMatch()?.hasVideo) return;
+  resetPlayedTracking();
   state.videoStatus = "error";
   state.videoError = {
-    message: "视频原片加载或解码失败（可能是鉴权过期、地址失效或格式不支持），请重试。",
+    message: "视频原片加载或解码失败（可能是鉴权过期、地址失效或格式不支持），confirmable=false，禁止确认。",
   };
   renderStudio();
 }
 
 async function requestPlayback() {
   const match = currentMatch();
-  if (!match || !match.hasVideo || !state.preview || state.preview.source !== "v1" || state.previewDirty || state.videoMode !== "server") return;
+  const video = $("originalVideo");
+  if (!checkVideoPlayable(match).ok || state.videoError || video.error || !state.preview || state.preview.source !== "v1" || state.previewDirty || state.videoMode !== "server") return;
+  syncPlayedRanges();
+  const durationMs = effectiveDurationMs(match);
+  const coverage = evaluatePlayedCoverage(state.playedRanges, durationMs);
+  if (!video.ended || !coverage.covered) {
+    showAlert(
+      "studio",
+      new Error(`暂不能申请播放凭证：${!video.ended ? "未真实播放至 ended" : coverage.reason}。该机制仅为本地流程完整性校验，不证明真人观看。`),
+    );
+    renderStudio();
+    return;
+  }
   state.playbackLoading = true;
   showAlert("studio", null);
   renderStudio();
   try {
-    const { data } = await api.playback({
-      tenant: state.shop.tenant,
-      store: state.shop.id,
-      item: state.preview.item,
+    const { data } = await api.playback(
+      {
+        tenant: state.shop.tenant,
+        store: state.shop.id,
+        item: state.preview.item,
+        revision: state.preview.revision,
+        originalId: match.originalId,
+        originalVersion: match.originalVersion,
+        sourceHash: match.sourceHash,
+        templateVersion: match.templateVersion,
+        sessionId: state.preview.sessionId,
+      },
+      { playedRanges: coverage.mergedRanges },
+    );
+    state.playback = {
+      ...data,
       revision: state.preview.revision,
-      originalId: match.originalId,
-      originalVersion: match.originalVersion,
-      sourceHash: match.sourceHash,
-      templateVersion: match.templateVersion,
-      sessionId: state.preview.sessionId,
-    });
-    state.playback = { ...data, revision: state.preview.revision };
+      videoIdentity: videoIdentity(match),
+      playedRanges: coverage.mergedRanges,
+    };
     announce("已获取完整播放凭证，可确认模板");
   } catch (error) {
     showAlert("studio", error, requestPlayback);
@@ -1325,7 +1451,7 @@ function bindSlot(slotName, assetHash) {
   if (index >= 0) state.bindings[index] = next;
   else state.bindings.push(next);
   state.confirmation = null;
-  state.playback = null;
+  resetPlayedTracking();
   state.previewDirty = true;
   persistDraft();
   renderAll();
@@ -1337,7 +1463,7 @@ function updateCrop(slotName, crop) {
   if (!binding || binding.crop === crop) return;
   binding.crop = crop;
   state.confirmation = null;
-  state.playback = null;
+  resetPlayedTracking();
   state.previewDirty = true;
   persistDraft();
   renderAll();
@@ -1371,11 +1497,21 @@ async function handleConfirm() {
     bindings: state.previewSnapshot?.bindings || state.bindings,
     photos: state.photos,
     preview: state.preview,
-    previewDirty: state.previewDirty || state.previewLoading,
+    previewDirty: state.previewDirty || state.previewLoading || Boolean(state.videoError),
     playback: state.playback,
     busy: state.confirming || state.playbackLoading,
   });
-  if (!gate.allowed || !match?.hasVideo || !state.preview || state.preview.source !== "v1" || !state.previewSnapshot || !state.playback) {
+  if (
+    !gate.allowed ||
+    !checkVideoPlayable(match).ok ||
+    state.videoError ||
+    !state.preview ||
+    state.preview.source !== "v1" ||
+    !state.previewSnapshot ||
+    !state.playback ||
+    isPlaybackExpired(state.playback) ||
+    state.playback.videoIdentity !== videoIdentity(match)
+  ) {
     renderStudio();
     return;
   }
@@ -1486,8 +1622,18 @@ function bindEvents() {
     renderPlaybackStatus();
   });
   video.addEventListener("error", handleVideoError);
-  video.addEventListener("timeupdate", renderPlaybackStatus);
+  video.addEventListener("timeupdate", syncPlayedRanges);
+  video.addEventListener("pause", syncPlayedRanges);
+  video.addEventListener("seeked", syncPlayedRanges);
   video.addEventListener("ended", requestPlayback);
+  $("replayVideoButton").addEventListener("click", () => {
+    const video = $("originalVideo");
+    resetPlayedTracking();
+    state.playedTrackKey = currentTrackKey();
+    video.currentTime = 0;
+    video.play().catch(() => {});
+    renderStudio();
+  });
   $("syntheticVideoButton").addEventListener("click", () => {
     state.videoMode = state.videoMode === "synthetic" ? "server" : "synthetic";
     if (state.videoMode === "server") setupVideo(true);

@@ -10,6 +10,7 @@
 - `src/mock.js`：仅在 `?mock=1` 时启用的浏览器内显式模拟适配器（顶栏显示「显式模拟模式（?mock=1）」）。
 - `src/contract.js`：BE02 本地接口与 `/v1/*` 契约解析、令牌剥离、图片预检（JPEG/PNG/WebP、20MiB、4000 万像素）、裁剪边界校验。
 - `src/slots.js`：BE02 槽位目录（`pot/dish/storefront/interior/menu/person/signature/general`）、服务端缺项优先判定、确认门禁。
+- `src/playback.js`：`HTMLMediaElement.played`（TimeRanges）秒转毫秒与合并、`X-Played-Ranges` 序列化、片头+片尾+中间段覆盖判定（≤250ms 帧误差容忍，跳播大空洞拦截）、视频元数据有效性判定。
 - `src/sha256.js`：纯 JS SHA-256 与规范化 JSON `paramsHash`。
 - `src/placeholder.js`：带水印的「测试占位」封面与本地合成占位画面，不冒充真实原片或生成结果。
 - `src/store.js`：门店会话 `{shopId, tenant, owner}`、开发者设置（`localStorage`）、可选门店令牌（`sessionStorage`）与模板绑定草稿。
@@ -67,12 +68,13 @@ python -B apps/web/tests/http_test.py
 | 刷新恢复 | 无照片列表接口 | `GET /api/shops/{id}/photos` 返回全量槽位照片；`GET .../photos/{sha256}/content` **需要鉴权头** | 刷新后从服务端重新拉取门店、照片列表、推荐与预览，不依赖 `localStorage` 存照片；缩略图与原片照片条通过带鉴权头的 `fetch` 转 `blob:` URL 展示 |
 | 推荐与缺项 | `/v1/recommend` 仅契约 7 字段/槽位，`additionalProperties:false` | `/api/shops/{id}/recommend` 返回 `recommendations`（`template_id/name/rank/score/reasons/missing_slots/missing_hints`、槽位 `label/available/missingReason/candidates`）；`/v1/recommend` 额外返回 `has_video/missing_hints/original_preview` 等附加字段（偏离 `additionalProperties:false`） | 默认使用 `/api/shops/{id}/recommend`，以服务端 `available/missingReason/missing_slots/missing_hints` 为准，前端槽位推断仅作预检/兜底；封面契约仍未提供，继续使用带水印「测试占位」封面 |
 | 原片与播放 | `original` 示例为 `/media/ad1` | `original` 实为**照片内容地址**，顶层与模板均 `has_video=false`、`video_status="not_available"`、`video=null` | 绝不把照片地址放入 `<video>`；`has_video=false` 时显示「暂无视频（has_video=false）」与服务端 `video_note`，并展示原片引用的真实照片条 |
-| 预览与确认 | `POST /v1/preview`、`/v1/playback`、`/v1/confirm` | `GET /api/shops/{id}/preview` 返回 `has_video=false, confirmable=false`；`/v1/preview`、`/v1/playback`、`/v1/confirm` 均返回 **501 NOT_IMPLEMENTED** | `has_video=false` 时调用本地 `/preview` 并**禁止确认**，不调用已知 501 的接口；`has_video=true` 时保留 `/v1/preview` 快照递增 → 完整播放 `/v1/playback` → `/v1/confirm` 及换选/增选后重新确认逻辑；若 `/v1/*` 返回 501 则明确提示「服务未开放」，绝不伪造成功 |
+| 预览与确认 | `POST /v1/preview`、`/v1/playback`、`/v1/confirm` | `GET /api/shops/{id}/preview` 返回 `has_video=false, confirmable=false`；`/v1/preview`、`/v1/playback`、`/v1/confirm` 均返回 **501 NOT_IMPLEMENTED** | `has_video=false`、缺有效 `originalId/sourceHash/duration_ms` 或视频加载失败时，仅允许带标识的占位预览，`confirmable=false`，禁止申请 `/v1/playback` 与确认；`has_video=true` 时保留 `/v1/preview` 快照递增 → 完整播放 `/v1/playback` → `/v1/confirm` 及换选/增选后重新确认逻辑；若 `/v1/*` 返回 501 则明确提示「服务未开放」，绝不伪造成功 |
+| 完整播放核验 `X-Played-Ranges` | `/v1/playback` 原有 JSON 请求体 | 总工增量约定（后端 `9ee6ab0` 补正中）：新增请求头 `X-Played-Ranges`（JSON 毫秒区间数组，如 `[[0,5000]]`），由真实 `video.played` 合并生成；须真实播至 `ended` 且覆盖片头、片尾与中间段（≤250ms 帧误差空洞容忍，拖拽跳过的大空洞拦截），单次核销仅在 `playbackEvent`，媒体 GET/Range/跳播不消耗凭证 | 时间轴底部实时展示已播区间绿条与 `X-Played-Ranges` 覆盖状态，明示「仅为本地流程完整性校验，不证明真人观看」；未达覆盖或未到 `ended` 不发起 `/v1/playback`；切换模板/原片、后补视频、`originalVersion/templateVersion/sourceHash` 变化、换选/改裁剪、凭证过期重播均重置已播区间并要求重新确认 |
 
 ## 实测结果（2026-12-19）
 
-- **单元测试**：`node --test apps/web/tests/unit.test.mjs` 7/7 通过（含 `shop_token` 剥离断言、BE02 照片/推荐/预览解析、照片地址不误判为视频、服务端缺项收敛、`has_video=false` 拦截确认、上传 FormData 字段与鉴权头、显式 mock 开关）。
-- **真实后端 HTTP 回归**：`python -B apps/web/tests/http_test.py` 全部通过（在独立临时目录运行 `139ded6`，端口 `56349`）：`/health` 与 `/web/` 静态资源、建档 201/回读 200/无凭证 401/跨用户 403、空照片推荐缺项、`/preview` `has_video=false & confirmable=false`、`/v1/preview` 501、伪装 PNG 415、错误 SHA-256 422、上传 201/幂等回放/409/去重 200、`pot → dish → storefront → menu` 逐个上传后服务端 `missing_slots` 依次消失、照片列表与鉴权下载、`/v1/recommend` 与跨租户 403。
+- **单元测试**：`node --test apps/web/tests/unit.test.mjs` 9/9 通过（含 `shop_token` 剥离断言、BE02 照片/推荐/预览解析、照片地址不误判为视频、服务端缺项收敛、`has_video=false` 拦截确认、TimeRanges 合并、首尾+中间覆盖判定、≤250ms 帧误差容忍、跳播大空洞拦截、缺 `originalId/sourceHash/duration_ms` 禁确认、版本切换与过期凭证失效、`X-Played-Ranges` 请求头与请求体、上传 FormData 字段与鉴权头、显式 mock 开关）。
+- **真实后端 HTTP 回归**：`python -B apps/web/tests/http_test.py` 全部通过（在独立临时目录运行 `139ded6`，端口 `56349` / `61021`）：`/health` 与 `/web/` 静态资源、建档 201/回读 200/无凭证 401/跨用户 403、空照片推荐缺项、`/preview` `has_video=false & confirmable=false`、`/v1/preview` 501、伪装 PNG 415、错误 SHA-256 422、上传 201/幂等回放/409/去重 200、`pot → dish → storefront → menu` 逐个上传后服务端 `missing_slots` 依次消失、照片列表与鉴权下载、`/v1/recommend` 与跨租户 403。
 - **Orca 内置浏览器对真实后端实测**（独立临时目录 + 端口 `49327`，页面 `http://127.0.0.1:49327/web/index.html`）：
   - 顶栏标识「真实同源服务」；建档「滨江老火锅·真实联调」（`sh_45409d349d87`）成功；
   - 依次上传 `pot.png`、`dish.png`、`storefront.png` 后 `hotpot-classic` 匹配分升至 100、必选缺项清零；通过 `hotpot-promo` 的 `menu` 槽位「增选照片」上传 `menu.png` 后 `menu` 缺项消失、排名升至第 2；
@@ -80,11 +82,12 @@ python -B apps/web/tests/http_test.py
   - 页面刷新后门店、4 张照片、缩略图、推荐与选中模板全部从真实服务恢复；
   - 换选 `dish_alt.png` 生效且仍因无视频禁止确认；切换 `X-Dev-User` 为 `intruder` 触发 403 横幅（含重试入口），改回 `employee` 后自动恢复；
   - `?mock=1` 页面正确显示「显式模拟模式（?mock=1）」；浏览器控制台 0 报错。截图见 `tests/screenshots/01~03-*.png`（已删除旧版模拟截图，新截图设置面板关闭、无任何令牌）。
-  - 测后已仅终止己方测试进程并删除临时目录，`49327` 与 `8765` 端口均已释放。
+  - 并入 `X-Played-Ranges` 增量后再次对 `139ded6` 真实后端（端口见临时分配）回归：建档、3 张照片上传、选中 `hotpot-classic` 后 `has_video=false` 门禁与确认禁用正常，`playedRangesBar` 与「重新播放」在无视频时正确隐藏，控制台 0 报错。
+  - 测后已仅终止己方测试进程并删除临时目录，所有临时端口与 `8765` 均已释放。
 
 ## 未联调项与阻塞
 
-- 视频原片、`/v1/preview`、`/v1/playback`、`/v1/confirm` 在 `139ded6` 尚未实现（501），因此真实视频播放、快照版本事务与确认核销仍待后端开放后补验（前端逻辑已保留并由单元测试覆盖）。
+- 视频原片、`/v1/preview`、`/v1/playback`（含 `X-Played-Ranges` 服务端校验）、`/v1/confirm` 在 `139ded6` 尚未实现（501，后端 `9ee6ab0` 补正中），因此真实视频播放、已播区间浏览器端采集与确认核销仍待后端开放后补验（前端合并/覆盖/门禁/请求头逻辑已由 9 项单元测试覆盖）。
 - 真实登录会话、商用授权凭证链审核、EXIF 去定位、人物肖像同意审核、模板封面图字段仍待后续契约/后端版本提供。
 - BE02 `/v1/upload` 仍固定写入 `slot=general`，分类上传须使用 `/api/shops/{id}/photos`。
 

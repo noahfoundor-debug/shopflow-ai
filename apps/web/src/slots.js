@@ -1,4 +1,5 @@
 import { isValidCrop } from "./contract.js";
+import { checkVideoPlayable, isPlaybackExpired } from "./playback.js";
 
 export const PHOTO_CATEGORIES = [
   { id: "pot", label: "锅底", shortLabel: "锅底照", keywords: ["pot", "锅底", "底料"] },
@@ -259,9 +260,12 @@ export function evaluateConfirmGate(input) {
     reasons.push(slotEval.photoCountShort);
   }
 
-  const hasVideo = Boolean(template?.hasVideo) && (!preview || preview.source !== "local" ? preview?.hasVideo !== false : preview.hasVideo);
-  if (template && !hasVideo) {
-    reasons.push("暂无视频（has_video=false）：未提供视频原片，禁止确认");
+  const playable = checkVideoPlayable(template);
+  const hasVideo = playable.ok && preview?.hasVideo !== false;
+  if (template && !playable.ok) {
+    reasons.push(playable.reason);
+  } else if (template && preview?.hasVideo === false) {
+    reasons.push("服务端预览返回 has_video=false，禁止确认");
   }
   if (preview?.confirmable === false) {
     reasons.push(
@@ -277,14 +281,15 @@ export function evaluateConfirmGate(input) {
     if (preview?.missingSlots?.length > 0) {
       reasons.push(`服务端缺项：${preview.missingSlots.join("、")}`);
     }
-    const now = Date.now();
     const playbackValid =
       playback &&
       playback.playbackEvent &&
       (!playback.revision || !preview || playback.revision === preview.revision) &&
-      (!playback.expiresMs || playback.expiresMs > now);
-    if (!playbackValid) {
-      reasons.push("需完整播放当前版本原片以获取有效播放凭证");
+      !isPlaybackExpired(playback);
+    if (isPlaybackExpired(playback)) {
+      reasons.push("播放凭证已过期，请重新完整播放原片");
+    } else if (!playbackValid) {
+      reasons.push("需完整播放当前版本原片（覆盖片头、片尾与中间段）以获取有效播放凭证");
     }
   }
 
