@@ -979,6 +979,7 @@ input:focus, select:focus, button:focus-visible, summary:focus-visible {
   background: var(--surface-alt);
 }
 .usage-fieldset legend, .label-draft-box legend { font-weight: 700; padding: 0 6px; }
+.upload-action-cell { display: flex; flex-direction: column; justify-content: flex-end; gap: 6px; align-items: flex-start; }
 .compact-alert { padding: 10px 14px; }
 .compact-alert p { margin: 2px 0 0; font-size: 13px; }
 .tag-results {

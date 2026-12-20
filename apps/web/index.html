@@ -273,86 +273,87 @@
           </div>
 
           <form id="intakeImportForm" class="intake-form" autocomplete="off">
-            <div class="intake-grid">
-              <label>
-                本地视频文件 <span class="required">*</span>
-                <input id="intakeVideoFile" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.m4v,.webm,.mov" />
-              </label>
-              <label>
-                来源类型 intake <span class="required">*</span>
-                <select id="intakeSourceType">
-                  <option value="manual_import">manual_import · 员工手工导入</option>
-                  <option value="authorized_fetch">authorized_fetch · 授权来源拉取</option>
-                </select>
-              </label>
-              <label>
-                已暂存视频句柄 / 连接器对象键 sourceRef <span class="required">*</span>
-                <input id="intakeSourceRef" placeholder="如 fixture:clip 或 connector:object-key" />
-              </label>
-              <label>
-                授权 ID grantId <span class="required">*</span>
-                <input id="intakeGrantId" placeholder="如 grant1（须绑定来源、租户、用途、期限）" />
-              </label>
-            </div>
-
-            <div id="intakeFilePrecheck" class="precheck muted">尚未选择本地视频。选择后在浏览器本地计算 SHA-256，不会自动上传文件字节。</div>
-            <video id="intakeLocalPreview" class="intake-video-preview" controls playsinline preload="metadata" hidden></video>
-            <p class="muted small">契约说明：POST /api/videos 仅接收 JSON（已暂存句柄 sourceRef + 原始字节 sourceHash），当前契约与后端均未提供视频二进制暂存上传接口；本页不会伪造暂存句柄或上传成功。</p>
-
-            <label>
-              授权凭证 / 来源证据 sourceEvidence（每行一条，至少 1 条） <span class="required">*</span>
-              <textarea id="intakeSourceEvidence" rows="2" placeholder="如 fixture:manifest（须可追溯权利人、原始对象与取得时间）"></textarea>
-            </label>
+            <div id="intakeRoleNotice" class="status-box muted">正在核对当前身份与授权来源…</div>
 
             <fieldset class="usage-fieldset">
-              <legend>授权范围 / 用途 usage <span class="required">*</span></legend>
-              <label class="checkbox-row">
-                <input type="radio" name="intakeUsage" value="reference" checked />
-                <span><strong>参考用途（reference）</strong> · 仅用于研究参考，显著标识且禁止进入生成或入批</span>
+              <legend>第一步 · 拉取已授权来源（GET /api/video-sources）</legend>
+              <div class="row-actions">
+                <button id="intakeRefreshSources" type="button" class="btn btn-small">拉取已授权来源</button>
+                <span id="intakeSourcesStatus" class="muted" role="status"></span>
+              </div>
+              <label>
+                授权来源 / 许可 grantId <span class="required">*</span>
+                <select id="intakeSourceSelect">
+                  <option value="">请先拉取已授权来源</option>
+                </select>
               </label>
-              <label class="checkbox-row">
-                <input type="radio" name="intakeUsage" value="production" />
-                <span><strong>可用于生产（production）</strong> · 授权须覆盖 ingest、adapt、generate，且仍需复核通过后方可生产使用</span>
-              </label>
+              <div id="intakeSourceDetail" class="shop-summary small" hidden></div>
             </fieldset>
-            <div id="intakeReferenceWarning" class="alert alert-warning compact-alert">
-              <div><strong>参考用途素材</strong><p>仅可研究参考，禁止进入生成、确认或批量提交；若需生产使用，须由授权方授予 production 范围并重新入库核验。</p></div>
-            </div>
+
+            <fieldset class="usage-fieldset">
+              <legend>第二步 · 手工上传暂存或读取授权对象键（POST /api/video-uploads）</legend>
+              <div id="intakeManualUploadBox">
+                <div class="intake-grid">
+                  <label>
+                    本地视频文件（MP4，须与登记授权原件一致） <span class="required">*</span>
+                    <input id="intakeVideoFile" type="file" accept="video/mp4,.mp4" />
+                  </label>
+                  <div class="upload-action-cell">
+                    <button id="intakeUploadButton" type="button" class="btn">上传并暂存视频</button>
+                    <span id="intakeUploadStatus" class="muted small" role="status"></span>
+                  </div>
+                </div>
+                <div id="intakeFilePrecheck" class="precheck muted">尚未选择本地视频。选择后在浏览器本地计算 SHA-256 预检，点击「上传并暂存视频」才发送二进制。</div>
+                <video id="intakeLocalPreview" class="intake-video-preview" controls playsinline preload="metadata" hidden></video>
+              </div>
+              <div id="intakeFetchBox" class="status-box muted" hidden>授权拉取项直接使用登记库中的受控对象版本键，无需上传本地文件，也不接受任意网址或路径。</div>
+              <div id="intakeStagedBox" class="shop-summary small" hidden></div>
+            </fieldset>
 
             <fieldset class="label-draft-box">
-              <legend>初始标签与自动标注（免预填行业）</legend>
+              <legend>第三步 · 创建入库记录（POST /api/videos）</legend>
+              <div class="intake-grid">
+                <label>视频标题 metadata.title（可选）<input id="intakeMetaTitle" placeholder="如 Cinema tour" /></label>
+                <label>视频描述 metadata.description（可选）<input id="intakeMetaDescription" placeholder="如 Lobby" /></label>
+                <label>字幕/文本线索 metadata.subtitles（可选）<input id="intakeMetaSubtitles" placeholder="如 Welcome（仅作线索）" /></label>
+              </div>
               <label class="checkbox-row">
                 <input id="intakeAutoMode" type="checkbox" checked />
-                <span>暂不填写行业真值（industries=[]，confidence=0），提交入库后等待自动标注或人工复核</span>
+                <span>暂不填写行业真值（提交时省略 labels，由服务端基于视频帧与文本线索同步自动标注）</span>
               </label>
               <div id="intakeInitialIndustryBox" hidden>
+                <p class="muted small">以下作为待核建议标签提交，不会用当前门店行业填充，仍需人工复核。</p>
                 <label>
                   搜索已知行业真值（45 组 782 标签，支持别名/拼音/旧标识）
                   <input id="intakeInitialSearch" type="search" placeholder="如 火锅、hot_pot、奶茶店" />
                 </label>
                 <div id="intakeInitialResults" class="tag-results"></div>
                 <div id="intakeInitialSelected" class="slot-chips"></div>
-              </div>
-              <div class="intake-grid">
-                <label>场景 scenes（逗号分隔）<input id="intakeScenes" placeholder="如 lobby, storefront" /></label>
-                <label>卖点 sellingPoints（逗号分隔）<input id="intakeSellingPoints" placeholder="如 quiet, spacious" /></label>
-                <label>镜头 shots（逗号分隔）<input id="intakeShots" placeholder="如 wide, closeup" /></label>
-                <label>可替换类型 replaceableTypes（逗号分隔）<input id="intakeReplaceableTypes" placeholder="如 interior, dish" /></label>
-              </div>
-              <div class="intake-grid">
-                <label>
-                  标注依据 / 证据片段 labels.evidence（每行一条，契约至少 1 条） <span class="required">*</span>
-                  <input id="intakeLabelEvidence" placeholder="如 frame:0（未判定行业时填写待核验片段位置）" />
-                </label>
-                <label>
-                  整组置信度 labels.confidence（0–1，低于 0.80 标黄）
-                  <input id="intakeConfidence" type="number" min="0" max="1" step="0.01" value="0" />
-                </label>
+                <div class="intake-grid">
+                  <label>场景 scenes（逗号分隔）<input id="intakeScenes" placeholder="如 lobby, storefront" /></label>
+                  <label>卖点 sellingPoints（逗号分隔）<input id="intakeSellingPoints" placeholder="如 quiet, spacious" /></label>
+                  <label>镜头 shots（逗号分隔）<input id="intakeShots" placeholder="如 wide, closeup" /></label>
+                  <label>可替换类型 replaceableTypes（逗号分隔）<input id="intakeReplaceableTypes" placeholder="如 interior, dish" /></label>
+                </div>
+                <div class="intake-grid">
+                  <label>
+                    标注依据 / 证据片段 labels.evidence（每行一条，至少 1 条） <span class="required">*</span>
+                    <input id="intakeLabelEvidence" placeholder="如 frame:0" />
+                  </label>
+                  <label>
+                    整组置信度 labels.confidence（0–1，低于 0.80 标黄）
+                    <input id="intakeConfidence" type="number" min="0" max="1" step="0.01" value="0" />
+                  </label>
+                </div>
               </div>
             </fieldset>
 
+            <div id="intakeReferenceWarning" class="alert alert-warning compact-alert" hidden>
+              <div><strong>参考用途素材</strong><p>仅可研究参考，禁止进入生成、确认或批量提交；若需生产使用，须由授权方授予 production 范围并重新入库核验。</p></div>
+            </div>
+
             <div class="row-actions">
-              <button id="intakeSubmit" type="submit" class="btn btn-primary">提交入库并触发自动标注</button>
+              <button id="intakeSubmit" type="submit" class="btn btn-primary">提交入库并自动标注</button>
               <span id="intakeSubmitStatus" class="muted" role="status"></span>
             </div>
           </form>
@@ -446,7 +447,7 @@
           <div class="section-head">
             <div>
               <h2 id="intakeMatchHeading">3. 按店行业匹配与无匹配说明</h2>
-              <p class="muted">调用 <code>POST /api/videos/match</code>；仅取当前门店有效已授权素材。匹配结果不授予生成权或付款权限。</p>
+              <p class="muted">调用 <code>POST /api/videos/match</code>；仅取当前门店有效已授权素材。匹配结果仅作行业与槽位适配参考，不授予生成权或付款权限；进入生产前须由服务端唯一绑定并逐项重查授权。</p>
             </div>
           </div>
           <div class="intake-grid">

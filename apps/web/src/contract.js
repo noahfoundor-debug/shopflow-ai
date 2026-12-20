@@ -519,7 +519,7 @@ export const REVIEW_DECISIONS = ["approved", "rejected"];
 export const EVENT_ACTIONS = ["correct", "approved", "rejected"];
 export const ACCEPTED_VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime", "video/x-m4v"];
 
-function assertExactKeys(value, required, label) {
+function assertExactKeys(value, required, label, optional = []) {
   if (!isPlainObject(value)) {
     throw new ApiError(`${label} 必须是对象`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
   }
@@ -528,7 +528,7 @@ function assertExactKeys(value, required, label) {
       throw new ApiError(`${label} 缺少必填字段 ${key}`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
     }
   }
-  const allowed = new Set(required);
+  const allowed = new Set([...required, ...optional]);
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) {
       throw new ApiError(`${label} 含契约未定义字段 ${key}`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
@@ -606,27 +606,85 @@ export function parseLabels(raw) {
   };
 }
 
-const INTAKE_KEYS = ["intake", "sourceRef", "sourceHash", "sourceEvidence", "grantId", "usage", "labels"];
+export const SOURCE_REF_PATTERN = /^[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)*$/;
+const VIDEO_RECORD_KEYS = ["intake", "sourceRef", "sourceHash", "sourceEvidence", "grantId", "usage", "labels"];
+const INTAKE_OPTIONAL_KEYS = ["sourceHash", "sourceEvidence", "labels", "metadata"];
 
-function parseIntakeFields(raw) {
-  const sourceHash = parseNonEmpty(raw.sourceHash, "sourceHash");
-  if (!/^[a-f0-9]{64}$/.test(sourceHash)) {
-    throw new ApiError("sourceHash 必须是 64 位小写 SHA-256 十六进制", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+function parseSourceRef(value, label = "sourceRef") {
+  const ref = parseNonEmpty(value, label);
+  if (!SOURCE_REF_PATTERN.test(ref)) {
+    throw new ApiError(`${label} 必须是受控暂存句柄或连接器对象键（不接受网址或路径）`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
   }
+  return ref;
+}
+
+function parseSourceHash(value, label = "sourceHash") {
+  const hash = parseNonEmpty(value, label);
+  if (!/^[a-f0-9]{64}$/.test(hash)) {
+    throw new ApiError(`${label} 必须是 64 位小写 SHA-256 十六进制`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return hash;
+}
+
+export function parseMetadata(raw) {
+  assertExactKeys(raw, [], "metadata", ["title", "description", "subtitles"]);
+  const entries = Object.entries(raw);
+  if (!entries.length) {
+    throw new ApiError("metadata 至少包含 title、description、subtitles 中一项", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  const result = {};
+  for (const [key, value] of entries) result[key] = parseNonEmpty(value, `metadata.${key}`);
+  return result;
+}
+
+export function parseStagedVideo(raw) {
+  assertExactKeys(raw, ["sourceRef", "sourceHash", "sourceEvidence"], "Staged");
   return {
-    intake: parseEnum(raw.intake, INTAKE_TYPES, "intake"),
-    sourceRef: parseNonEmpty(raw.sourceRef, "sourceRef"),
-    sourceHash,
+    sourceRef: parseSourceRef(raw.sourceRef),
+    sourceHash: parseSourceHash(raw.sourceHash),
     sourceEvidence: parseStringList(raw.sourceEvidence, "sourceEvidence", { minItems: 1, unique: false }),
-    grantId: parseNonEmpty(raw.grantId, "grantId"),
-    usage: parseEnum(raw.usage, VIDEO_USAGES, "usage"),
-    labels: parseLabels(raw.labels),
   };
 }
 
+export function parseVideoSource(raw) {
+  assertExactKeys(raw, ["grantId", "intake", "usage", "expires"], "Source", ["sourceRef", "sourceHash", "sourceEvidence"]);
+  const intake = parseEnum(raw.intake, INTAKE_TYPES, "Source.intake");
+  const result = {
+    grantId: parseNonEmpty(raw.grantId, "Source.grantId"),
+    intake,
+    usage: parseEnum(raw.usage, VIDEO_USAGES, "Source.usage"),
+    expires: parseRevision(raw.expires, "Source.expires", 1),
+  };
+  if (intake === "authorized_fetch" && raw.sourceRef === undefined) {
+    throw new ApiError("authorized_fetch 来源必须返回 sourceRef", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  if (raw.sourceRef !== undefined) result.sourceRef = parseSourceRef(raw.sourceRef, "Source.sourceRef");
+  if (raw.sourceHash !== undefined) result.sourceHash = parseSourceHash(raw.sourceHash, "Source.sourceHash");
+  if (raw.sourceEvidence !== undefined) result.sourceEvidence = parseStringList(raw.sourceEvidence, "Source.sourceEvidence", { minItems: 1, unique: false });
+  return result;
+}
+
+export function parseVideoSources(raw) {
+  assertExactKeys(raw, ["sources"], "Sources");
+  if (!Array.isArray(raw.sources)) {
+    throw new ApiError("Sources.sources 必须是数组", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return { sources: raw.sources.map(parseVideoSource) };
+}
+
 export function parseIntakeRequest(raw) {
-  assertExactKeys(raw, INTAKE_KEYS, "Intake");
-  return parseIntakeFields(raw);
+  assertExactKeys(raw, ["intake", "sourceRef", "grantId", "usage"], "Intake", INTAKE_OPTIONAL_KEYS);
+  const result = {
+    intake: parseEnum(raw.intake, INTAKE_TYPES, "intake"),
+    sourceRef: parseSourceRef(raw.sourceRef),
+    grantId: parseNonEmpty(raw.grantId, "grantId"),
+    usage: parseEnum(raw.usage, VIDEO_USAGES, "usage"),
+  };
+  if (raw.sourceHash !== undefined) result.sourceHash = parseSourceHash(raw.sourceHash);
+  if (raw.sourceEvidence !== undefined) result.sourceEvidence = parseStringList(raw.sourceEvidence, "sourceEvidence", { minItems: 1, unique: false });
+  if (raw.labels !== undefined) result.labels = parseLabels(raw.labels);
+  if (raw.metadata !== undefined) result.metadata = parseMetadata(raw.metadata);
+  return result;
 }
 
 export function parseCorrectionRequest(raw) {
@@ -662,13 +720,19 @@ export function parseVideoEvent(raw) {
 
 export function parseVideo(raw) {
   assertExactKeys(raw, [
-    ...INTAKE_KEYS, "videoId", "tenant", "revision", "review", "history",
+    ...VIDEO_RECORD_KEYS, "videoId", "tenant", "revision", "review", "history",
   ], "Video");
   if (!Array.isArray(raw.history)) {
     throw new ApiError("Video.history 必须是数组", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
   }
   return {
-    ...parseIntakeFields(raw),
+    intake: parseEnum(raw.intake, INTAKE_TYPES, "intake"),
+    sourceRef: parseNonEmpty(raw.sourceRef, "sourceRef"),
+    sourceHash: parseSourceHash(raw.sourceHash),
+    sourceEvidence: parseStringList(raw.sourceEvidence, "sourceEvidence", { minItems: 1, unique: false }),
+    grantId: parseNonEmpty(raw.grantId, "grantId"),
+    usage: parseEnum(raw.usage, VIDEO_USAGES, "usage"),
+    labels: parseLabels(raw.labels),
     videoId: parseNonEmpty(raw.videoId, "videoId"),
     tenant: parseNonEmpty(raw.tenant, "tenant"),
     revision: parseRevision(raw.revision, "revision", 1),

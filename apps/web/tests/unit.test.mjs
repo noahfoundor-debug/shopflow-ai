@@ -1252,6 +1252,7 @@ test("invalid real template payloads fail explicitly without a mock fallback",as
 
 import {
   createAsyncGuard,
+  createIdempotentAction,
   describeVideoLabels,
   diffVideoLabels,
   evaluateReviewGate,
@@ -1261,18 +1262,61 @@ import {
 } from "../src/api.js";
 import {
   LOW_CONFIDENCE_THRESHOLD,
+  SOURCE_REF_PATTERN,
   parseCorrectionRequest,
   parseIntakeRequest,
   parseLabels,
   parseMatchQuery,
   parseMatchResult,
+  parseMetadata,
   parseReviewRequest,
+  parseStagedVideo,
   parseVideo,
+  parseVideoSources,
   validateVideoFileMeta,
 } from "../src/contract.js";
 import { catalogIdentity } from "../src/slots.js";
 
 const intakeExamples = JSON.parse(readFileSync(new URL("../../../contracts/intake.examples.json", import.meta.url), "utf8"));
+const a4Examples = {
+  sources: {
+    sources: [
+      { grantId: "grant1", intake: "manual_import", usage: "reference", expires: 1900000000 },
+      {
+        grantId: "grant2", intake: "authorized_fetch", usage: "production", expires: 1900000000,
+        sourceRef: "fixture:feed:1", sourceHash: "a".repeat(64), sourceEvidence: ["fixture:manifest"],
+      },
+    ],
+  },
+  uploaded: { sourceRef: "fixture:clip", sourceHash: "a".repeat(64), sourceEvidence: ["fixture:manifest"] },
+  autoManual: {
+    intake: "manual_import", sourceRef: "fixture:clip", sourceHash: "a".repeat(64),
+    sourceEvidence: ["fixture:manifest"], grantId: "grant1", usage: "reference",
+    metadata: { title: "Cinema tour", description: "Lobby", subtitles: "Welcome" },
+  },
+  autoFetch: { intake: "authorized_fetch", grantId: "grant2", sourceRef: "fixture:feed:1", usage: "production" },
+  unknown: {
+    intake: "manual_import", sourceRef: "fixture:clip", sourceHash: "a".repeat(64),
+    sourceEvidence: ["fixture:manifest"], grantId: "grant1", usage: "reference",
+    videoId: "v1", tenant: "demo", revision: 1,
+    labels: {
+      catalogVersion: 1, industries: [], scenes: [], sellingPoints: [],
+      shots: [], replaceableTypes: [], evidence: ["video:decoded"], confidence: 0,
+    },
+    review: "pending", history: [],
+  },
+};
+const fakeMp4 = (seed = 1, name = "clip.mp4") => {
+  const bytes = new Uint8Array(64);
+  bytes.set([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70], 0);
+  bytes.fill(seed, 12);
+  return new File([bytes], name, { type: "video/mp4" });
+};
+const stageMockVideo = async (api, { grantId = "grant-manual-prod", usage = "production", seed = 1 } = {}) => {
+  const { data, status } = await api.uploadVideo({ file: fakeMp4(seed), grantId, usage });
+  assert.equal(status, 201);
+  return data;
+};
 const hotpotPair = () => ({
   groupId: catalogIdentity.groups["火锅烤肉"].id,
   tagId: catalogIdentity.tags["火锅"].id,
@@ -1425,7 +1469,11 @@ test("FE07 全目录 45 组 782 标签搜索：别名、拼音、组名、tagId�
     assert.equal(inactive.length, 1);
     assert.equal(inactive[0].active, false, "停用标签须标记 active=false 供界面禁选");
     const api = createApiClient(() => ({ mock: true, devUser: "employee", tenant: "catalog-check" }));
-    const bad = structuredClone(intakeExamples.manual);
+    const staged = await stageMockVideo(api, { grantId: "grant-manual-ref", usage: "reference", seed: 31 });
+    const bad = {
+      intake: "manual_import", sourceRef: staged.sourceRef, grantId: "grant-manual-ref", usage: "reference",
+      labels: structuredClone(intakeExamples.manual.labels),
+    };
     bad.labels.industries = [{ groupId: bathPair().groupId, tagId: hotpotPair().tagId }];
     await assert.rejects(api.intakeVideo(bad), (err) => err.status === 422 && err.code === "INVALID_LABELS");
     bad.labels.industries = [hotpotPair()];
@@ -1437,11 +1485,11 @@ test("FE07 全目录 45 组 782 标签搜索：别名、拼音、组名、tagId�
 
 test("FE07 多选纠正、版本历史差异、旧修订 409 与复核权限/状态门禁", async () => {
   const api = createApiClient(() => ({ mock: true, devUser: "editor1", tenant: "demo" }));
-  const intake = structuredClone(intakeExamples.manual);
-  intake.labels.industries = [];
-  intake.labels.confidence = 0;
-  intake.labels.evidence = ["frame:0"];
-  let video = (await api.intakeVideo(intake)).data;
+  const staged = await stageMockVideo(api, { grantId: "grant-manual-ref", usage: "reference", seed: 32 });
+  let video = (await api.intakeVideo({
+    intake: "manual_import", sourceRef: staged.sourceRef, grantId: "grant-manual-ref", usage: "reference",
+  })).data;
+  assert.deepEqual(video.labels.industries, []);
   assert.deepEqual(evaluateReviewGate(video, { decision: "approved", reason: "ok", verified: true }).allowed, false);
 
   const correction = structuredClone(intakeExamples.correct);
@@ -1479,16 +1527,18 @@ test("FE07 按店匹配：已批准生产视频命中，缺素材与参考/待�
   const shop = (await api.createShop({ name: "滨江火锅", category: "hotpot", identity: true })).data;
   const photo = (await api.uploadShopPhoto({ shopId: shop.id, slot: "pot", file: new File(["img"], "pot.png", { type: "image/png" }) })).data;
 
-  const refIntake = structuredClone(intakeExamples.manual);
-  refIntake.sourceHash = "d".repeat(64);
-  refIntake.labels.industries = [hotpotPair()];
-  let refVideo = (await api.intakeVideo(refIntake)).data;
+  const refStaged = await stageMockVideo(api, { grantId: "grant-manual-ref", usage: "reference", seed: 33 });
+  const refLabels = { ...intakeExamples.manual.labels, industries: [hotpotPair()] };
+  let refVideo = (await api.intakeVideo({
+    intake: "manual_import", sourceRef: refStaged.sourceRef, grantId: "grant-manual-ref", usage: "reference", labels: refLabels,
+  })).data;
   refVideo = (await api.reviewVideo(refVideo.videoId, { expectedRevision: 1, decision: "approved", reason: "ok" })).data;
   const refMatch = (await api.matchVideos({ shopId: shop.id, channel: "local", objective: "visit", assetIds: [photo.id] })).data;
   assert.equal(refMatch.status, "no_match");
   assert.ok(explainNoMatch({ result: refMatch, video: refVideo, shop }).some((r) => r.includes("参考用途")));
 
-  const prodIntake = { ...structuredClone(intakeExamples.fetch), sourceHash: "c".repeat(64), usage: "production", grantId: "grant-prod", labels: { ...intakeExamples.fetch.labels, industries: [hotpotPair()] } };
+  const prodStaged = await stageMockVideo(api, { grantId: "grant-manual-prod", usage: "production", seed: 34 });
+  const prodIntake = { intake: "manual_import", sourceRef: prodStaged.sourceRef, usage: "production", grantId: "grant-manual-prod", labels: { ...intakeExamples.fetch.labels, industries: [hotpotPair()] } };
   let prodVideo = (await api.intakeVideo(prodIntake)).data;
   const pendingMatch = (await api.matchVideos({ shopId: shop.id, channel: "local", objective: "visit", assetIds: [photo.id] })).data;
   assert.equal(pendingMatch.status, "no_match");
@@ -1599,18 +1649,27 @@ test("FE07 页面级迟到隔离：入库、纠正、复核与匹配在切店/�
   state.settings = { devUser: "employee", tenant: "demo", token: "" };
   state.shop = { id: "A", name: "A店", tenant: "demo", category: "hotpot", tagId: hotpotPair().tagId };
 
-  const intake = structuredClone(intakeExamples.fetch);
-  intake.sourceHash = "e".repeat(64);
-  intake.usage = "production";
-  intake.labels.industries = [hotpotPair()];
-  nodes.get("intakeSourceType").value = intake.intake;
-  nodes.get("intakeSourceRef").value = intake.sourceRef;
-  nodes.get("intakeGrantId").value = intake.grantId;
-  nodes.get("intakeSourceEvidence").value = intake.sourceEvidence.join("\n");
-  nodes.get("intakeLabelEvidence").value = "frame:1200";
-  ui.usageRadios[1].checked = true;
-  wb.state.localFile = { file: new File(["v"], "v.mp4", { type: "video/mp4" }), sha256: intake.sourceHash, check: { ok: true, errors: [] } };
+  const intake = { ...structuredClone(a4Examples.autoFetch), labels: { ...intakeExamples.fetch.labels, industries: [hotpotPair()] } };
+  wb.state.sources = [{ ...intake, expires: Math.floor(Date.now() / 1000) + 3600 }];
+  wb.state.selectedGrantId = intake.grantId;
+  wb.state.staged = { sourceRef: intake.sourceRef, sourceHash: intake.sourceHash, sourceEvidence: intake.sourceEvidence };
 
+  const lateUpload = Promise.withResolvers();
+  api.uploadVideo = () => lateUpload.promise;
+  wb.state.sources = [{ grantId: "grant-manual-prod", intake: "manual_import", usage: "production", expires: Math.floor(Date.now() / 1000) + 3600 }];
+  wb.state.selectedGrantId = "grant-manual-prod";
+  wb.state.staged = null;
+  wb.state.localFile = { file: fakeMp4(35), sha256: "f".repeat(64), check: { ok: true, errors: [] } };
+  const uploading = nodes.get("intakeUploadButton").onclick();
+  wb.invalidate();
+  lateUpload.resolve({ data: a4Examples.uploaded, status: 201, mock: true });
+  await uploading;
+  assert.equal(wb.state.staged, null, "切店后迟到的上传暂存响应不得写入");
+
+  wb.state.sources = [{ ...intake, expires: Math.floor(Date.now() / 1000) + 3600 }];
+  wb.state.selectedGrantId = intake.grantId;
+  wb.state.staged = { sourceRef: intake.sourceRef, sourceHash: intake.sourceHash, sourceEvidence: intake.sourceEvidence };
+  nodes.get("intakeAutoMode").checked = false;
   const lateIntake = Promise.withResolvers();
   api.intakeVideo = () => lateIntake.promise;
   const submitting = nodes.get("intakeImportForm").onsubmit({ preventDefault() {} });
@@ -1620,7 +1679,9 @@ test("FE07 页面级迟到隔离：入库、纠正、复核与匹配在切店/�
   await submitting;
   assert.equal(wb.state.videos.length, 0, "切店后迟到的入库响应不得写入新门店队列");
 
-  let video = (await createApiClient(() => ({ mock: true, devUser: "employee", tenant: "demo" })).intakeVideo(intake)).data;
+  const seedApi = createApiClient(() => ({ mock: true, devUser: "employee", tenant: "demo" }));
+  const seedStaged = await stageMockVideo(seedApi, { seed: 36 });
+  let video = (await seedApi.intakeVideo({ ...intake, sourceRef: seedStaged.sourceRef, sourceHash: seedStaged.sourceHash, sourceEvidence: seedStaged.sourceEvidence, grantId: "grant-manual-prod", intake: "manual_import" })).data;
   wb.state.videos = [video];
   wb.state.selectedId = video.videoId;
   const lateCorrect = Promise.withResolvers();
@@ -1667,4 +1728,151 @@ test("FE07 静态白名单约束：浏览器入口及所有 src 导入均在 web
       assert.ok(allowed.has(`src/${m[1]}`), `src/${file} 导入 ${m[1]} 必须在静态白名单中`);
     }
   }
+});
+
+test("FE07 a4f5d93 公开样例 sources/uploaded/autoManual/autoFetch/unknown 与 sourceRef/metadata 边界", () => {
+  const sources = parseVideoSources(a4Examples.sources);
+  assert.equal(sources.sources.length, 2);
+  assert.equal(sources.sources[1].intake, "authorized_fetch");
+  assert.equal(parseStagedVideo(a4Examples.uploaded).sourceRef, "fixture:clip");
+  assert.equal(parseIntakeRequest(a4Examples.autoManual).metadata.title, "Cinema tour");
+  assert.equal(parseIntakeRequest(a4Examples.autoFetch).labels, undefined, "自动分类时省略 labels");
+  assert.equal(parseVideo(a4Examples.unknown).labels.evidence[0], "video:decoded");
+  assert.equal(describeVideoLabels(a4Examples.unknown.labels, "pending").warning, true);
+
+  assert.throws(() => parseIntakeRequest({ ...a4Examples.autoFetch, sourceRef: "https://evil/x.mp4" }), /不接受网址或路径/);
+  assert.throws(() => parseIntakeRequest({ ...a4Examples.autoFetch, sourceRef: "../secret.mp4" }), /不接受网址或路径/);
+  assert.throws(() => parseIntakeRequest({ ...a4Examples.autoFetch, metadata: {} }), /至少包含/);
+  assert.throws(() => parseMetadata({ title: "  " }), /非空/);
+  assert.throws(() => parseVideoSources({ sources: [{ grantId: "g", intake: "authorized_fetch", usage: "production", expires: 1 }] }), /sourceRef/);
+  assert.equal(SOURCE_REF_PATTERN.test("staged:upload1"), true);
+});
+
+test("FE07 GET /api/video-sources 与 POST /api/video-uploads 请求形状、multipart 字段及真实 404 不回退", async () => {
+  const calls = [];
+  const real = createApiClient(() => ({ mock: false, devUser: "operator", tenant: "demo" }), async (path, init) => {
+    calls.push({ path, init });
+    if (path === "/api/video-sources") return Response.json(a4Examples.sources);
+    if (path === "/api/video-uploads") return Response.json(a4Examples.uploaded, { status: 201 });
+    return Response.json({ error: "NOT_FOUND" }, { status: 404 });
+  });
+  const list = await real.listVideoSources();
+  assert.equal(list.data.sources.length, 2);
+  assert.equal(calls[0].init.headers.get("X-Dev-User"), "operator");
+  assert.equal(calls[0].init.headers.get("X-Dev-Tenant"), "demo");
+
+  const file = fakeMp4(7);
+  const uploaded = await real.uploadVideo({ file, grantId: "grant1", usage: "reference" });
+  assert.equal(uploaded.status, 201);
+  assert.equal(uploaded.data.sourceHash, "a".repeat(64));
+  const uploadCall = calls[1];
+  assert.equal(uploadCall.path, "/api/video-uploads");
+  assert.equal(uploadCall.init.method, "POST");
+  assert.ok(uploadCall.init.body instanceof FormData);
+  assert.deepEqual([...uploadCall.init.body.keys()].sort(), ["file", "grantId", "usage"]);
+  assert.equal(uploadCall.init.body.get("grantId"), "grant1");
+  assert.equal(uploadCall.init.body.get("usage"), "reference");
+  assert.equal(uploadCall.init.headers.get("Content-Type"), null, "multipart boundary 由浏览器自动生成");
+
+  const missing = createApiClient(() => ({ mock: false, devUser: "operator", tenant: "demo" }), async () => Response.json({ error: "NOT_FOUND" }, { status: 404 }));
+  await assert.rejects(missing.listVideoSources(), (err) => err.status === 404);
+  await assert.rejects(missing.uploadVideo({ file, grantId: "grant1", usage: "reference" }), (err) => err.status === 404);
+});
+
+test("FE07 免预填省略 labels 自动标注、可选 metadata 子集与禁止传入门店行业", async () => {
+  const api = createApiClient(() => ({ mock: true, devUser: "operator", tenant: "auto-demo" }));
+  const staged = await stageMockVideo(api, { grantId: "grant-manual-prod", usage: "production", seed: 41 });
+  const { data: video, status } = await api.intakeVideo({
+    intake: "manual_import",
+    sourceRef: staged.sourceRef,
+    grantId: "grant-manual-prod",
+    usage: "production",
+    metadata: { title: "门店实拍", subtitles: "欢迎光临" },
+  });
+  assert.equal(status, 201);
+  assert.deepEqual(video.labels, a4Examples.unknown.labels);
+  assert.equal(evaluateVideoProductionGate(video, { shop: { tenant: "auto-demo", category: "hotpot", tagId: hotpotPair().tagId } }).allowed, false);
+  assert.throws(() => api.intakeVideo({
+    intake: "manual_import", sourceRef: staged.sourceRef, grantId: "grant-manual-prod", usage: "production", metadata: {},
+  }), /metadata/);
+});
+
+test("FE07 纠错与复核幂等键：网络失败重试复用原键同体且历史只增一次，改内容/身份/目标换键，同键异体 409", async () => {
+  let user = "operator";
+  const api = createApiClient(() => ({ mock: true, devUser: user, tenant: "idem-demo" }));
+  const staged = await stageMockVideo(api, { grantId: "grant-manual-ref", usage: "reference", seed: 42 });
+  const video = (await api.intakeVideo({
+    intake: "manual_import", sourceRef: staged.sourceRef, grantId: "grant-manual-ref", usage: "reference",
+    labels: { ...intakeExamples.manual.labels, industries: [hotpotPair()] },
+  })).data;
+
+  let networkDown = true;
+  const keys = [];
+  const flakyFetch = async (path, init) => {
+    keys.push(init.headers.get("Idempotency-Key"));
+    if (networkDown) {
+      networkDown = false;
+      throw new TypeError("connection reset");
+    }
+    return createMockFetchShared(path, init);
+  };
+  const { createMockFetch } = await import("../src/mock.js");
+  const createMockFetchShared = createMockFetch();
+  const retryClient = createApiClient(() => ({ mock: false, devUser: user, tenant: "idem-demo" }), flakyFetch);
+  const idem = createIdempotentAction("correct", () => [user, video.videoId]);
+  const body = { expectedRevision: 1, reason: "verified signage", labels: { ...intakeExamples.manual.labels, industries: [hotpotPair()] } };
+  const first = idem.prepare(body);
+  await assert.rejects(retryClient.correctVideo(video.videoId, first.body, { idempotencyKey: first.key }), (err) => err.kind === "network");
+  const retry = idem.prepare(structuredClone(body));
+  assert.equal(retry.key, first.key, "同一动作网络重试必须复用原 Idempotency-Key");
+  const corrected = (await retryClient.correctVideo(video.videoId, retry.body, { idempotencyKey: retry.key })).data;
+  assert.equal(corrected.revision, 2);
+  assert.equal(corrected.history.length, 1);
+
+  const changed = idem.prepare({ ...body, reason: "updated reason" });
+  assert.notEqual(changed.key, first.key, "修改内容必须生成新键");
+  await assert.rejects(api.correctVideo(video.videoId, { ...body, reason: "changed body" }, { idempotencyKey: first.key }), (err) => err.status === 409);
+  const replayed = await api.correctVideo(video.videoId, body, { idempotencyKey: first.key });
+  assert.equal(replayed.data.revision, 2);
+  assert.equal(replayed.data.history.length, 1, "同键同体重放不得重复追加历史");
+  assert.equal(replayed.headers.get("Idempotent-Replay"), "true");
+  await assert.rejects(api.correctVideo(video.videoId, { ...body, expectedRevision: 1 }, { idempotencyKey: changed.key }), (err) => err.status === 409);
+
+  user = "reviewer";
+  assert.notEqual(idem.prepare(body).key, first.key, "切换身份必须生成新键");
+  user = "operator";
+  const otherTarget = createIdempotentAction("correct", () => [user, "v_other"]);
+  assert.notEqual(otherTarget.prepare(body).key, first.key, "切换目标必须生成新键");
+  await assert.rejects(api.correctVideo(video.videoId, body, { idempotencyKey: "   " }), /非空白/);
+});
+
+test("FE07 三角色权限门禁：shop_member 禁止来源/上传/入库/纠错/审批/读取，operator 禁审批，reviewer 禁纠错", async () => {
+  const operator = createApiClient(() => ({ mock: true, devUser: "operator", tenant: "roles-demo" }));
+  const reviewer = createApiClient(() => ({ mock: true, devUser: "reviewer", tenant: "roles-demo" }));
+  const member = createApiClient(() => ({ mock: true, devUser: "shop_member", tenant: "roles-demo" }));
+  const file = fakeMp4(43);
+
+  await assert.rejects(member.listVideoSources(), (err) => err.status === 403 && err.code === "FORBIDDEN");
+  await assert.rejects(member.uploadVideo({ file, grantId: "grant-manual-prod", usage: "production" }), (err) => err.status === 403);
+  await assert.rejects(member.intakeVideo(a4Examples.autoFetch), (err) => err.status === 403);
+  await assert.rejects(member.getVideo("v1"), (err) => err.status === 403);
+
+  const staged = await stageMockVideo(operator, { seed: 44 });
+  const video = (await operator.intakeVideo({
+    intake: "manual_import", sourceRef: staged.sourceRef, grantId: "grant-manual-prod", usage: "production",
+    labels: { ...intakeExamples.manual.labels, industries: [hotpotPair()] },
+  })).data;
+  const correction = { expectedRevision: 1, reason: "ok", labels: video.labels };
+  const review = { expectedRevision: 1, decision: "approved", reason: "ok" };
+
+  await assert.rejects(member.correctVideo(video.videoId, correction), (err) => err.status === 403);
+  await assert.rejects(member.reviewVideo(video.videoId, review), (err) => err.status === 403);
+  await assert.rejects(operator.reviewVideo(video.videoId, review), (err) => err.status === 403, "运营无审批权");
+  await assert.rejects(reviewer.correctVideo(video.videoId, correction), (err) => err.status === 403, "复核员无纠错权");
+  await assert.rejects(reviewer.uploadVideo({ file, grantId: "grant-manual-prod", usage: "production" }), (err) => err.status === 403);
+
+  assert.equal((await reviewer.getVideo(video.videoId)).data.videoId, video.videoId);
+  assert.equal((await reviewer.reviewVideo(video.videoId, review)).data.review, "approved");
+  const empty = await createApiClient(() => ({ mock: true, devUser: "operator", tenant: "empty-sources" })).listVideoSources();
+  assert.deepEqual(empty.data, { sources: [] });
 });
