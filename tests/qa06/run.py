@@ -112,7 +112,7 @@ class Service:
         self.proc = None
         self.dirs = []
 
-    def start(self, contracts=None, preview=False, path_prefix=None):
+    def start(self, contracts=None, preview=False, path_prefix=None, entry_text=None):
         full = subprocess.run(
             ["git", "rev-parse", "--verify", self.commit + "^{commit}"],
             cwd=ROOT, capture_output=True, text=True,
@@ -144,6 +144,10 @@ class Service:
             env["PATH"] = str(path_prefix) + os.pathsep + env.get("PATH", "")
         self.env = env
         command = [sys.executable, "-B", str(server), "--host", "127.0.0.1", "--port", "0", "--data-dir", str(data)]
+        if entry_text:
+            launcher = work / "qa06_entry.py"
+            launcher.write_text(entry_text, encoding="utf-8")
+            command[2] = str(launcher)
         if preview:
             preview_dir = Path(tempfile.mkdtemp(prefix="qa06-preview-"))
             self.dirs.append(preview_dir)
@@ -741,6 +745,18 @@ def main(argv):
                 print("失败 实机 指定提交不是 a2f78c8")
                 return 1
             return live_http.run(ROOT)
+        if commit == live_http.BACKEND_FINAL or live_http.BACKEND_FINAL.startswith(commit):
+            resolved = subprocess.run(
+                ["git", "rev-parse", "--verify", commit + "^{commit}"],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            if resolved.returncode != 0:
+                print("失败 实机 提交不在本地")
+                return 1
+            if resolved.stdout.strip() != live_http.BACKEND_FINAL:
+                print("失败 实机 指定提交不是 2fe8eb2")
+                return 1
+            return live_http.run_retest(ROOT)
         return live(commit)
     if not argv:
         for name in checks.CASES:
