@@ -1605,6 +1605,7 @@ function makeIntakeDom() {
   const document = {
     getElementById: getNode,
     createElement: makeEl,
+    createTextNode: (text) => ({ nodeType: 3, textContent: String(text) }),
     querySelector(sel) {
       if (sel === 'input[name="intakeUsage"]:checked') return usageRadios.find((r) => r.checked);
       return null;
@@ -1875,4 +1876,151 @@ test("FE07 三角色权限门禁：shop_member 禁止来源/上传/入库/纠错
   assert.equal((await reviewer.reviewVideo(video.videoId, review)).data.review, "approved");
   const empty = await createApiClient(() => ({ mock: true, devUser: "operator", tenant: "empty-sources" })).listVideoSources();
   assert.deepEqual(empty.data, { sources: [] });
+});
+
+function seedPageVideo(wb, video) {
+  wb.state.videos = [video];
+  wb.state.selectedId = video.videoId;
+  wb.state.matchResult = { status: "matched", matches: [{ videoId: video.videoId, revision: video.revision, templateVersion: "hotpot-classic@1", costMinor: 1500, reasons: ["exact"] }], missingSlots: [] };
+  wb.state.matchVideoId = video.videoId;
+}
+
+function assertScreenCleared(wb, nodes, videoId, { revoked = true } = {}) {
+  assert.equal(wb.state.videos.length, 0, "旧视频卡片已移除");
+  assert.equal(wb.state.selectedId, "", "选中 ID 已清空");
+  assert.equal(wb.state.matchResult, null, "旧匹配结果已清空");
+  assert.equal(wb.state.matchVideoId, "");
+  assert.equal(wb.state.revokedIds.has(videoId), revoked, revoked ? "记录撤权墓碑防止迟到回写" : "切角色/切店后墓碑重置并由服务端重查");
+  assert.equal(nodes.get("intakeDetailPanel").hidden, true, "详情面板隐藏");
+  assert.equal(nodes.get("intakeDetailLabels").children.length, 0, "标签详情 DOM 清空");
+  assert.equal(nodes.get("intakeHistoryList").children.length, 0, "版本历史 DOM 清空");
+  assert.equal(nodes.get("intakeMatchResult").children.length, 0, "匹配结果 DOM 清空");
+}
+
+test("FE07 INT19 回读 403 撤权立即清空旧卡片、详情、历史与匹配结果", async () => {
+  const { wb, api, nodes } = await intakePage();
+  const video = videoFixture({ videoId: "v_revoke_read", labels: { ...intakeExamples.pending.labels, industries: [hotpotPair()] } });
+  seedPageVideo(wb, video);
+  wb.render();
+  assert.equal(nodes.get("intakeDetailPanel").hidden, false);
+  api.getVideo = async () => { throw Object.assign(new Error("forbidden"), { status: 403, code: "FORBIDDEN", path: `/api/videos/${video.videoId}` }); };
+  nodes.get("intakeLoadId").value = video.videoId;
+  await nodes.get("intakeLoadForm").onsubmit({ preventDefault() {} });
+  assertScreenCleared(wb, nodes, video.videoId);
+  assert.match(wb.state.status.intake, /403 FORBIDDEN/);
+  assert.match(wb.state.status.intake, /禁止生产\/复用\/入批/);
+});
+
+test("FE07 INT19 纠错 403 与复核 403 均触发撤权清屏", async () => {
+  for (const mode of ["correct", "review"]) {
+    const { wb, api, nodes } = await intakePage();
+    const video = videoFixture({
+      videoId: `v_revoke_${mode}`,
+      labels: { ...intakeExamples.pending.labels, industries: [hotpotPair()], confidence: 0.95 },
+    });
+    seedPageVideo(wb, video);
+    nodes.get("intakeCorrectionReason").value = "verify";
+    nodes.get("intakeReviewReason").value = "checked";
+    const err = Object.assign(new Error("forbidden"), { status: 403, code: "FORBIDDEN" });
+    api.getVideo = async () => { throw err; };
+    if (mode === "correct") {
+      api.correctVideo = async () => { throw err; };
+      await nodes.get("intakeCorrectionForm").onsubmit({ preventDefault() {} });
+    } else {
+      api.reviewVideo = async () => { throw err; };
+      await nodes.get("intakeReviewForm").onsubmit({ preventDefault() {} });
+    }
+    assertScreenCleared(wb, nodes, video.videoId);
+  }
+});
+
+test("FE07 INT19 403 清屏后丢弃迟到的纠正、复核与匹配响应，匹配命中过滤已撤权视频", async () => {
+  const { wb, api, nodes } = await intakePage();
+  const video = videoFixture({ videoId: "v_late_revoked", labels: { ...intakeExamples.pending.labels, industries: [hotpotPair()] } });
+  seedPageVideo(wb, video);
+  const lateCorrect = Promise.withResolvers();
+  const lateReview = Promise.withResolvers();
+  const lateMatch = Promise.withResolvers();
+  api.correctVideo = () => lateCorrect.promise;
+  api.reviewVideo = () => lateReview.promise;
+  api.matchVideos = () => lateMatch.promise;
+  nodes.get("intakeCorrectionReason").value = "inflight";
+  nodes.get("intakeReviewReason").value = "inflight";
+  nodes.get("intakeMatchChannel").value = "local";
+  nodes.get("intakeMatchObjective").value = "visit";
+  const c = nodes.get("intakeCorrectionForm").onsubmit({ preventDefault() {} });
+  wb.state.selectedId = video.videoId;
+  const r = nodes.get("intakeReviewForm").onsubmit({ preventDefault() {} });
+  const m = nodes.get("intakeMatchButton").onclick();
+
+  api.getVideo = async () => { throw Object.assign(new Error("revoked"), { status: 403, code: "FORBIDDEN" }); };
+  nodes.get("intakeLoadId").value = video.videoId;
+  await nodes.get("intakeLoadForm").onsubmit({ preventDefault() {} });
+  lateCorrect.resolve({ data: { ...video, revision: 2 } });
+  lateReview.resolve({ data: { ...video, review: "approved", revision: 2 } });
+  lateMatch.resolve({ data: { status: "matched", matches: [{ videoId: video.videoId, revision: 2, templateVersion: "hotpot-classic@1", costMinor: 1, reasons: ["exact"] }], missingSlots: [] } });
+  await Promise.all([c, r, m]);
+  assertScreenCleared(wb, nodes, video.videoId);
+
+  wb.state.matchResult = { status: "matched", matches: [{ videoId: video.videoId, revision: 1, templateVersion: "t@1", costMinor: 10, reasons: ["exact"] }], missingSlots: [] };
+  wb.render();
+  assert.equal(nodes.get("intakeMatchResult").children.length, 1);
+  assert.match(nodes.get("intakeMatchResult").children[0].textContent, /均已被撤权或无权访问/);
+});
+
+test("FE07 INT19 切换角色与切换门店清空不兼容详情、历史与匹配，无残留", async () => {
+  const { wb, nodes } = await intakePage();
+  const video = videoFixture({ videoId: "v_switch", labels: { ...intakeExamples.pending.labels, industries: [hotpotPair()] } });
+  seedPageVideo(wb, video);
+  wb.state.sources = [{ grantId: "grant-manual-prod", intake: "manual_import", usage: "production", expires: 1900000000 }];
+  wb.state.staged = a4Examples.uploaded;
+  wb.render();
+  wb.invalidate();
+  assertScreenCleared(wb, nodes, video.videoId, { revoked: false });
+  assert.equal(wb.state.sources.length, 0);
+  assert.equal(wb.state.staged, null);
+});
+
+test("FE07 BE07 角色对齐：editor 匹配 403 仅清匹配不删视频，clerk 来源 403 但可匹配，未知行业显示待纠正", async () => {
+  const editor = createApiClient(() => ({ mock: true, devUser: "editor", tenant: "be07-roles" }));
+  const clerk = createApiClient(() => ({ mock: true, devUser: "clerk", tenant: "be07-roles" }));
+  const shop = (await editor.createShop({ name: "火锅店", category: "hotpot", identity: true })).data;
+  const staged = await stageMockVideo(editor, { seed: 51 });
+  const video = (await editor.intakeVideo({ intake: "manual_import", sourceRef: staged.sourceRef, grantId: "grant-manual-prod", usage: "production" })).data;
+  assert.equal(describeVideoLabels(video.labels, video.review).level, "unknown");
+  await assert.rejects(clerk.listVideoSources(), (err) => err.status === 403);
+  await assert.rejects(editor.matchVideos({ shopId: shop.id, channel: "local", objective: "visit", assetIds: [] }), (err) => err.status === 403);
+  const result = (await clerk.matchVideos({ shopId: shop.id, channel: "local", objective: "visit", assetIds: [] })).data;
+  assert.equal(result.status, "no_match");
+
+  const { wb, state, api, nodes } = await intakePage();
+  state.shop = { id: shop.id, name: shop.name, tenant: "be07-roles", category: "hotpot", tagId: hotpotPair().tagId };
+  seedPageVideo(wb, video);
+  api.matchVideos = async () => { throw Object.assign(new Error("forbidden"), { status: 403, code: "FORBIDDEN" }); };
+  nodes.get("intakeMatchChannel").value = "local";
+  nodes.get("intakeMatchObjective").value = "visit";
+  await nodes.get("intakeMatchButton").onclick();
+  assert.equal(wb.state.videos.length, 1, "非门店成员匹配 403 不删除运营视频");
+  assert.equal(wb.state.matchResult, null);
+  assert.equal(wb.state.matchForbidden, true);
+  assert.equal(nodes.get("intakeMatchButton").disabled, true);
+});
+
+test("FE07 仅角色无审批权但视频仍可读时保留详情并禁用审批，不误清可读数据", async () => {
+  const { wb, api, nodes } = await intakePage();
+  const video = videoFixture({
+    videoId: "v_role_only",
+    labels: { ...intakeExamples.pending.labels, industries: [hotpotPair()], confidence: 0.95 },
+  });
+  seedPageVideo(wb, video);
+  nodes.get("intakeReviewReason").value = "operator attempt";
+  api.reviewVideo = async () => { throw Object.assign(new Error("forbidden"), { status: 403, code: "FORBIDDEN" }); };
+  api.getVideo = async () => ({ data: video, status: 200, mock: true, headers: new Headers() });
+  await nodes.get("intakeReviewForm").onsubmit({ preventDefault() {} });
+  assert.equal(wb.state.videos.length, 1, "仍可读视频保留");
+  assert.equal(wb.state.selectedId, video.videoId);
+  assert.equal(wb.state.forbidden.has("review"), true);
+  assert.match(wb.state.status.review, /无复核员权限/);
+  wb.render();
+  assert.equal(nodes.get("intakeReviewSubmit").disabled, true);
 });

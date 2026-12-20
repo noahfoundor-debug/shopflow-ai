@@ -634,7 +634,7 @@ export function evaluateVideoProductionGate(video, { shop = null, tenant = "", c
   if (video.review === "pending") reasons.push("标签待复核（pending），复核通过前禁止生产使用");
   if (video.review === "rejected") reasons.push("复核已驳回（rejected），须重新纠正并复核");
   const pairs = Array.isArray(video.labels?.industries) ? video.labels.industries : [];
-  if (!pairs.length) reasons.push("行业未知（industries 为空），须人工纠正并复核通过");
+  if (!pairs.length) reasons.push("待纠正：行业未知（industries 为空），须先人工多选纠正并复核通过");
   if (catalogVersion && video.labels?.catalogVersion !== catalogVersion) {
     reasons.push(`目录版本不一致（视频 v${video.labels?.catalogVersion} / 当前 v${catalogVersion}），须重新纠正`);
   }
@@ -653,7 +653,7 @@ export function evaluateReviewGate(video, { decision, reason = "", verified = fa
   let needsVerification = false;
   if (decision === "approved") {
     const count = video.labels?.industries?.length || 0;
-    if (count === 0) reasons.push("未知行业（industries 为空）不得批准，请先提交多选纠正");
+    if (count === 0) reasons.push("待纠正：未知行业（industries 为空）不得批准，请先提交多选纠正");
     needsVerification = count > 1 || (video.labels?.confidence ?? 0) < LOW_CONFIDENCE_THRESHOLD;
     if (needsVerification && !verified) reasons.push("混合行业或低置信度（<0.80）须人工逐项核证并勾选确认");
   }

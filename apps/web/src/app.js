@@ -2433,9 +2433,12 @@ export function mountIntakeWorkbench() {
     staged: null,
     sourcesLoaded: false,
     forbidden: new Set(),
+    revokedIds: new Set(),
+    matchForbidden: false,
     initialPairs: [],
     correctionPairs: [],
     assets: [],
+    assetsShopId: "",
     selectedAssetIds: new Set(),
     matchResult: null,
     matchVideoId: "",
@@ -2488,6 +2491,28 @@ export function mountIntakeWorkbench() {
     if (el) el.textContent = intakeState.status[key];
   };
 
+  function purgeRevokedVideo(videoId, message) {
+    if (!videoId) return;
+    intakeState.revokedIds.add(videoId);
+    intakeState.authBlocked.add(videoId);
+    intakeState.videos = intakeState.videos.filter((v) => v.videoId !== videoId);
+    if (intakeState.selectedId === videoId) {
+      intakeState.selectedId = "";
+      syncCorrectionForm(null);
+    }
+    intakeState.matchResult = null;
+    intakeState.matchVideoId = "";
+    detailGuard.invalidate();
+    matchGuard.invalidate();
+    correctionIdem.reset();
+    reviewIdem.reset();
+    setStatus("correct", "");
+    setStatus("review", "");
+    setStatus("match", "相关视频授权已撤销或无权访问，旧匹配结果与复用入口已清空");
+    setStatus("intake", message || `视频 ${videoId} 授权已撤销或无权访问（403 FORBIDDEN），已清空旧卡片、详情、版本历史与匹配结果，禁止生产/复用/入批`);
+    render();
+  }
+
   function noteApiError(key, error) {
     const info = describeApiError(error);
     setStatus(key, `${info.title}：${info.message}`);
@@ -2497,6 +2522,13 @@ export function mountIntakeWorkbench() {
       if (key === "intake") intakeState.forbidden.add("intake");
       if (key === "correct") intakeState.forbidden.add("correct");
       if (key === "review") intakeState.forbidden.add("review");
+      if (key === "match") {
+        intakeState.matchForbidden = true;
+        intakeState.matchResult = null;
+        intakeState.matchVideoId = "";
+        matchGuard.invalidate();
+        setStatus("match", "当前身份无该门店匹配权限（需已授权门店成员身份，403 FORBIDDEN），旧匹配结果已清空");
+      }
     }
     if (!isMockMode && (error?.status === 404 || error?.status === 501) &&
         (String(error?.path || "").startsWith("/api/videos") || String(error?.path || "").startsWith("/api/video-"))) {
@@ -2746,11 +2778,13 @@ export function mountIntakeWorkbench() {
     const notice = $("intakeRoleNotice");
     notice.replaceChildren();
     if (intakeState.forbidden.has("sources") || intakeState.forbidden.has("intake")) {
-      notice.textContent = "当前身份无运营入库/研究读取权限（403 FORBIDDEN）：门店成员仅可在已授权门店内执行按店匹配，不能入库、纠错或审批。";
+      notice.textContent = "当前身份无运营来源/入库权限（403 FORBIDDEN）：复核员可在下方按 videoId 回读并审批，门店成员可直接使用下方按店匹配。";
+    } else if (intakeState.forbidden.has("correct")) {
+      notice.textContent = "当前身份无运营纠错权限（403 FORBIDDEN）：复核员可回读待审视频并执行复核通过/驳回。";
     } else if (intakeState.forbidden.has("review")) {
       notice.textContent = "当前身份可执行运营入库与标签纠错，但无复核员审批权限（403 FORBIDDEN）；复核通过/驳回需切换复核员身份。";
     } else {
-      notice.textContent = `当前身份 ${state.settings.devUser || "employee"}（租户 ${state.settings.tenant}）：运营可拉取来源、上传入库与纠错，复核员可审批；权限以服务端实时核验为准。`;
+      notice.textContent = `当前身份 ${state.settings.devUser || "employee"}（租户 ${state.settings.tenant}）：运营可拉取来源、上传入库与纠错，复核员可审批，门店成员可按授权门店匹配；权限以服务端实时核验为准。`;
     }
     $("intakeReferenceWarning").hidden = source?.usage !== "reference";
   }
@@ -2780,7 +2814,11 @@ export function mountIntakeWorkbench() {
       const items = [
         video.usage === "reference" ? ["pill-warning", "参考用途 · 禁止生成/入批"] : ["pill-info", "可用于生产（须复核通过）"],
         video.review === "approved" ? ["pill-success", "复核通过"] : video.review === "rejected" ? ["pill-error", "复核已驳回"] : ["pill-warning", "待复核 pending"],
-        labelInfo.warning ? ["pill-warning", `${labelInfo.industryText} · ${labelInfo.confidenceText}`] : ["pill-success", labelInfo.confidenceText],
+        !video.labels.industries.length
+          ? ["pill-warning", `待纠正 · 未知行业 · ${labelInfo.confidenceText}`]
+          : labelInfo.warning
+            ? ["pill-warning", `${labelInfo.industryText} · ${labelInfo.confidenceText}`]
+            : ["pill-success", labelInfo.confidenceText],
       ];
       if (intakeState.authBlocked.has(video.videoId)) items.push(["pill-error", "授权已撤销/无权"]);
       for (const [cls, text] of items) {
@@ -2814,7 +2852,14 @@ export function mountIntakeWorkbench() {
     const panel = $("intakeDetailPanel");
     const video = selectedVideo();
     panel.hidden = !video;
-    if (!video) return;
+    if (!video) {
+      $("intakeDetailTitle").textContent = "视频详情";
+      for (const id of ["intakeDetailBadges", "intakeDetailMeta", "intakeGateBox", "intakeDetailLabels", "intakeReviewHints", "intakeHistoryList"]) {
+        $(id).replaceChildren();
+      }
+      $("intakeCurrentRevision").textContent = "";
+      return;
+    }
     $("intakeDetailTitle").textContent = `视频 ${video.videoId}（当前版本 r${video.revision}）`;
     const badges = $("intakeDetailBadges");
     badges.replaceChildren();
@@ -2914,10 +2959,12 @@ export function mountIntakeWorkbench() {
     $("intakeReviewSubmit").textContent = intakeState.busy.review ? "提交中…" : decision === "approved" ? "复核通过" : "复核驳回";
     $("intakeCorrectionSubmit").disabled = intakeState.busy.correct || intakeState.forbidden.has("correct");
     $("intakeCorrectionSubmit").textContent = intakeState.busy.correct ? "提交中…" : "提交标签纠正";
-    $("intakeMatchSelected").disabled = !state.shop || intakeState.busy.match;
-    $("intakeVideoMatchHint").textContent = state.shop
-      ? `当前门店：${state.shop.name}（${state.shop.id}）· 行业 ${industries.get(state.shop.category)?.tag || state.shop.category}`
-      : "尚未选择门店：请先在「门店短视频制作」建档，视频入库与复核无需门店。";
+    $("intakeMatchSelected").disabled = !state.shop || intakeState.busy.match || intakeState.matchForbidden;
+    $("intakeVideoMatchHint").textContent = intakeState.matchForbidden
+      ? "当前身份无按店匹配权限（403 FORBIDDEN）：请切换已授权门店成员身份（如 clerk）。"
+      : state.shop
+        ? `当前门店：${state.shop.name}（${state.shop.id}）· 行业 ${industries.get(state.shop.category)?.tag || state.shop.category}（按店匹配需门店成员身份）`
+        : "尚未选择门店：请先在「门店短视频制作」建档，视频入库与复核无需门店。";
   }
 
   function renderHistory(video) {
@@ -2961,8 +3008,10 @@ export function mountIntakeWorkbench() {
   function renderMatch() {
     const shop = state.shop;
     $("intakeMatchShop").value = shop ? `${shop.name}（${shop.id} · ${industries.get(shop.category)?.tag || shop.category}）` : "";
-    $("intakeMatchButton").disabled = !shop || intakeState.busy.match;
-    $("intakeMatchButton").textContent = intakeState.busy.match ? "匹配中…" : "按当前门店匹配";
+    $("intakeMatchButton").disabled = !shop || intakeState.busy.match || intakeState.busy.assets || intakeState.matchForbidden;
+    $("intakeMatchButton").textContent = intakeState.busy.match
+      ? "匹配中…"
+      : intakeState.matchForbidden ? "无门店成员匹配权限（403）" : "按当前门店匹配";
     $("intakeRefreshAssets").disabled = !shop || intakeState.busy.assets;
     const assetsBox = $("intakeMatchAssets");
     assetsBox.replaceChildren();
@@ -2997,9 +3046,18 @@ export function mountIntakeWorkbench() {
     const result = intakeState.matchResult;
     if (!result) return;
     if (result.status === "matched") {
-      for (const hit of result.matches) {
+      const visibleHits = result.matches.filter((hit) => !intakeState.revokedIds.has(hit.videoId));
+      if (!visibleHits.length) {
+        const blocked = document.createElement("div");
+        blocked.className = "alert alert-warning compact-alert";
+        blocked.textContent = "命中候选均已被撤权或无权访问（403），旧候选与复用入口已清空，禁止生产使用。";
+        box.append(blocked);
+        return;
+      }
+      for (const hit of visibleHits) {
         const card = document.createElement("article");
         card.className = "match-hit";
+        card.dataset.videoId = hit.videoId;
         const cost = hit.costMinor === null ? "费用待人工核对（costMinor=null）" : `费用 ${hit.costMinor} 分`;
         card.textContent = `命中视频 ${hit.videoId} · r${hit.revision} · 模板 ${hit.templateVersion} · ${cost} · 命中依据：${hit.reasons.join("、")}。仅作适配参考，不授予生成权或付款权限。`;
         box.append(card);
@@ -3043,6 +3101,9 @@ export function mountIntakeWorkbench() {
     renderList();
     renderDetail();
     renderMatch();
+    if (!$("intakeView").hidden && shop && intakeState.assetsShopId !== shop.id && !intakeState.busy.assets) {
+      refreshAssets();
+    }
   }
 
   async function handleFileSelect() {
@@ -3176,7 +3237,10 @@ export function mountIntakeWorkbench() {
       setStatus("intake", `已回读 ${data.videoId}（r${data.revision} · ${data.review}）`);
     } catch (error) {
       if (!writeGuard.current(token)) return;
-      if (error?.status === 403) intakeState.authBlocked.add(id);
+      if (error?.status === 403) {
+        purgeRevokedVideo(id);
+        return;
+      }
       noteApiError("intake", error);
     } finally {
       if (writeGuard.current(token)) {
@@ -3226,7 +3290,19 @@ export function mountIntakeWorkbench() {
       if (!detailGuard.current(token)) return;
       if (error?.status === 403) {
         intakeState.forbidden.add("correct");
-        setStatus("correct", "当前身份无运营纠错权限（403 FORBIDDEN）");
+        setStatus("correct", "纠错返回 403 FORBIDDEN，正在核实视频读取权限…");
+        try {
+          const { data } = await api.getVideo(video.videoId);
+          if (!detailGuard.current(token)) return;
+          upsertVideo(data);
+          setStatus("correct", "当前身份无运营纠错权限（403 FORBIDDEN），请切换运营身份");
+          render();
+        } catch (readError) {
+          if (!detailGuard.current(token)) return;
+          if (readError?.status === 403) purgeRevokedVideo(video.videoId);
+          else setStatus("correct", "当前身份无运营纠错权限（403 FORBIDDEN）");
+        }
+        return;
       }
       else if (error?.status === 409) setStatus("correct", "修订版本或目录已过期，或同键请求体不一致（409 CONFLICT），请重新回读最新视频后再纠正");
       else noteApiError("correct", error);
@@ -3269,7 +3345,19 @@ export function mountIntakeWorkbench() {
       if (!detailGuard.current(token)) return;
       if (error?.status === 403) {
         intakeState.forbidden.add("review");
-        setStatus("review", "当前 X-Dev-User 无复核员权限（403 FORBIDDEN），请切换复核员身份");
+        setStatus("review", "审批返回 403 FORBIDDEN，正在核实视频读取权限…");
+        try {
+          const { data } = await api.getVideo(video.videoId);
+          if (!detailGuard.current(token)) return;
+          upsertVideo(data);
+          setStatus("review", "当前 X-Dev-User 无复核员权限（403 FORBIDDEN），请切换复核员身份");
+          render();
+        } catch (readError) {
+          if (!detailGuard.current(token)) return;
+          if (readError?.status === 403) purgeRevokedVideo(video.videoId);
+          else setStatus("review", "当前 X-Dev-User 无复核员权限（403 FORBIDDEN）");
+        }
+        return;
       } else if (error?.status === 409) setStatus("review", "状态或修订已变化，或同键请求体不一致（409 CONFLICT），请重新回读核实");
       else noteApiError("review", error);
     } finally {
@@ -3284,6 +3372,7 @@ export function mountIntakeWorkbench() {
     const shop = state.shop;
     if (!shop) {
       intakeState.assets = [];
+      intakeState.assetsShopId = "";
       intakeState.selectedAssetIds.clear();
       renderMatch();
       return;
@@ -3295,6 +3384,7 @@ export function mountIntakeWorkbench() {
       const { data } = await api.listShopPhotos(shop.id);
       if (!assetsGuard.current(token)) return;
       intakeState.assets = (data.photos || []).filter((p) => !p.referenceOnly);
+      intakeState.assetsShopId = shop.id;
       intakeState.selectedAssetIds = new Set(intakeState.assets.map((p) => p.id));
       matchGuard.invalidate();
       intakeState.matchResult = null;
@@ -3330,12 +3420,13 @@ export function mountIntakeWorkbench() {
     try {
       const { data, mock } = await api.matchVideos(payload);
       if (!matchGuard.current(token)) return;
+      intakeState.matchForbidden = false;
       intakeState.matchResult = data;
       setStatus("match", `${mock ? "显式模拟" : "真实服务"}返回 ${data.status}（命中 ${data.matches.length} 条，缺项 ${data.missingSlots.length} 项）`);
     } catch (error) {
       if (!matchGuard.current(token)) return;
-      if (error?.status === 403 && intakeState.selectedId) intakeState.authBlocked.add(intakeState.selectedId);
       intakeState.matchResult = null;
+      intakeState.matchVideoId = "";
       noteApiError("match", error);
     } finally {
       if (matchGuard.current(token)) {
@@ -3441,9 +3532,18 @@ export function mountIntakeWorkbench() {
       intakeState.staged = null;
       intakeState.sourcesLoaded = false;
       intakeState.forbidden.clear();
+      intakeState.revokedIds.clear();
+      intakeState.matchForbidden = false;
+      intakeState.authBlocked.clear();
+      intakeState.videos = [];
+      intakeState.selectedId = "";
+      syncCorrectionForm(null);
       intakeState.assets = [];
+      intakeState.assetsShopId = "";
       intakeState.selectedAssetIds.clear();
       intakeState.matchResult = null;
+      intakeState.matchVideoId = "";
+      for (const key of Object.keys(intakeState.status)) setStatus(key, "");
       render();
     },
     refreshSources,

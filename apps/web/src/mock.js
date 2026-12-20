@@ -36,10 +36,16 @@ const sharedMockDb = {
 };
 
 function mockRole(user) {
-  if (user === "shop-only" || user === "shop_member") return { operator: false, reviewer: false, read: false };
-  if (user === "editor-only" || user === "operator") return { operator: true, reviewer: false, read: true };
-  if (user === "reviewer-only" || user === "reviewer") return { operator: false, reviewer: true, read: true };
-  return { operator: true, reviewer: true, read: true };
+  if (user === "shop-only" || user === "shop_member" || user === "clerk") {
+    return { operator: false, reviewer: false, read: false, shopMember: true };
+  }
+  if (user === "editor-only" || user === "operator" || user === "editor") {
+    return { operator: true, reviewer: false, read: true, shopMember: false };
+  }
+  if (user === "reviewer-only" || user === "reviewer") {
+    return { operator: false, reviewer: true, read: true, shopMember: false };
+  }
+  return { operator: true, reviewer: true, read: true, shopMember: true };
 }
 
 function mockSources(tenant) {
@@ -286,7 +292,7 @@ export function createMockFetch() {
       catch { return intakeError(400, "INVALID_REQUEST"); }
       const shop = shops.get(query.shopId);
       if (!shop) return intakeError(404, "NOT_FOUND");
-      if (shop.tenant !== tenant || shop.owner !== user) return intakeError(403, "FORBIDDEN");
+      if (shop.tenant !== tenant || !role.shopMember) return intakeError(403, "FORBIDDEN");
       const shopPhotos = photos.get(shop.id) || [];
       const validAssets = query.assetIds.filter((id) => shopPhotos.some((p) => (p.id === id || p.sha256 === id) && p.source !== "reference"));
       if (!validAssets.length) return jsonResponse(200, { status: "no_match", matches: [], missingSlots: ["interior"] });
