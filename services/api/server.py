@@ -1183,6 +1183,9 @@ class Handler(BaseHTTPRequestHandler):
                 key = self._idempotency_key(required=True)
                 result, replay = batch_queue.request(self, path[4:], body, key)
             except batch_queue.Rejected as err:
+                if err.reason == "UNSUPPORTED_RENDER_INPUT":
+                    raise ApiError(422, "INVALID", headers={"X-Render-Error":
+                        "UNSUPPORTED_RENDER_INPUT: require authorized portrait classic@1 (15s) or signature@1 (20s), no person"})
                 raise ApiError(err.status, err.reason)
             return self._send_raw_json(200, result, {"Idempotent-Replay": "true"} if replay else None)
         if path == "/v1/download":

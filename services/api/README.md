@@ -193,3 +193,32 @@ with isolated() as (f, A, B):
 可将 services/api/tests 加入 sys.path 后 from batch_fixture import isolated, worker。f.post 默认期望 200，负例传 status=403 等。需手工观察可在上下文内加入 input()，使用打印的端口和目录。重启后端口会变化。
 
 B1–B3 补齐批次入口身份、授权、确认、媒体、幂等与状态门禁。生产仍需强身份、正式授权管理、独立存储、配额计费、限流、审计监控、部署备份、真实渲染和审核交付。写锁内校验文件仅适合本地小批量。
+
+## BE05 B7 local synthetic render
+
+Use Python 3.11, Pillow, Windows Microsoft YaHei and FFmpeg/ffprobe on PATH.
+From the repository root in PowerShell run
+
+~~~powershell
+$env:Path="$env:LOCALAPPDATA/hermes/tools/ffmpeg-9.0.1-win32-x64/bin;$env:Path"
+python -B services/api/tests/test_render_queue.py --demo
+~~~
+
+Allow about 40 seconds for two real playback confirmations. The command prints
+the random loopback API port, shop headers, JSON bodies and temporary MP4 paths.
+Use fresh Idempotency-Key values. Enter stops the worker and API and removes
+the temporary database, media and previews. No management endpoint is installed.
+Run python -B -m unittest discover -s services/api/tests and
+python -B -m unittest workers.test_render for regression coverage.
+
+Only the isolated fixture seeds synthetic_profiles and authorization. The
+worker requires --synthetic. Default mode still fails closed. A trusted profile
+binds the portrait preview SHA and paramsHash to shop title, slot captions,
+absolute photo paths, SHA256, normalized crops and expiring synthetic WAV grant.
+Only hotpot-classic@1 (15s) and hotpot-signature@1 (20s) without person work.
+Unsupported bindings return 422 INVALID with X-Render-Error. Each line pins
+render_inputs at enqueue. Missing legacy pins require fresh confirmation and
+enqueue. Claims and commits recheck the current job and files. FFmpeg decodes
+the full H.264/AAC 360x640 candidate before atomic BLOB and render_results
+commit. Status stays within INT06 (queued, running, checking or failed).
+No commercial authorization, paid API, model download or GPU is involved.

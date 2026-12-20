@@ -1,6 +1,9 @@
 """Isolated loopback API, real preview and confirmation, independent workers."""
 from contextlib import contextmanager, closing
 import sys
+import subprocess
+import json
+import time
 import unittest
 import uuid
 from pathlib import Path
@@ -11,6 +14,7 @@ import test_api as api
 sys.path.insert(0, str(api.REPO_ROOT / "workers"))
 import batch_worker as worker
 import db
+import render
 
 
 class BatchFixture(unittest.TestCase):
@@ -28,12 +32,43 @@ class BatchFixture(unittest.TestCase):
             self.assertEqual(set(response.json()), {"trace", "code", "retryable"})
         return response
 
-    def confirm(self, name):
-        req, response = self._preview(self.shop, self.hashes, name, name)
+    def profile(self, version):
+        template = version.split("@")[0]
+        store = self.shop["id"]
+        track = self.cfg.data_dir / (template + ".wav")
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+                        "sine=frequency=330:duration=21", track], check=True)
+        audio = dict(path=str(track), sha256=render.sha(track), scope="authorized-local-test",
+                     revoked=False, expires=time.time()+3600)
+        bindings = api.bindings_for(self.hashes, render.TEMPLATES[version], "0.1,0.1,0.8,0.8")
+        slots = {}
+        with closing(db.connect(self.cfg.db_path)) as conn:
+            self.assertFalse(conn.execute("SELECT * FROM authorization WHERE shop_id=?", (store,)).fetchone())
+            for b in bindings:
+                photo = db.get_photo_by_sha(conn, store, b["assetHash"])
+                slots[b["slot"]] = dict(confirmed=True, caption=b["slot"], crop=b["crop"],
+                    assetHash=b["assetHash"], path=str(self.cfg.data_dir/photo["storage_path"]))
+            job = dict(template=version, slots=slots, title=self.shop["name"], audio=audio)
+            digest = render.digest(job)
+            preview = self.cfg.preview_dir / (template+".mp4")
+            result = render.render(job, digest, preview)
+            self.fixtures[template] = dict(size=preview.stat().st_size, sha256=result["sha256"],
+                                           duration_ms=result["seconds"]*1000)
+            conn.execute("INSERT INTO synthetic_profiles VALUES(?,?,?,?,?,?)",
+                         (store, version, json.dumps({n:n for n in slots}), json.dumps(audio),
+                          result["sha256"], digest))
+        return bindings, digest
+
+    def confirm(self, name, template="hotpot-classic", **kwargs):
+        if not kwargs:
+            if not hasattr(self, "classic"):
+                self.classic = self.profile("hotpot-classic@1")
+            kwargs = dict(bindings=self.classic[0], params_hash=self.classic[1])
+        req, response = self._preview(self.shop, self.hashes, name, name, template, **kwargs)
         pv = response.json()
-        fixture = self.fixtures["hotpot-classic"]
+        fixture = self.fixtures[template]
         api.cover_media_ranges(self.client, pv["original"], fixture["size"])
-        self._wait_playback_time()
+        self._wait_playback_time(template)
         req["revision"] = pv["revision"]
         pb = api.playback_payload(self.shop, req, pv["sessionId"])
         headers = dict(self.auth, **api.playback_headers([(0, fixture["duration_ms"])]))
@@ -44,7 +79,7 @@ class BatchFixture(unittest.TestCase):
 
     @property
     def cfg(self):
-        return SimpleNamespace(data_dir=Path(self.tmpdir), preview_dir=Path(self.preview_dir),
+        return SimpleNamespace(data_dir=Path(self.tmpdir).resolve(), preview_dir=Path(self.preview_dir),
                                db_path=Path(self.tmpdir)/"shopflow.sqlite3", lease_ms=1000)
 
     def authorize(self, shop, state="active"):
@@ -60,8 +95,9 @@ class BatchFixture(unittest.TestCase):
                          (db.now_ms(), shop["id"], item))
 
     def prepare(self, name):
-        self.shop, self.hashes = self._shop(name)
+        self.shop, self.hashes = self._shop("Classic")
         self.auth = {"X-Shop-Token": self.shop["shop_token"]}
+        self.classic = self.profile("hotpot-classic@1")
         self.authorize(self.shop)
         return self.shop, dict(tenant=self.shop["tenant"], store=self.shop["id"],
                                items=[self.confirm("a"), self.confirm("b")]), self.auth
