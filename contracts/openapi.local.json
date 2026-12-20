@@ -7426,5 +7426,342 @@
       "aspect_ratio": "9:16",
       "requiresPerson": false
     }
+  },
+  "x-industry-catalog": {
+    "hotpot": {
+      "group": "dining",
+      "shopEnabled": true
+    },
+    "bathhouse": {
+      "group": "leisure",
+      "shopEnabled": true
+    },
+    "hotel": {
+      "group": "lodging",
+      "shopEnabled": false
+    }
+  },
+  "x-video-intake-draft": {
+    "schema": {
+      "type": "object",
+      "required": [
+        "videoId",
+        "tenant",
+        "revision",
+        "intake",
+        "sourceRef",
+        "sourceHash",
+        "sourceIndustry",
+        "tags",
+        "evidence",
+        "confidence",
+        "review",
+        "history",
+        "authorization",
+        "templates"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "videoId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tenant": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "intake": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "authorized_fetch",
+            "manual_import"
+          ]
+        },
+        "sourceRef": {
+          "type": "string",
+          "minLength": 1
+        },
+        "sourceHash": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "sourceIndustry": {
+          "type": "object",
+          "required": [
+            "group",
+            "category"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "group": {
+              "type": "string",
+              "minLength": 1
+            },
+            "category": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        },
+        "tags": {
+          "type": "object",
+          "required": [
+            "scenes",
+            "sellingPoints",
+            "shots",
+            "replaceableTypes"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "scenes": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "sellingPoints": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "shots": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "replaceableTypes": {
+              "type": "array",
+              "minItems": 0,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "review": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "pending",
+            "approved",
+            "rejected"
+          ]
+        },
+        "history": {
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "type": "object",
+            "required": [
+              "revision",
+              "reviewer",
+              "at",
+              "field",
+              "before",
+              "after",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "revision": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "reviewer": {
+                "type": "string",
+                "minLength": 1
+              },
+              "at": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "field": {
+                "type": "string",
+                "minLength": 1
+              },
+              "before": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "after": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "reason": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "authorization": {
+          "type": "object",
+          "required": [
+            "status"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "grantId": {
+              "type": "string",
+              "minLength": 1
+            },
+            "status": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "missing",
+                "active",
+                "revoked",
+                "expired"
+              ]
+            },
+            "expires": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "scopes": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "templates": {
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "type": "object",
+            "required": [
+              "templateVersion",
+              "applicableCategories"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "templateVersion": {
+                "type": "string",
+                "minLength": 1
+              },
+              "applicableCategories": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "example": {
+      "videoId": "synthetic-01",
+      "tenant": "t",
+      "revision": 2,
+      "intake": "manual_import",
+      "sourceRef": "fixture:public-hall",
+      "sourceHash": "d06f8faa6654653c8ff1af5a818036b9d447fba668311dd2ad3bf7c4af2e5304",
+      "sourceIndustry": {
+        "group": "leisure",
+        "category": "bathhouse"
+      },
+      "tags": {
+        "scenes": [
+          "interior",
+          "lounge"
+        ],
+        "sellingPoints": [
+          "quiet",
+          "spacious"
+        ],
+        "shots": [
+          "wide",
+          "pan"
+        ],
+        "replaceableTypes": [
+          "storefront",
+          "interior",
+          "lounge"
+        ]
+      },
+      "evidence": [
+        "synthetic fixture manifest",
+        "public hall signage"
+      ],
+      "confidence": 0.94,
+      "review": "approved",
+      "history": [
+        {
+          "revision": 2,
+          "reviewer": "reviewer-1",
+          "at": 1800000000,
+          "field": "tags.shots",
+          "before": [
+            "wide"
+          ],
+          "after": [
+            "wide",
+            "pan"
+          ],
+          "reason": "verified camera pan"
+        }
+      ],
+      "authorization": {
+        "grantId": "fixture-grant",
+        "status": "active",
+        "expires": 1900000000,
+        "scopes": [
+          "ingest",
+          "generate"
+        ]
+      },
+      "templates": [
+        {
+          "templateVersion": "bathhouse-tour@1",
+          "applicableCategories": [
+            "bathhouse"
+          ]
+        }
+      ]
+    }
   }
 }

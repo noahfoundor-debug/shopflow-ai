@@ -103,10 +103,46 @@ for template_id, slots in (
         category=template_id.split("-")[0], originalId="video:" + template_id,
         originalVersion=1, requiredSlots=slots, duration_ms=5000 * len(slots),
         aspect_ratio="9:16", requiresPerson=False)
+# Classification can expand before shops or renderer support a category.
+industries = local["x-industry-catalog"] = {
+    "hotpot": dict(group="dining", shopEnabled=True),
+    "bathhouse": dict(group="leisure", shopEnabled=True),
+    "hotel": dict(group="lodging", shopEnabled=False),
+}
+shop_categories = [key for key, row in industries.items() if row["shopEnabled"]]
+assert all(p["category"] in shop_categories for p in profiles.values())
+
+# Proposed common intake record only. No route is registered.
+example = dict(
+    videoId="synthetic-01", tenant="t", revision=2, intake="manual_import",
+    sourceRef="fixture:public-hall", sourceHash=hashlib.sha256(b"synthetic-01").hexdigest(),
+    sourceIndustry=dict(group="leisure", category="bathhouse"),
+    tags=dict(scenes=["interior", "lounge"], sellingPoints=["quiet", "spacious"],
+              shots=["wide", "pan"], replaceableTypes=["storefront", "interior", "lounge"]),
+    evidence=["synthetic fixture manifest", "public hall signage"], confidence=0.94,
+    review="approved", history=[dict(revision=2, reviewer="reviewer-1", at=1800000000,
+        field="tags.shots", before=["wide"], after=["wide", "pan"], reason="verified camera pan")],
+    authorization=dict(grantId="fixture-grant", status="active", expires=1900000000,
+                       scopes=["ingest", "generate"]),
+    templates=[dict(templateVersion="bathhouse-tour@1", applicableCategories=["bathhouse"])])
+draft = schema(example)
+fields = draft["properties"]
+fields["confidence"] = dict(type="number", minimum=0, maximum=1)
+fields["sourceHash"]["pattern"] = "^[a-f0-9]{64}$"
+fields["intake"]["enum"] = ["authorized_fetch", "manual_import"]
+fields["review"]["enum"] = ["pending", "approved", "rejected"]
+fields["authorization"]["properties"]["status"]["enum"] = ["missing", "active", "revoked", "expired"]
+fields["authorization"]["required"] = ["status"]
+for key in ("history", "templates"):
+    fields[key]["minItems"] = 0
+for tag in fields["tags"]["properties"].values():
+    tag["minItems"] = 0
+local["x-video-intake-draft"] = dict(schema=draft, example=example)
+
 shop = dict(name="测试门店", category="hotpot")
 def shop_content(value):
     body = content(value)
-    body["application/json"]["schema"]["properties"]["category"]["enum"] = ["hotpot", "bathhouse"]
+    body["application/json"]["schema"]["properties"]["category"]["enum"] = shop_categories
     return body
 
 responses = dict(local["paths"]["/v1/upload"]["post"]["responses"])
