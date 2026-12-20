@@ -500,6 +500,12 @@ function renderRecommendations() {
       chips.append(chip);
     }
     body.append(chips);
+    const exclusion = batchExclusion(match,evalBindings);
+    if (exclusion) {
+      const note = document.createElement("p");
+      note.textContent = exclusion;
+      body.append(note);
+    }
 
     if (evaluation.requiredMissing.length > 0) {
       const ul = document.createElement("ul");
@@ -908,6 +914,8 @@ function renderStudio() {
       cropRow.append(cropInput);
       card.append(cropRow);
     }
+    if (slot.slot==="person" && match.templateVersion==="hotpot-signature@1" && !boundHash)
+      card.textContent = "人物槽已禁用，仅支持无人物竖版";
     slotList.append(card);
   }
 
@@ -977,7 +985,7 @@ const updateCenter = mountCenter(api.batchRequest, () => {
     const match = state.recommendation?.matches.find(m=>m.key === key);
     const c = draft.confirmationByKey?.[key];
     const saved = draft.previewByKey?.[key];
-    return {store:state.shop.id,...c,key,item,valid:Boolean(match?.hasVideo && c && c.templateKey === key &&
+    return {store:state.shop.id,...c,key,item,exclusion:batchExclusion(match,draft.bindingsByKey?.[key]),original:saved?.preview?.videoUrl,assets:saved?.snapshot?.bindings?.map(b=>b.assetHash),valid:Boolean(match?.hasVideo && c && c.templateKey === key &&
       saved?.preview?.item === item && saved.preview.revision === c.revision &&
       state.revisionByItem[item] === c.revision && draft.videoIdentityByKey?.[key] === videoIdentity(match) &&
       canonicalJson(saved.snapshot?.bindings) === canonicalJson(draft.bindingsByKey[key]) &&
@@ -1323,6 +1331,7 @@ function restoreSelectedTemplate(key, { fillMissing = false, forcePreview = fals
 
   if (fillMissing) {
     for (const slot of match.slots) {
+      if (slot.slot==="person" && match.templateVersion==="hotpot-signature@1") continue;
       const current = savedBindings.find((binding) => binding.slot === slot.slot);
       const options = getSlotOptions(slot, state.photos);
       const stillValid = current && options.some((option) => option.assetHash === current.assetHash);
@@ -1746,8 +1755,6 @@ window.addEventListener("beforeunload", () => {
   stopSynthetic();
 });
 
-init();
-
 export function mountCenter(request, context) {
   const $ = id=>document.getElementById(id);
   const send = batchClient(request);
@@ -1759,6 +1766,7 @@ export function mountCenter(request, context) {
     const key = ctx && JSON.stringify(["batch",ctx.mock,ctx.user,ctx.scope]);
     if (owner !== key) {
       clearTimeout(timer);
+      closeResult();
       owner = key;
       lines = [];
       batch = "";
@@ -1773,6 +1781,8 @@ export function mountCenter(request, context) {
       ...items.map(i=>i.item+" r"+i.revision), ...errors, !ctx.rows.length ? "请先逐条播放并确认模板" : ""].filter(Boolean).join(" · ");
     $("submitBatch").disabled = busy || !items.length;
     $("refreshBatch").disabled = $("batchId").disabled = busy;
+    if (activeResult && batch && lines.length && !lines.some(l=>l.attempt===activeResult.attempt))
+      closeResult();
     const counts = new Map();
     $("lines").replaceChildren();
     for (const line of lines) {
@@ -1792,13 +1802,14 @@ export function mountCenter(request, context) {
         button.onclick = ()=>run(op,line);
         article.append(button);
       }
-      if (c.video) {
-        const link = document.createElement("a");
-        link.href = c.video;
-        link.download = "";
-        link.textContent = "下载成片";
-        article.append(link);
-      }
+      const open = document.createElement("button");
+      open.className = "btn";
+      open.textContent = "复核与交付";
+      open.disabled = !line.attempt;
+      open.onclick = ()=>openResult(ctx,line,row);
+      article.append(open);
+      if (!activeResult && sessionStorage.getItem("F5:"+owner) === line.attempt)
+        openResult(ctx,line,row);
       $("lines").append(article);
     }
     $("counts").textContent = batch ? ["批次 "+batch,"共 "+lines.length+" 条", ...Array.from(counts,([k,v])=>k+" "+v),"仅排队中可取消"].join(" · ") : "";
@@ -1867,4 +1878,191 @@ export function mountCenter(request, context) {
   $("submitBatch").onclick = ()=>run("batch");
   $("refreshBatch").onclick = ()=>run("restore");
   return render;
+}
+
+import { batchExclusion, verifyArtifact, parseResult, localMedia, decision, deliveryGate } from "./api.js";
+import { reviewFixture, sample } from "./mock.js";
+
+let activeResult;
+const panel = document.createElement("section");
+panel.className = "panel f5";
+panel.hidden = true;
+$("center").after(panel);
+
+function closeResult() {
+  activeResult?.urls.forEach(url=>URL.revokeObjectURL(url));
+  activeResult = null;
+  panel.replaceChildren();
+  panel.hidden = true;
+}
+
+const explanations = {
+  LOGIN:"请重新登录", DENIED:"当前身份没有该门店或操作权限", REVOKED:"授权已撤销或过期",
+  STALE_CONFIRMATION:"版本、快照或模板已变化，请重新确认", CONFLICT:"请求冲突，请刷新核实",
+  NOT_IMPLEMENTED:"服务尚未实现此接口", NOT_FOUND:"未找到成片或服务尚未开放结果查询"
+};
+
+async function openResult(ctx,line,row,role="reviewer") {
+  closeResult();
+  const {scope,mock,user} = ctx;
+  const {attempt} = line;
+  const view = activeResult = {urls:[],attempt};
+  const current = ()=>activeResult === view;
+  const request = mock ? reviewFixture(sessionStorage,scope,attempt,role) : api.batchRequest;
+  const owner = JSON.stringify(["batch",mock,user,scope]);
+  sessionStorage.setItem("F5:"+owner,attempt);
+  panel.hidden = false;
+  panel.innerHTML = '<h2>成片复核与交付</h2><p role="status">正在核实门店与成片…</p>';
+  const message = panel.querySelector("p");
+  const add = (tag,text,parent=panel)=>{
+    const el = document.createElement(tag);
+    el.textContent = text;
+    parent.append(el);
+    return el;
+  };
+  const reload = ()=>openResult(ctx,line,row,role);
+  const button = (title,action,enabled=true)=>{
+    const b = add("button",title);
+    b.className = "btn";
+    b.disabled = !enabled;
+    b.onclick = async ()=>{
+      if (!current()) return;
+      const buttons = [...panel.querySelectorAll("button:enabled")];
+      buttons.forEach(x=>x.disabled=true);
+      try { await action(); }
+      catch(e) {
+        if (!current()) return;
+        message.textContent = explanations[e.code] || e.message;
+        if (e.status) {
+          panel.querySelectorAll("video").forEach(v=>v.remove());
+          buttons.splice(1);
+        }
+      } finally { buttons.forEach(x=>x.disabled=false); }
+    };
+  };
+  button("重新查询",reload);
+  if (mock) {
+    const select = add("select","");
+    select.setAttribute("aria-label","模拟身份");
+    for (const [id,name] of Object.entries({reviewer:"审核员",delivery:"交付员",staff:"员工"}))
+      select.add(new Option("测试 · "+name,id,false,id===role));
+    select.onchange = ()=>openResult(ctx,line,row,select.value);
+  }
+  panel.scrollIntoView({block:"start"});
+  try {
+    const path = "/api/shops/"+encodeURIComponent(scope.store)+"/attempts/"+encodeURIComponent(attempt)+"/result";
+    const read = async ()=>parseResult((await request(path)).data,attempt);
+    const r = await read();
+    if (!current()) return;
+    const gate = deliveryGate(r);
+    const blocked = r.issues.find(code=>["REVOKED","STALE_CONFIRMATION","DENIED"].includes(code));
+    const stale = row && (!row.valid || row.revision !== line.revision);
+    const allowed = !blocked && !stale && (!mock || role==="delivery");
+    const labels = {passed:"通过",pending:"待审核",rejected:"驳回"};
+    message.textContent = blocked ? explanations[blocked] : stale ? explanations.STALE_CONFIRMATION :
+      !r.outputHash ? "暂无可用成片" : !gate.download ?
+      (r.autoReview !== "passed" || r.humanReview !== "passed" ? "未通过双审，禁止下载" :
+      !allowed ? "请由交付员办理交付或下载" : !r.deliveryId ? "待正式交付，暂不可下载" :
+      "不可下载，请核实交付权限与授权有效期") : "双审通过，可正式下载";
+    add("p",attempt+" · SHA256 "+(r.outputHash || "暂无摘要"));
+    add("strong","自动检查（只读）"+labels[r.autoReview]+"　人工审核 "+labels[r.humanReview]);
+    for (const issue of r.issues) add("p",explanations[issue] ||
+      ({DEMO_CHECKS_PASSED:"测试样片 · 解码、黑帧检查通过",HUMAN_REJECTED:"人工驳回"})[issue] || issue);
+    const comparison = add("div","");
+    comparison.className = "comparison";
+    async function preview(title,path) {
+      const box = add("div","",comparison);
+      add("h4",title,box);
+      const status = add("span","加载中…",box);
+      try {
+        if (!localMedia(path)) throw Error();
+        const blob = mock ? sample(path) : await api.fetchMediaBlob(path);
+        if (!current() || !blob.size) throw Error();
+        const video = add("video","",box);
+        video.controls = true;
+        video.controlsList?.add("nodownload");
+        video.onerror = ()=>status.textContent="视频不可播放";
+        video.src = URL.createObjectURL(blob);
+        view.urls.push(video.src);
+        status.textContent = "";
+      } catch { status.textContent = "不可用，请核实审片权限或刷新短时地址"; }
+    }
+    await Promise.all([preview("模板原片",!blocked && !stale && r.previewUrl && row?.original),
+      preview("成片 · 仅复核预览",!blocked && !stale && r.outputHash && r.previewUrl)]);
+    if (!current()) return;
+    const keys = new Map();
+    async function post(op,fields,accept="video/mp4",purpose="") {
+      if (!current()) throw Error("已切换记录");
+      const body = {...scope,...fields};
+      const id = op+purpose+accept+JSON.stringify(body);
+      if (!keys.has(id)) keys.set(id,newIdempotencyKey(op));
+      const binary = op==="download";
+      const {data} = await request("/v1/"+op,{method:"POST",body,binary,skipAccept:binary,
+        headers:binary ? {Accept:accept} : {},idempotencyKey:keys.get(id)});
+      if (!current()) throw Error("已切换记录");
+      return data;
+    }
+    if (!blocked && !stale && gate.review) {
+      const choice = add("select","");
+      choice.setAttribute("aria-label","人工结论");
+      choice.add(new Option("请选择人工结论",""));
+      choice.add(new Option("通过","yes"));
+      choice.add(new Option("驳回","no"));
+      const reason = add("input","");
+      reason.placeholder = "驳回原因（驳回必填）";
+      button("提交审核",async ()=>{
+        await post("review",decision(r,choice.value ? choice.value==="yes" : null,reason.value));
+        await reload();
+      });
+    } else if (!r.previewUrl) add("p","未获审片地址，当前身份无法预览或审核");
+    add("h3","正式交付 · "+(r.deliveryId || "尚未交付"));
+    const deliver = async (format="issue")=>{
+      const latest = await read();
+      if (latest.outputHash !== r.outputHash || latest.deliveryId !== r.deliveryId ||
+          !(r.deliveryId ? deliveryGate(latest).download : deliveryGate(latest).deliver))
+        throw Error("成片或权限已变化，请重新查询");
+      const d = await post("deliver",{attempt},"application/json",format);
+      if (!d.ticket || d.outputHash !== r.outputHash || !(d.expiresMs>Date.now()))
+        throw Error("交付凭据过期或摘要不符");
+      return d;
+    };
+    button("正式交付",async ()=>{ await deliver(); await reload(); },allowed && gate.deliver);
+    for (const ext of ["mp4","json"]) button(ext==="mp4" ? "下载 MP4" : "下载 JSON 清单",async ()=>{
+      const {ticket} = await deliver(ext);
+      const blob = await post("download",{ticket},ext==="json" ? "application/json" : "video/mp4");
+      const file = await verifyArtifact(blob,ext,r);
+      if (!current()) return;
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(file);
+      a.download = attempt+"."+ext;
+      a.click();
+      setTimeout(()=>URL.revokeObjectURL(a.href),30000);
+    },allowed && gate.download);
+    if (r.deliveryId && !blocked) {
+      const assets = [...new Set(row?.assets || [])].filter(h=>/^[a-f0-9]{64}$/.test(h));
+      const target = add("select","");
+      target.setAttribute("aria-label","撤销授权的输入素材摘要");
+      for (const hash of assets) target.add(new Option(hash,hash));
+      if (!assets.length) add("p","缺少已确认的素材摘要，无法撤销授权");
+      button("撤销素材授权",async ()=>{
+        const assetHash = target.value;
+        if (!confirm("撤销已上传素材 "+assetHash+" 的授权？引用该素材的已确认条目将失效，排队和生成中的任务将被拦截，已交付链接将失效。确定继续？")) return;
+        if (!(await post("revoke",{assetHash})).revoked) throw Error("未确认撤销");
+        await reload();
+      },allowed && assets.length>0 && r.canDownload);
+    }
+    panel.scrollIntoView({block:"start"});
+  } catch(e) { if (current()) message.textContent = explanations[e.code] || e.message; }
+}
+
+init();
+if (isMockMode) {
+  const demo = document.createElement("button");
+  demo.className = "btn";
+  demo.textContent = "测试批次 · 复核样片";
+  panel.before(demo);
+  const scope = {tenant:"demo",store:"fixture"};
+  demo.onclick = ()=>openResult({scope,mock:true,user:"demo"},{attempt:"sample-1",revision:1},
+    {original:"/original",assets:["a".repeat(64)],valid:true,revision:1});
+  if (sessionStorage.getItem("F5:"+JSON.stringify(["batch",true,"demo",scope]))) demo.click();
 }

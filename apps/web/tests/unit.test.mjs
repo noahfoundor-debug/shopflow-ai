@@ -627,3 +627,80 @@ test("显式夹具：先鉴权、写重放、实时状态、唯一子尝试和�
   await read(batch);
   await assert.rejects(read("different"),{status:409});
 });
+
+import {parseResult,decision,deliveryGate} from "../src/api.js";
+import {reviewFixture} from "../src/mock.js";
+
+test("F5 空结果与同源预览",()=>{
+  const empty = {attempt:"a",outputHash:null,autoReview:"pending",humanReview:"pending",
+    issues:[],deliveryId:null,previewUrl:null,canDownload:false};
+  assert.equal(parseResult(empty,"a"),empty);
+  assert.throws(()=>parseResult(empty,"b"));
+  for (const previewUrl of ["//evil","https://evil","/\\evil"])
+    assert.throws(()=>parseResult({...empty,previewUrl},"a"));
+  assert.equal(deliveryGate(empty).download,false);
+});
+
+test("F5 鉴权、双审、刷新、四次写入重放与撤销",async ()=>{
+  const db = new Map(), scope = {tenant:"t",store:"s"};
+  const fixture = role=>reviewFixture({getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)},scope,"a",role);
+  const read = async role=>(await fixture(role)("/result")).data;
+  const send = (role,op,fields,key=op)=>fixture(role)("/v1/"+op,
+    {body:{...scope,...fields},idempotencyKey:key});
+  const r = await read("reviewer");
+  assert.equal((await read("staff")).previewUrl,null);
+  assert.throws(()=>decision(r,false,"  "));
+  const vote = decision(r,true,"");
+  await assert.rejects(send("","review",vote),{code:"LOGIN"});
+  await assert.rejects(send("staff","review",{...vote,autoReview:"passed"}),{code:"DENIED"});
+  await assert.rejects(send("reviewer","review",{...vote,autoReview:"passed"}),{status:422});
+  for (const field of ["attempt","outputHash"])
+    await assert.rejects(send("reviewer","review",{...vote,[field]:"wrong"}),{code:"STALE_CONFIRMATION"});
+  await assert.rejects(send("delivery","deliver",{attempt:"a"}),{code:"CONFLICT"});
+  async function replay(op,fields) {
+    const role = op==="review" ? "reviewer" : "delivery";
+    const call = body=>send(role,op,body);
+    const result = await call(fields);
+    assert.deepEqual(await call(fields),result);
+    await assert.rejects(call({...fields,extra:1}),{code:"CONFLICT"});
+    return result.data;
+  }
+  await replay("review",vote);
+  assert.equal((await read("reviewer")).humanReview,"passed");
+  const {ticket} = await replay("deliver",{attempt:"a"});
+  const ready = await read("delivery");
+  assert.equal(deliveryGate(ready).download,true);
+  assert.equal(deliveryGate({...ready,autoReview:"rejected"}).download,false);
+  await replay("download",{ticket});
+  await replay("revoke",{assetHash:"a".repeat(64)});
+  await assert.rejects(send("delivery","download",{ticket}),{code:"REVOKED"});
+  assert.equal(deliveryGate(await read("delivery")).download,false);
+});
+
+import {batchExclusion,verifyArtifact} from "../src/api.js";
+
+test("F5 仅无人物双模板按指定画幅与时长入批",()=>{
+  const classic = {templateVersion:"hotpot-classic@1",durationMs:15000,aspectRatio:"9:16"};
+  const signature = {...classic,templateVersion:"hotpot-signature@1",durationMs:20000};
+  assert.equal(batchExclusion(classic),"");
+  assert.equal(batchExclusion(signature),"");
+  assert.ok(batchExclusion(signature,[{slot:"person"}]));
+  for (const change of [{aspectRatio:"16:9"},{durationMs:20000},{templateVersion:"hotpot-person@1"},
+      {templateVersion:"hotpot-promo@1"},{templateVersion:"hotpot-classic@2"}])
+    assert.ok(batchExclusion({...classic,...change}));
+});
+
+test("F5 两种取件分别核对 MIME、清单身份与文件摘要",async ()=>{
+  const video = new Blob(["sample"],{type:"video/mp4"});
+  const m = {attempt:"a",deliveryId:"d",outputHash:createHash("sha256").update("sample").digest("hex")};
+  const json = new Blob([JSON.stringify(m)],{type:"application/json"});
+  assert.equal(await verifyArtifact(video,"mp4",m),video);
+  assert.equal(await verifyArtifact(json,"json",m),json);
+  await assert.rejects(verifyArtifact(video,"json",m));
+  await assert.rejects(verifyArtifact(json,"mp4",m));
+  await assert.rejects(verifyArtifact(video,"mp4",{...m,outputHash:"0".repeat(64)}));
+  await assert.rejects(verifyArtifact(json,"json",{...m,attempt:"other"}));
+  const r = {...m,autoReview:"passed",humanReview:"passed",canDownload:true,previewUrl:null,issues:[]};
+  for (const change of [{extra:1},{issues:[{}]},{deliveryId:null},{humanReview:"pending"}])
+    assert.throws(()=>parseResult({...r,...change},"a"));
+});

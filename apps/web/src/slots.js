@@ -212,7 +212,7 @@ export function evaluateTemplate(match, bindings, photos) {
 export function defaultBindingsForMatch(match, photos) {
   const bindings = [];
   for (const slot of match?.slots || []) {
-    if (!slot.available) continue;
+    if (!slot.available || (match.templateVersion==="hotpot-signature@1" && slot.slot==="person")) continue;
     const options = getSlotOptions(slot, photos);
     if (options.length > 0) {
       bindings.push({ slot: slot.slot, assetHash: options[0].assetHash, crop: "0,0,1,1" });
