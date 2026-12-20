@@ -1249,3 +1249,422 @@ test("invalid real template payloads fail explicitly without a mock fallback",as
   assert.match(page,/showAlert\("global",error,refreshShopData\)/);
   assert.doesNotMatch(page,/templatesResult\.value/);
 });
+
+import {
+  createAsyncGuard,
+  describeVideoLabels,
+  diffVideoLabels,
+  evaluateReviewGate,
+  evaluateVideoProductionGate,
+  explainNoMatch,
+  searchCatalogTags,
+} from "../src/api.js";
+import {
+  LOW_CONFIDENCE_THRESHOLD,
+  parseCorrectionRequest,
+  parseIntakeRequest,
+  parseLabels,
+  parseMatchQuery,
+  parseMatchResult,
+  parseReviewRequest,
+  parseVideo,
+  validateVideoFileMeta,
+} from "../src/contract.js";
+import { catalogIdentity } from "../src/slots.js";
+
+const intakeExamples = JSON.parse(readFileSync(new URL("../../../contracts/intake.examples.json", import.meta.url), "utf8"));
+const hotpotPair = () => ({
+  groupId: catalogIdentity.groups["火锅烤肉"].id,
+  tagId: catalogIdentity.tags["火锅"].id,
+});
+const bathPair = () => ({
+  groupId: catalogIdentity.groups["洗浴汤泉"].id,
+  tagId: catalogIdentity.tags["洗浴中心"].id,
+});
+const videoFixture = (overrides = {}) => ({
+  ...structuredClone(intakeExamples.pending),
+  ...overrides,
+});
+
+test("FE07 契约公开样例全部通过严格解析，拒绝额外字段、非法摘要与越界置信度", () => {
+  assert.equal(parseIntakeRequest(intakeExamples.manual).usage, "reference");
+  assert.equal(parseIntakeRequest(intakeExamples.fetch).usage, "production");
+  assert.equal(parseCorrectionRequest(intakeExamples.correct).expectedRevision, 1);
+  assert.equal(parseReviewRequest(intakeExamples.review).decision, "approved");
+  assert.equal(parseVideo(intakeExamples.pending).review, "pending");
+  assert.equal(parseVideo(intakeExamples.corrected).history.length, 1);
+  assert.equal(parseMatchQuery(intakeExamples.match).shopId, "A");
+  assert.equal(parseMatchResult(intakeExamples.matched).status, "matched");
+  assert.equal(parseMatchResult(intakeExamples.empty).status, "no_match");
+
+  assert.throws(() => parseIntakeRequest({ ...intakeExamples.manual, shopId: "A" }), /未定义字段/);
+  assert.throws(() => parseIntakeRequest({ ...intakeExamples.manual, sourceHash: "A".repeat(64) }), /SHA-256/);
+  assert.throws(() => parseIntakeRequest({ ...intakeExamples.manual, sourceEvidence: [] }), /至少 1 项/);
+  assert.throws(() => parseLabels({ ...intakeExamples.manual.labels, evidence: [] }), /至少 1 项/);
+  assert.throws(() => parseLabels({ ...intakeExamples.manual.labels, confidence: 1.01 }), /0 到 1/);
+  assert.throws(() => parseLabels({ ...intakeExamples.manual.labels, industries: [hotpotPair(), hotpotPair()] }), /重复/);
+  assert.throws(() => parseCorrectionRequest({ ...intakeExamples.correct, reason: "   " }), /非空/);
+  assert.throws(() => parseMatchResult({ status: "no_match", matches: intakeExamples.matched.matches, missingSlots: [] }), /不得包含候选/);
+  assert.throws(() => parseMatchResult({ status: "matched", matches: [], missingSlots: [] }), /至少一条/);
+});
+
+test("FE07 本地视频文件预检：仅接受视频格式且非空", () => {
+  assert.equal(validateVideoFileMeta({ type: "video/mp4", name: "clip.mp4", size: 1024 }).ok, true);
+  assert.equal(validateVideoFileMeta({ type: "", name: "clip.MOV", size: 1024 }).ok, true);
+  assert.equal(validateVideoFileMeta({ type: "image/png", name: "a.png", size: 1024 }).ok, false);
+  assert.equal(validateVideoFileMeta({ type: "video/mp4", name: "empty.mp4", size: 0 }).ok, false);
+});
+
+test("FE07 免预填行业导入：不注入门店行业，请求严格符合 Intake 契约", async () => {
+  const calls = [];
+  const client = createApiClient(() => ({ devUser: "operator1", tenant: "tenant-x", mock: false }), async (path, init) => {
+    calls.push({ path, init });
+    const body = JSON.parse(init.body);
+    return Response.json({
+      ...body,
+      videoId: "v_real_1",
+      tenant: "tenant-x",
+      revision: 1,
+      review: "pending",
+      history: [],
+    }, { status: 201 });
+  });
+  const payload = {
+    intake: "manual_import",
+    sourceRef: "fixture:clip",
+    sourceHash: "b".repeat(64),
+    sourceEvidence: ["fixture:manifest"],
+    grantId: "grant1",
+    usage: "reference",
+    labels: {
+      catalogVersion: 1,
+      industries: [],
+      scenes: [],
+      sellingPoints: [],
+      shots: [],
+      replaceableTypes: [],
+      evidence: ["frame:0"],
+      confidence: 0,
+    },
+  };
+  const { data, status } = await client.intakeVideo(payload, { idempotencyKey: "intake-no-industry" });
+  assert.equal(status, 201);
+  assert.deepEqual(data.labels.industries, []);
+  assert.equal(data.labels.confidence, 0);
+  assert.equal(calls[0].path, "/api/videos");
+  assert.equal(calls[0].init.headers.get("X-Dev-User"), "operator1");
+  assert.equal(calls[0].init.headers.get("X-Dev-Tenant"), "tenant-x");
+  assert.equal(calls[0].init.headers.get("Idempotency-Key"), "intake-no-industry");
+  assert.deepEqual(JSON.parse(calls[0].init.body), payload);
+});
+
+test("FE07 真实后端未注册 /api/videos 时返回 404/501 错误，绝不回退模拟成功", async () => {
+  let calls = 0;
+  const client = createApiClient(() => ({ devUser: "employee", tenant: "local", mock: false }), async () => {
+    calls += 1;
+    return Response.json({ error: "NOT_FOUND" }, { status: 404 });
+  });
+  await assert.rejects(client.intakeVideo(intakeExamples.manual), (err) => err.status === 404 && err.code === "NOT_FOUND");
+  await assert.rejects(client.getVideo("v1"), (err) => err.status === 404);
+  await assert.rejects(client.correctVideo("v1", intakeExamples.correct), (err) => err.status === 404);
+  await assert.rejects(client.reviewVideo("v1", intakeExamples.review), (err) => err.status === 404);
+  await assert.rejects(client.matchVideos(intakeExamples.match), (err) => err.status === 404);
+  assert.equal(calls, 5);
+});
+
+test("FE07 参考/生产分离与禁用门禁：未授权、待审、驳回、撤权、到期、跨店行业均禁用", () => {
+  const shop = { id: "A", tenant: "demo", category: "hotpot", tagId: hotpotPair().tagId };
+  const approvedProd = videoFixture({
+    usage: "production",
+    review: "approved",
+    labels: { ...intakeExamples.pending.labels, industries: [hotpotPair()] },
+  });
+  assert.equal(evaluateVideoProductionGate(approvedProd, { shop }).allowed, true);
+  assert.equal(evaluateVideoProductionGate({ ...approvedProd, usage: "reference" }, { shop }).allowed, false);
+  assert.equal(evaluateVideoProductionGate({ ...approvedProd, review: "pending" }, { shop }).allowed, false);
+  assert.equal(evaluateVideoProductionGate({ ...approvedProd, review: "rejected" }, { shop }).allowed, false);
+  assert.equal(evaluateVideoProductionGate(approvedProd, { shop, revoked: true }).allowed, false);
+  assert.equal(evaluateVideoProductionGate(approvedProd, { shop, expired: true }).allowed, false);
+  assert.equal(evaluateVideoProductionGate(approvedProd, { shop: { ...shop, tenant: "other" } }).allowed, false);
+  assert.equal(evaluateVideoProductionGate(approvedProd, { shop: { ...shop, category: "bathhouse", tagId: bathPair().tagId } }).allowed, false);
+  assert.equal(evaluateVideoProductionGate(approvedProd, { shop, catalogVersion: 2 }).allowed, false);
+  assert.equal(evaluateVideoProductionGate(videoFixture({
+    usage: "production",
+    review: "approved",
+    labels: { ...approvedProd.labels, industries: [] },
+  }), { shop }).allowed, false);
+});
+
+test("FE07 证据与置信度展示逻辑：<0.80、未知行业、混合行业与待复核均标黄", () => {
+  const base = intakeExamples.pending.labels;
+  assert.equal(LOW_CONFIDENCE_THRESHOLD, 0.8);
+  assert.equal(describeVideoLabels({ ...base, confidence: 0.79 }, "approved").warning, true);
+  assert.equal(describeVideoLabels({ ...base, confidence: 0.79 }, "approved").level, "low");
+  assert.equal(describeVideoLabels({ ...base, industries: [], confidence: 0 }, "pending").level, "unknown");
+  assert.equal(describeVideoLabels({ ...base, industries: [hotpotPair(), bathPair()] }, "approved").level, "mixed");
+  const normal = describeVideoLabels({ ...base, industries: [hotpotPair()], confidence: 0.94 }, "approved");
+  assert.equal(normal.warning, false);
+  assert.equal(normal.level, "normal");
+  assert.equal(describeVideoLabels({ ...base, industries: [hotpotPair()], confidence: 0.94 }, "pending").warning, true);
+});
+
+test("FE07 全目录 45 组 782 标签搜索：别名、拼音、组名、tagId、legacy、停用与错配拦截", async () => {
+  assert.equal(Object.keys(catalogIdentity.groups).length, 45);
+  assert.equal(Object.keys(catalogIdentity.tags).length, 782);
+  assert.ok(searchCatalogTags({ query: "hot_pot" }).some((t) => t.tag === "火锅" && t.active));
+  assert.ok(searchCatalogTags({ query: "huoguo" }).some((t) => t.tag === "火锅"));
+  assert.ok(searchCatalogTags({ query: "hotpot" }).some((t) => t.legacyKeys.includes("hotpot")));
+  assert.ok(searchCatalogTags({ query: "洗浴汤泉" }).every((t) => t.group === "洗浴汤泉"));
+  assert.equal(searchCatalogTags({ query: hotpotPair().tagId })[0].tag, "火锅");
+
+  const fixture = structuredClone(catalogFixture);
+  fixture.identity.tags["火锅"].active = false;
+  try {
+    configureCatalog(fixture);
+    const inactive = searchCatalogTags({ query: "hot_pot" });
+    assert.equal(inactive.length, 1);
+    assert.equal(inactive[0].active, false, "停用标签须标记 active=false 供界面禁选");
+    const api = createApiClient(() => ({ mock: true, devUser: "employee", tenant: "catalog-check" }));
+    const bad = structuredClone(intakeExamples.manual);
+    bad.labels.industries = [{ groupId: bathPair().groupId, tagId: hotpotPair().tagId }];
+    await assert.rejects(api.intakeVideo(bad), (err) => err.status === 422 && err.code === "INVALID_LABELS");
+    bad.labels.industries = [hotpotPair()];
+    await assert.rejects(api.intakeVideo(bad), (err) => err.status === 422 && err.code === "INVALID_LABELS");
+  } finally {
+    configureCatalog(catalogFixture);
+  }
+});
+
+test("FE07 多选纠正、版本历史差异、旧修订 409 与复核权限/状态门禁", async () => {
+  const api = createApiClient(() => ({ mock: true, devUser: "editor1", tenant: "demo" }));
+  const intake = structuredClone(intakeExamples.manual);
+  intake.labels.industries = [];
+  intake.labels.confidence = 0;
+  intake.labels.evidence = ["frame:0"];
+  let video = (await api.intakeVideo(intake)).data;
+  assert.deepEqual(evaluateReviewGate(video, { decision: "approved", reason: "ok", verified: true }).allowed, false);
+
+  const correction = structuredClone(intakeExamples.correct);
+  correction.labels.industries = [hotpotPair(), bathPair()];
+  video = (await api.correctVideo(video.videoId, correction)).data;
+  assert.equal(video.revision, 2);
+  assert.equal(video.review, "pending");
+  assert.equal(video.history.length, 1);
+  assert.equal(video.history[0].actor, "editor1");
+  assert.ok(Number.isInteger(video.history[0].at));
+  const diff = diffVideoLabels(video.history[0].before, video.history[0].after);
+  assert.equal(diff.addedIndustries.length, 2);
+  assert.ok(diff.changes.some((c) => c.includes("spacious")));
+
+  await assert.rejects(api.correctVideo(video.videoId, correction), (err) => err.status === 409);
+  const mixedGate = evaluateReviewGate(video, { decision: "approved", reason: "checked", verified: false });
+  assert.equal(mixedGate.needsVerification, true);
+  assert.equal(mixedGate.allowed, false);
+  assert.equal(evaluateReviewGate(video, { decision: "approved", reason: "checked", verified: true }).allowed, true);
+  assert.equal(evaluateReviewGate(video, { decision: "approved", reason: " ", verified: true }).allowed, false);
+
+  const reviewerApi = createApiClient(() => ({ mock: true, devUser: "reviewer1", tenant: "demo" }));
+  video = (await reviewerApi.reviewVideo(video.videoId, { expectedRevision: 2, decision: "approved", reason: "checked frames" })).data;
+  assert.equal(video.review, "approved");
+  assert.equal(video.revision, 3);
+  assert.deepEqual(video.history[1].before, video.history[1].after);
+  await assert.rejects(reviewerApi.reviewVideo(video.videoId, { expectedRevision: 3, decision: "approved", reason: "again" }), (err) => err.status === 409);
+
+  const editorOnly = createApiClient(() => ({ mock: true, devUser: "editor-only", tenant: "demo" }));
+  await assert.rejects(editorOnly.reviewVideo(video.videoId, { expectedRevision: 3, decision: "approved", reason: "x" }), (err) => err.status === 403 && err.code === "FORBIDDEN");
+});
+
+test("FE07 按店匹配：已批准生产视频命中，缺素材与参考/待审视频给出无匹配说明", async () => {
+  const api = createApiClient(() => ({ mock: true, devUser: "employee", tenant: "demo" }));
+  const shop = (await api.createShop({ name: "滨江火锅", category: "hotpot", identity: true })).data;
+  const photo = (await api.uploadShopPhoto({ shopId: shop.id, slot: "pot", file: new File(["img"], "pot.png", { type: "image/png" }) })).data;
+
+  const refIntake = structuredClone(intakeExamples.manual);
+  refIntake.sourceHash = "d".repeat(64);
+  refIntake.labels.industries = [hotpotPair()];
+  let refVideo = (await api.intakeVideo(refIntake)).data;
+  refVideo = (await api.reviewVideo(refVideo.videoId, { expectedRevision: 1, decision: "approved", reason: "ok" })).data;
+  const refMatch = (await api.matchVideos({ shopId: shop.id, channel: "local", objective: "visit", assetIds: [photo.id] })).data;
+  assert.equal(refMatch.status, "no_match");
+  assert.ok(explainNoMatch({ result: refMatch, video: refVideo, shop }).some((r) => r.includes("参考用途")));
+
+  const prodIntake = { ...structuredClone(intakeExamples.fetch), sourceHash: "c".repeat(64), usage: "production", grantId: "grant-prod", labels: { ...intakeExamples.fetch.labels, industries: [hotpotPair()] } };
+  let prodVideo = (await api.intakeVideo(prodIntake)).data;
+  const pendingMatch = (await api.matchVideos({ shopId: shop.id, channel: "local", objective: "visit", assetIds: [photo.id] })).data;
+  assert.equal(pendingMatch.status, "no_match");
+  assert.ok(explainNoMatch({ result: pendingMatch, video: prodVideo, shop }).some((r) => r.includes("待复核")));
+
+  prodVideo = (await api.reviewVideo(prodVideo.videoId, { expectedRevision: 1, decision: "approved", reason: "ok" })).data;
+  const missing = (await api.matchVideos({ shopId: shop.id, channel: "local", objective: "visit", assetIds: [] })).data;
+  assert.deepEqual(missing, { status: "no_match", matches: [], missingSlots: ["interior"] });
+  assert.ok(explainNoMatch({ result: missing, video: prodVideo, shop }).some((r) => r.includes("缺少必选槽位：interior")));
+
+  const matched = (await api.matchVideos({ shopId: shop.id, channel: "local", objective: "visit", assetIds: [photo.id] })).data;
+  assert.equal(matched.status, "matched");
+  assert.equal(matched.matches[0].videoId, prodVideo.videoId);
+  assert.equal(matched.matches[0].costMinor, null);
+});
+
+test("FE07 跨店、身份切换与请求序号隔离：迟到响应不得错店回写", async () => {
+  let scope = ["local", "employee", "shop-A"];
+  const guard = createAsyncGuard(() => scope);
+  const first = guard.next();
+  assert.equal(guard.current(first), true);
+  const second = guard.next();
+  assert.equal(guard.current(first), false, "新请求序号使旧请求失效");
+  scope = ["local", "employee", "shop-B"];
+  assert.equal(guard.current(second), false, "跨店切换使旧请求失效");
+  scope = ["local", "reviewer", "shop-B"];
+  const third = guard.next();
+  assert.equal(guard.current(third), true);
+  guard.invalidate();
+  assert.equal(guard.current(third), false);
+});
+
+function makeIntakeDom() {
+  const nodes = new Map();
+  const makeEl = (tag = "div") => {
+    const el = {
+      tagName: tag.toUpperCase(),
+      children: [],
+      dataset: {},
+      style: {},
+      className: "",
+      textContent: "",
+      value: "",
+      checked: false,
+      disabled: false,
+      hidden: false,
+      files: [],
+      classList: { toggle() {}, add() {}, remove() {} },
+      setAttribute() {},
+      append(...items) { el.children.push(...items); },
+      after() {},
+      before() {},
+      replaceChildren(...items) { el.children = [...items]; },
+      scrollIntoView() {},
+      querySelectorAll() { return []; },
+    };
+    return el;
+  };
+  const usageRadios = [{ value: "reference", checked: true }, { value: "production", checked: false }];
+  const getNode = (id) => {
+    if (!nodes.has(id)) nodes.set(id, makeEl());
+    return nodes.get(id);
+  };
+  const document = {
+    getElementById: getNode,
+    createElement: makeEl,
+    querySelector(sel) {
+      if (sel === 'input[name="intakeUsage"]:checked') return usageRadios.find((r) => r.checked);
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === 'input[name="intakeUsage"]') return usageRadios;
+      return [];
+    },
+  };
+  return { nodes: { get: getNode }, document, usageRadios };
+}
+
+async function intakePage(search = "?mock=1") {
+  const url = new URL("../src/app.js", import.meta.url);
+  const page = readFileSync(url, "utf8").split("\ninit();")[0]
+    .replaceAll('from "./', 'from "' + new URL(".", url).href);
+  const dom = makeIntakeDom();
+  const harness = `
+    const storage = ()=>{const m=new Map();return {getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v)}};
+    const Option = class Option { constructor(text,value){ this.text=text; this.value=value; } };
+    const window = {location:{search:${JSON.stringify(search)},href:"http://127.0.0.1:19001/web/index.html"+${JSON.stringify(search)}},history:{replaceState(){}},addEventListener(){},localStorage:storage(),sessionStorage:storage()};
+    const document = ${"__DOM__"};
+    const localStorage=window.localStorage,sessionStorage=window.sessionStorage;
+  `.replace("__DOM__", "globalThis.__intakeDom.document") + page + `
+    announce=()=>{};
+    const nodes=globalThis.__intakeDom.nodes,usageRadios=globalThis.__intakeDom.usageRadios;
+    export {state,api,shopKey,nodes,usageRadios};
+  `;
+  globalThis.__intakeDom = dom;
+  try {
+    const ui = await import("data:text/javascript;base64," + Buffer.from(harness).toString("base64") + "#intake" + (++instance));
+    const wb = ui.mountIntakeWorkbench();
+    return { ...ui, wb };
+  } finally {
+    delete globalThis.__intakeDom;
+  }
+}
+
+test("FE07 页面级迟到隔离：入库、纠正、复核与匹配在切店/换视频后丢弃迟到回包", async () => {
+  const ui = await intakePage();
+  const { wb, state, api, nodes } = ui;
+  state.settings = { devUser: "employee", tenant: "demo", token: "" };
+  state.shop = { id: "A", name: "A店", tenant: "demo", category: "hotpot", tagId: hotpotPair().tagId };
+
+  const intake = structuredClone(intakeExamples.fetch);
+  intake.sourceHash = "e".repeat(64);
+  intake.usage = "production";
+  intake.labels.industries = [hotpotPair()];
+  nodes.get("intakeSourceType").value = intake.intake;
+  nodes.get("intakeSourceRef").value = intake.sourceRef;
+  nodes.get("intakeGrantId").value = intake.grantId;
+  nodes.get("intakeSourceEvidence").value = intake.sourceEvidence.join("\n");
+  nodes.get("intakeLabelEvidence").value = "frame:1200";
+  ui.usageRadios[1].checked = true;
+  wb.state.localFile = { file: new File(["v"], "v.mp4", { type: "video/mp4" }), sha256: intake.sourceHash, check: { ok: true, errors: [] } };
+
+  const lateIntake = Promise.withResolvers();
+  api.intakeVideo = () => lateIntake.promise;
+  const submitting = nodes.get("intakeImportForm").onsubmit({ preventDefault() {} });
+  state.shop = { id: "B", name: "B店", tenant: "demo", category: "bathhouse", tagId: bathPair().tagId };
+  wb.invalidate();
+  lateIntake.resolve({ data: videoFixture({ videoId: "v_late", usage: "production" }), status: 201, mock: true });
+  await submitting;
+  assert.equal(wb.state.videos.length, 0, "切店后迟到的入库响应不得写入新门店队列");
+
+  let video = (await createApiClient(() => ({ mock: true, devUser: "employee", tenant: "demo" })).intakeVideo(intake)).data;
+  wb.state.videos = [video];
+  wb.state.selectedId = video.videoId;
+  const lateCorrect = Promise.withResolvers();
+  api.correctVideo = () => lateCorrect.promise;
+  nodes.get("intakeCorrectionReason").value = "verified";
+  const correcting = nodes.get("intakeCorrectionForm").onsubmit({ preventDefault() {} });
+  wb.state.selectedId = "v_other";
+  lateCorrect.resolve({ data: { ...video, revision: 2 } });
+  await correcting;
+  assert.equal(wb.state.videos[0].revision, 1, "切换视频后迟到的纠正响应不得覆盖当前详情");
+
+  wb.state.selectedId = video.videoId;
+  const lateReview = Promise.withResolvers();
+  api.reviewVideo = () => lateReview.promise;
+  nodes.get("intakeReviewReason").value = "checked";
+  const reviewing = nodes.get("intakeReviewForm").onsubmit({ preventDefault() {} });
+  state.settings = { devUser: "intruder", tenant: "demo", token: "" };
+  lateReview.resolve({ data: { ...video, review: "approved", revision: 2 } });
+  await reviewing;
+  assert.equal(wb.state.videos[0].review, "pending", "身份切换后迟到的复核响应必须丢弃");
+
+  state.settings = { devUser: "employee", tenant: "demo", token: "" };
+  const lateMatch = Promise.withResolvers();
+  api.matchVideos = () => lateMatch.promise;
+  nodes.get("intakeMatchChannel").value = "local";
+  nodes.get("intakeMatchObjective").value = "visit";
+  const matching = nodes.get("intakeMatchButton").onclick();
+  wb.state.selectedId = "v_changed";
+  lateMatch.resolve({ data: { status: "matched", matches: [{ videoId: "v_late", revision: 1, templateVersion: "t@1", costMinor: null, reasons: ["exact"] }], missingSlots: [] }, mock: true });
+  await matching;
+  assert.equal(wb.state.matchResult, null, "切换视频后迟到的匹配结果不得回写");
+});
+
+test("FE07 静态白名单约束：浏览器入口及所有 src 导入均在 webstatic.py 放行清单内", () => {
+  const py = readFileSync(new URL("../../../services/api/webstatic.py", import.meta.url), "utf8");
+  const allowed = new Set([...py.matchAll(/"((?:src\/)?[a-z0-9.]+\.(?:js|css|html))"/g)].map((m) => m[1]));
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  for (const m of html.matchAll(/(?:src|href)="\.\/([^"?]+)"/g)) {
+    assert.ok(allowed.has(m[1]), `index.html 引用 ${m[1]} 必须在静态白名单中`);
+  }
+  for (const file of ["app.js", "api.js", "contract.js", "mock.js", "slots.js", "store.js", "playback.js", "placeholder.js", "sha256.js"]) {
+    const src = readFileSync(new URL(`../src/${file}`, import.meta.url), "utf8");
+    for (const m of src.matchAll(/from\s+["']\.\/([^"']+)["']/g)) {
+      assert.ok(allowed.has(`src/${m[1]}`), `src/${file} 导入 ${m[1]} 必须在静态白名单中`);
+    }
+  }
+});

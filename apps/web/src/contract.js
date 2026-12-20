@@ -23,6 +23,10 @@ export const ERROR_CODE_LABELS = {
   INTERNAL: "服务端内部错误（500）",
   LIMIT: "请求过于频繁，请稍后重试（429）",
   BUSY: "服务繁忙，请稍后重试（503）",
+  UNAUTHENTICATED: "缺少 X-Dev-User / X-Dev-Tenant 开发身份（401）",
+  FORBIDDEN: "当前身份或授权范围无权执行此操作（403）",
+  INVALID_REQUEST: "请求结构、理由或摘要不符契约（400）",
+  INVALID_LABELS: "行业标签身份错配、已停用、重复或未知行业（422）",
 };
 
 export class ApiError extends Error {
@@ -505,6 +509,229 @@ export function parseConfirmResponse(payload) {
     trace: typeof payload.trace === "string" ? payload.trace : "",
     confirmation: payload.confirmation.trim(),
   };
+}
+
+export const LOW_CONFIDENCE_THRESHOLD = 0.8;
+export const INTAKE_TYPES = ["manual_import", "authorized_fetch"];
+export const VIDEO_USAGES = ["reference", "production"];
+export const REVIEW_STATES = ["pending", "approved", "rejected"];
+export const REVIEW_DECISIONS = ["approved", "rejected"];
+export const EVENT_ACTIONS = ["correct", "approved", "rejected"];
+export const ACCEPTED_VIDEO_TYPES = ["video/mp4", "video/webm", "video/quicktime", "video/x-m4v"];
+
+function assertExactKeys(value, required, label) {
+  if (!isPlainObject(value)) {
+    throw new ApiError(`${label} 必须是对象`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  for (const key of required) {
+    if (!(key in value)) {
+      throw new ApiError(`${label} 缺少必填字段 ${key}`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+    }
+  }
+  const allowed = new Set(required);
+  for (const key of Object.keys(value)) {
+    if (!allowed.has(key)) {
+      throw new ApiError(`${label} 含契约未定义字段 ${key}`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+    }
+  }
+  return value;
+}
+
+function parseNonEmpty(value, label) {
+  if (!isNonEmptyString(value)) {
+    throw new ApiError(`${label} 必须为非空字符串`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return value.trim();
+}
+
+function parseStringList(value, label, { minItems = 0, unique = true } = {}) {
+  if (!Array.isArray(value) || value.length < minItems) {
+    throw new ApiError(`${label} 须为至少 ${minItems} 项的字符串数组`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  const items = value.map((item, index) => parseNonEmpty(item, `${label}[${index}]`));
+  if (unique && new Set(items).size !== items.length) {
+    throw new ApiError(`${label} 存在重复项`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return items;
+}
+
+function parseEnum(value, allowed, label) {
+  if (!allowed.includes(value)) {
+    throw new ApiError(`${label} 必须是 ${allowed.join(" / ")}`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return value;
+}
+
+function parseRevision(value, label, min) {
+  if (!Number.isInteger(value) || value < min) {
+    throw new ApiError(`${label} 必须是 ≥${min} 的整数`, { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return value;
+}
+
+export function parseIndustryPair(raw) {
+  assertExactKeys(raw, ["groupId", "tagId"], "industries 项");
+  return {
+    groupId: parseNonEmpty(raw.groupId, "groupId"),
+    tagId: parseNonEmpty(raw.tagId, "tagId"),
+  };
+}
+
+export function parseLabels(raw) {
+  assertExactKeys(raw, [
+    "catalogVersion", "industries", "scenes", "sellingPoints",
+    "shots", "replaceableTypes", "evidence", "confidence",
+  ], "labels");
+  const catalogVersion = parseRevision(raw.catalogVersion, "catalogVersion", 1);
+  if (!Array.isArray(raw.industries)) {
+    throw new ApiError("labels.industries 必须是数组", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  const industries = raw.industries.map(parseIndustryPair);
+  const pairKeys = industries.map((pair) => `${pair.groupId}:${pair.tagId}`);
+  if (new Set(pairKeys).size !== pairKeys.length || new Set(industries.map((p) => p.tagId)).size !== industries.length) {
+    throw new ApiError("labels.industries 存在重复行业标签", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  if (typeof raw.confidence !== "number" || !Number.isFinite(raw.confidence) || raw.confidence < 0 || raw.confidence > 1) {
+    throw new ApiError("labels.confidence 必须是 0 到 1 之间的数值", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return {
+    catalogVersion,
+    industries,
+    scenes: parseStringList(raw.scenes, "labels.scenes"),
+    sellingPoints: parseStringList(raw.sellingPoints, "labels.sellingPoints"),
+    shots: parseStringList(raw.shots, "labels.shots"),
+    replaceableTypes: parseStringList(raw.replaceableTypes, "labels.replaceableTypes"),
+    evidence: parseStringList(raw.evidence, "labels.evidence", { minItems: 1, unique: false }),
+    confidence: raw.confidence,
+  };
+}
+
+const INTAKE_KEYS = ["intake", "sourceRef", "sourceHash", "sourceEvidence", "grantId", "usage", "labels"];
+
+function parseIntakeFields(raw) {
+  const sourceHash = parseNonEmpty(raw.sourceHash, "sourceHash");
+  if (!/^[a-f0-9]{64}$/.test(sourceHash)) {
+    throw new ApiError("sourceHash 必须是 64 位小写 SHA-256 十六进制", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return {
+    intake: parseEnum(raw.intake, INTAKE_TYPES, "intake"),
+    sourceRef: parseNonEmpty(raw.sourceRef, "sourceRef"),
+    sourceHash,
+    sourceEvidence: parseStringList(raw.sourceEvidence, "sourceEvidence", { minItems: 1, unique: false }),
+    grantId: parseNonEmpty(raw.grantId, "grantId"),
+    usage: parseEnum(raw.usage, VIDEO_USAGES, "usage"),
+    labels: parseLabels(raw.labels),
+  };
+}
+
+export function parseIntakeRequest(raw) {
+  assertExactKeys(raw, INTAKE_KEYS, "Intake");
+  return parseIntakeFields(raw);
+}
+
+export function parseCorrectionRequest(raw) {
+  assertExactKeys(raw, ["expectedRevision", "reason", "labels"], "Correction");
+  return {
+    expectedRevision: parseRevision(raw.expectedRevision, "expectedRevision", 0),
+    reason: parseNonEmpty(raw.reason, "reason"),
+    labels: parseLabels(raw.labels),
+  };
+}
+
+export function parseReviewRequest(raw) {
+  assertExactKeys(raw, ["expectedRevision", "decision", "reason"], "Review");
+  return {
+    expectedRevision: parseRevision(raw.expectedRevision, "expectedRevision", 0),
+    decision: parseEnum(raw.decision, REVIEW_DECISIONS, "decision"),
+    reason: parseNonEmpty(raw.reason, "reason"),
+  };
+}
+
+export function parseVideoEvent(raw) {
+  assertExactKeys(raw, ["revision", "actor", "at", "reason", "action", "before", "after"], "history 事件");
+  return {
+    revision: parseRevision(raw.revision, "history.revision", 1),
+    actor: parseNonEmpty(raw.actor, "history.actor"),
+    at: parseRevision(raw.at, "history.at", 1),
+    reason: parseNonEmpty(raw.reason, "history.reason"),
+    action: parseEnum(raw.action, EVENT_ACTIONS, "history.action"),
+    before: parseLabels(raw.before),
+    after: parseLabels(raw.after),
+  };
+}
+
+export function parseVideo(raw) {
+  assertExactKeys(raw, [
+    ...INTAKE_KEYS, "videoId", "tenant", "revision", "review", "history",
+  ], "Video");
+  if (!Array.isArray(raw.history)) {
+    throw new ApiError("Video.history 必须是数组", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return {
+    ...parseIntakeFields(raw),
+    videoId: parseNonEmpty(raw.videoId, "videoId"),
+    tenant: parseNonEmpty(raw.tenant, "tenant"),
+    revision: parseRevision(raw.revision, "revision", 1),
+    review: parseEnum(raw.review, REVIEW_STATES, "review"),
+    history: raw.history.map(parseVideoEvent),
+  };
+}
+
+export function parseMatchQuery(raw) {
+  assertExactKeys(raw, ["shopId", "channel", "objective", "assetIds"], "Query");
+  return {
+    shopId: parseNonEmpty(raw.shopId, "shopId"),
+    channel: parseNonEmpty(raw.channel, "channel"),
+    objective: parseNonEmpty(raw.objective, "objective"),
+    assetIds: parseStringList(raw.assetIds, "assetIds"),
+  };
+}
+
+export function parseMatchHit(raw) {
+  assertExactKeys(raw, ["videoId", "revision", "templateVersion", "costMinor", "reasons"], "Hit");
+  if (raw.costMinor !== null && (!Number.isInteger(raw.costMinor) || raw.costMinor < 0)) {
+    throw new ApiError("Hit.costMinor 必须为非负整数或 null", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return {
+    videoId: parseNonEmpty(raw.videoId, "Hit.videoId"),
+    revision: parseRevision(raw.revision, "Hit.revision", 1),
+    templateVersion: parseNonEmpty(raw.templateVersion, "Hit.templateVersion"),
+    costMinor: raw.costMinor,
+    reasons: parseStringList(raw.reasons, "Hit.reasons", { minItems: 1 }),
+  };
+}
+
+export function parseMatchResult(raw) {
+  assertExactKeys(raw, ["status", "matches", "missingSlots"], "Result");
+  if (!Array.isArray(raw.matches)) {
+    throw new ApiError("Result.matches 必须是数组", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  const status = parseEnum(raw.status, ["matched", "no_match"], "Result.status");
+  const matches = raw.matches.map(parseMatchHit);
+  if (status === "matched" && matches.length === 0) {
+    throw new ApiError("matched 结果必须包含至少一条候选", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  if (status === "no_match" && matches.length > 0) {
+    throw new ApiError("no_match 结果不得包含候选", { kind: "contract", code: "BAD_INTAKE_CONTRACT" });
+  }
+  return {
+    status,
+    matches,
+    missingSlots: parseStringList(raw.missingSlots, "Result.missingSlots"),
+  };
+}
+
+export function validateVideoFileMeta(meta) {
+  const errors = [];
+  const { type = "", name = "", size } = meta || {};
+  const extensionOk = /\.(mp4|m4v|webm|mov)$/i.test(name);
+  if (!ACCEPTED_VIDEO_TYPES.includes(type) && !(type === "" && extensionOk)) {
+    errors.push("请选择 MP4、WebM 或 MOV 视频文件");
+  }
+  if (!Number.isInteger(size) || size <= 0) {
+    errors.push("视频文件为空或大小无法读取");
+  }
+  return { ok: errors.length === 0, errors };
 }
 
 export function describeApiError(error) {

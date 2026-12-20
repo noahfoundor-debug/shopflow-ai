@@ -67,6 +67,20 @@
       </form>
     </section>
     <main class="container">
+      <nav class="workbench-tabs" aria-label="工作台模块切换">
+        <button type="button" id="tabProduction" class="workbench-tab is-active" aria-selected="true">门店短视频制作</button>
+        <button type="button" id="tabIntake" class="workbench-tab" aria-selected="false">视频入库与标签复核</button>
+      </nav>
+
+      <div id="productionView" class="view-stack">
+      <section class="intake-entry" aria-label="视频入库工作台入口">
+        <div>
+          <h2>视频入库与标签复核</h2>
+          <p class="muted">全行业短视频手工导入、自动标签与证据核证、全目录多选纠正、版本历史与按店行业匹配。</p>
+        </div>
+        <button type="button" id="openIntakeEntry" class="btn btn-primary">进入视频入库与标签复核 →</button>
+      </section>
+
       <ol class="stepper" aria-label="操作步骤">
         <li id="stepShop" class="is-active"><span>1</span> 门店建档</li>
         <li id="stepPhotos"><span>2</span> 分类上传照片</li>
@@ -232,6 +246,226 @@
         <p id="counts" role="status"></p>
         <div id="lines"></div>
       </section>
+      </div>
+
+      <div id="intakeView" class="view-stack" hidden>
+        <div id="intakeMockBanner" class="alert alert-warning" role="status" hidden>
+          <div>
+            <strong>显式模拟模式（?mock=1）</strong>
+            <p>当前视频入库、自动标签、复核与匹配数据仅保存在浏览器内存模拟适配器中，不会写入真实后端，也不代表真实授权或生成权限。</p>
+          </div>
+        </div>
+
+        <div id="intakeBackendNotice" class="alert alert-warning" role="alert" hidden>
+          <div>
+            <strong id="intakeBackendNoticeTitle">真实后端接口未开放</strong>
+            <p id="intakeBackendNoticeText"></p>
+          </div>
+        </div>
+
+        <section class="card" aria-labelledby="intakeImportHeading">
+          <div class="section-head">
+            <div>
+              <h2 id="intakeImportHeading">1. 手工导入与授权来源</h2>
+              <p class="muted">默认直连同源 <code>POST /api/videos</code>。无需预填行业真值，也不会用当前门店行业代替视频分类。</p>
+            </div>
+            <span id="intakeShopContext" class="pill pill-neutral">未选择门店</span>
+          </div>
+
+          <form id="intakeImportForm" class="intake-form" autocomplete="off">
+            <div class="intake-grid">
+              <label>
+                本地视频文件 <span class="required">*</span>
+                <input id="intakeVideoFile" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.m4v,.webm,.mov" />
+              </label>
+              <label>
+                来源类型 intake <span class="required">*</span>
+                <select id="intakeSourceType">
+                  <option value="manual_import">manual_import · 员工手工导入</option>
+                  <option value="authorized_fetch">authorized_fetch · 授权来源拉取</option>
+                </select>
+              </label>
+              <label>
+                已暂存视频句柄 / 连接器对象键 sourceRef <span class="required">*</span>
+                <input id="intakeSourceRef" placeholder="如 fixture:clip 或 connector:object-key" />
+              </label>
+              <label>
+                授权 ID grantId <span class="required">*</span>
+                <input id="intakeGrantId" placeholder="如 grant1（须绑定来源、租户、用途、期限）" />
+              </label>
+            </div>
+
+            <div id="intakeFilePrecheck" class="precheck muted">尚未选择本地视频。选择后在浏览器本地计算 SHA-256，不会自动上传文件字节。</div>
+            <video id="intakeLocalPreview" class="intake-video-preview" controls playsinline preload="metadata" hidden></video>
+            <p class="muted small">契约说明：POST /api/videos 仅接收 JSON（已暂存句柄 sourceRef + 原始字节 sourceHash），当前契约与后端均未提供视频二进制暂存上传接口；本页不会伪造暂存句柄或上传成功。</p>
+
+            <label>
+              授权凭证 / 来源证据 sourceEvidence（每行一条，至少 1 条） <span class="required">*</span>
+              <textarea id="intakeSourceEvidence" rows="2" placeholder="如 fixture:manifest（须可追溯权利人、原始对象与取得时间）"></textarea>
+            </label>
+
+            <fieldset class="usage-fieldset">
+              <legend>授权范围 / 用途 usage <span class="required">*</span></legend>
+              <label class="checkbox-row">
+                <input type="radio" name="intakeUsage" value="reference" checked />
+                <span><strong>参考用途（reference）</strong> · 仅用于研究参考，显著标识且禁止进入生成或入批</span>
+              </label>
+              <label class="checkbox-row">
+                <input type="radio" name="intakeUsage" value="production" />
+                <span><strong>可用于生产（production）</strong> · 授权须覆盖 ingest、adapt、generate，且仍需复核通过后方可生产使用</span>
+              </label>
+            </fieldset>
+            <div id="intakeReferenceWarning" class="alert alert-warning compact-alert">
+              <div><strong>参考用途素材</strong><p>仅可研究参考，禁止进入生成、确认或批量提交；若需生产使用，须由授权方授予 production 范围并重新入库核验。</p></div>
+            </div>
+
+            <fieldset class="label-draft-box">
+              <legend>初始标签与自动标注（免预填行业）</legend>
+              <label class="checkbox-row">
+                <input id="intakeAutoMode" type="checkbox" checked />
+                <span>暂不填写行业真值（industries=[]，confidence=0），提交入库后等待自动标注或人工复核</span>
+              </label>
+              <div id="intakeInitialIndustryBox" hidden>
+                <label>
+                  搜索已知行业真值（45 组 782 标签，支持别名/拼音/旧标识）
+                  <input id="intakeInitialSearch" type="search" placeholder="如 火锅、hot_pot、奶茶店" />
+                </label>
+                <div id="intakeInitialResults" class="tag-results"></div>
+                <div id="intakeInitialSelected" class="slot-chips"></div>
+              </div>
+              <div class="intake-grid">
+                <label>场景 scenes（逗号分隔）<input id="intakeScenes" placeholder="如 lobby, storefront" /></label>
+                <label>卖点 sellingPoints（逗号分隔）<input id="intakeSellingPoints" placeholder="如 quiet, spacious" /></label>
+                <label>镜头 shots（逗号分隔）<input id="intakeShots" placeholder="如 wide, closeup" /></label>
+                <label>可替换类型 replaceableTypes（逗号分隔）<input id="intakeReplaceableTypes" placeholder="如 interior, dish" /></label>
+              </div>
+              <div class="intake-grid">
+                <label>
+                  标注依据 / 证据片段 labels.evidence（每行一条，契约至少 1 条） <span class="required">*</span>
+                  <input id="intakeLabelEvidence" placeholder="如 frame:0（未判定行业时填写待核验片段位置）" />
+                </label>
+                <label>
+                  整组置信度 labels.confidence（0–1，低于 0.80 标黄）
+                  <input id="intakeConfidence" type="number" min="0" max="1" step="0.01" value="0" />
+                </label>
+              </div>
+            </fieldset>
+
+            <div class="row-actions">
+              <button id="intakeSubmit" type="submit" class="btn btn-primary">提交入库并触发自动标注</button>
+              <span id="intakeSubmitStatus" class="muted" role="status"></span>
+            </div>
+          </form>
+        </section>
+
+        <section class="card" aria-labelledby="intakeLibraryHeading">
+          <div class="section-head">
+            <div>
+              <h2 id="intakeLibraryHeading">2. 已入库视频、标签复核与版本历史</h2>
+              <p class="muted">契约未提供视频列表接口；此处展示本次会话入库/回读的视频，也可按 videoId 从真实接口回读。</p>
+            </div>
+            <form id="intakeLoadForm" class="row-actions">
+              <input id="intakeLoadId" placeholder="输入 videoId 回读" aria-label="按 videoId 回读视频" />
+              <button id="intakeLoadButton" type="submit" class="btn btn-small">回读视频</button>
+            </form>
+          </div>
+          <div id="intakeVideoList" class="video-list"></div>
+
+          <div id="intakeDetailPanel" class="intake-detail" hidden>
+            <div class="section-head">
+              <div>
+                <h3 id="intakeDetailTitle">视频详情</h3>
+                <div id="intakeDetailBadges" class="row-actions"></div>
+              </div>
+            </div>
+            <div id="intakeDetailMeta" class="shop-summary"></div>
+            <div id="intakeGateBox" class="alert compact-alert"></div>
+            <div id="intakeDetailLabels" class="label-summary"></div>
+
+            <div class="intake-grid review-columns">
+              <form id="intakeCorrectionForm" class="review-box" autocomplete="off">
+                <h3>全目录多选纠正（全量替换 labels）</h3>
+                <p class="muted small">搜索并多选行业标签；已停用标签不可选，旧标识会解析为当前稳定 tagId。提交后重置为待复核（pending）。</p>
+                <div class="intake-grid">
+                  <label>搜索标签<input id="intakeCorrectionSearch" type="search" placeholder="行业组 / 标签 / 别名 / tagId" /></label>
+                  <label>行业组<select id="intakeCorrectionGroup"></select></label>
+                </div>
+                <div id="intakeCorrectionResults" class="tag-results"></div>
+                <div id="intakeCorrectionSelected" class="slot-chips"></div>
+                <div class="intake-grid">
+                  <label>场景 scenes<input id="intakeCorrScenes" /></label>
+                  <label>卖点 sellingPoints<input id="intakeCorrSellingPoints" /></label>
+                  <label>镜头 shots<input id="intakeCorrShots" /></label>
+                  <label>可替换类型 replaceableTypes<input id="intakeCorrReplaceableTypes" /></label>
+                  <label>标注依据 evidence（每行一条）<input id="intakeCorrEvidence" /></label>
+                  <label>置信度 confidence<input id="intakeCorrConfidence" type="number" min="0" max="1" step="0.01" /></label>
+                </div>
+                <label>纠正原因 reason <span class="required">*</span><input id="intakeCorrectionReason" placeholder="如 verified signage（必填）" /></label>
+                <div class="row-actions">
+                  <button id="intakeCorrectionSubmit" type="submit" class="btn btn-primary btn-small">提交标签纠正</button>
+                  <span id="intakeCorrectionStatus" class="muted" role="status"></span>
+                </div>
+              </form>
+
+              <div class="review-box">
+                <form id="intakeReviewForm" autocomplete="off">
+                  <h3>复核审批（仅 pending 可审批）</h3>
+                  <p class="muted small">运营可入库与纠错，复核员审批；权限由服务端按 X-Dev-User 校验。未知行业不得批准。</p>
+                  <label>
+                    复核结论 decision
+                    <select id="intakeReviewDecision">
+                      <option value="approved">approved · 复核通过</option>
+                      <option value="rejected">rejected · 复核驳回</option>
+                    </select>
+                  </label>
+                  <label>复核理由 reason <span class="required">*</span><input id="intakeReviewReason" placeholder="如 checked frames（必填）" /></label>
+                  <label id="intakeReviewVerifyRow" class="checkbox-row" hidden>
+                    <input id="intakeReviewVerify" type="checkbox" />
+                    <span>已逐项人工核证混合行业 / 低置信度标签及其证据</span>
+                  </label>
+                  <ul id="intakeReviewHints" class="gate-reasons"></ul>
+                  <button id="intakeReviewSubmit" type="submit" class="btn btn-primary btn-small">提交复核结论</button>
+                  <span id="intakeReviewStatus" class="muted" role="status"></span>
+                </form>
+                <div class="match-inline">
+                  <h3>按当前门店检查该视频</h3>
+                  <p id="intakeVideoMatchHint" class="muted small"></p>
+                  <button id="intakeMatchSelected" type="button" class="btn btn-small">用当前门店匹配该视频</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="history-box">
+              <h3>版本历史 <span id="intakeCurrentRevision" class="pill pill-neutral"></span></h3>
+              <div id="intakeHistoryList" class="history-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="intakeMatchSection" class="card" aria-labelledby="intakeMatchHeading">
+          <div class="section-head">
+            <div>
+              <h2 id="intakeMatchHeading">3. 按店行业匹配与无匹配说明</h2>
+              <p class="muted">调用 <code>POST /api/videos/match</code>；仅取当前门店有效已授权素材。匹配结果不授予生成权或付款权限。</p>
+            </div>
+          </div>
+          <div class="intake-grid">
+            <label>当前门店<input id="intakeMatchShop" readonly placeholder="请先在「门店短视频制作」建档或切换门店" /></label>
+            <label>渠道 channel<input id="intakeMatchChannel" value="local" /></label>
+            <label>目标 objective<input id="intakeMatchObjective" value="visit" /></label>
+          </div>
+          <div class="match-assets-head">
+            <h3>本店可用素材 assetIds</h3>
+            <button id="intakeRefreshAssets" type="button" class="btn btn-small">刷新本店素材</button>
+          </div>
+          <div id="intakeMatchAssets" class="slot-chips"></div>
+          <div class="row-actions">
+            <button id="intakeMatchButton" type="button" class="btn btn-primary">按当前门店匹配</button>
+            <span id="intakeMatchStatus" class="muted" role="status"></span>
+          </div>
+          <div id="intakeMatchResult" class="match-result"></div>
+        </section>
+      </div>
     </main>
 
     <div id="liveRegion" class="sr-only" aria-live="polite"></div>

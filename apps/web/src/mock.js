@@ -20,11 +20,33 @@ function errorResponse(status, code, message) {
   });
 }
 
+const sharedMockDb = {
+  shops: new Map(),
+  photos: new Map(),
+  files: new Map(),
+  idem: new Map(),
+  videos: new Map(),
+  videoHashes: new Map(),
+  videoSerial: 0,
+};
+
 export function createMockFetch() {
-  const shops = new Map();
-  const photos = new Map();
-  const files = new Map();
-  const idem = new Map();
+  const { shops, photos, files, idem, videos, videoHashes } = sharedMockDb;
+
+  const intakeError = (status, code) => jsonResponse(status, { error: code });
+  const parseJson = (text) => {
+    try { return { value: JSON.parse(text || "{}") }; }
+    catch { return { error: intakeError(400, "INVALID_REQUEST") }; }
+  };
+  const checkVideoLabels = (labels) => {
+    if (labels.catalogVersion !== catalogIdentity.version) return intakeError(409, "CONFLICT");
+    for (const pair of labels.industries) {
+      const group = Object.values(catalogIdentity.groups).find((g) => g.id === pair.groupId);
+      const tag = Object.values(catalogIdentity.tags).find((t) => t.id === pair.tagId);
+      if (!group?.active || !tag?.active || tag.groupId !== pair.groupId) return intakeError(422, "INVALID_LABELS");
+    }
+    return null;
+  };
 
   return async function mockFetch(input, init = {}) {
     const url = new URL(typeof input === "string" ? input : input.url, "http://127.0.0.1:8765");
@@ -35,6 +57,138 @@ export function createMockFetch() {
     const tenant = headers.get("x-dev-tenant") || "local";
     if (!user) return errorResponse(401, "LOGIN", "missing X-Dev-User (explicit ?mock=1)");
     const key = headers.get("idempotency-key") || "";
+
+    if (path === "/api/videos" && method === "POST") {
+      if (!headers.get("x-dev-tenant")) return intakeError(401, "UNAUTHENTICATED");
+      const parsed = parseJson(String(init.body || ""));
+      if (parsed.error) return parsed.error;
+      let body;
+      try { body = parseIntakeRequest(parsed.value); }
+      catch { return intakeError(400, "INVALID_REQUEST"); }
+      const labelError = checkVideoLabels(body.labels);
+      if (labelError) return labelError;
+      if (/^(revoked|expired|unauthorized)/i.test(body.grantId) ||
+          (body.usage === "production" && /^ref/i.test(body.grantId))) {
+        return intakeError(403, "FORBIDDEN");
+      }
+      const hashKey = `${tenant}:${body.sourceHash}`;
+      const fingerprint = JSON.stringify(body);
+      if (videoHashes.has(hashKey)) {
+        const existing = videos.get(videoHashes.get(hashKey));
+        const { videoId, tenant: ownerTenant, revision, review, history, ...savedBody } = existing;
+        return JSON.stringify(savedBody) === fingerprint
+          ? jsonResponse(200, existing)
+          : intakeError(409, "CONFLICT");
+      }
+      const record = {
+        ...body,
+        videoId: `v_mock_${(++sharedMockDb.videoSerial).toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+        tenant,
+        revision: 1,
+        review: "pending",
+        history: [],
+      };
+      videos.set(`${tenant}:${record.videoId}`, record);
+      videoHashes.set(hashKey, `${tenant}:${record.videoId}`);
+      return jsonResponse(201, record);
+    }
+
+    const videoMatch = path.match(/^\/api\/videos\/(?!match$)([^/]+)(?:\/(corrections|reviews))?$/);
+    if (videoMatch) {
+      if (!headers.get("x-dev-tenant")) return intakeError(401, "UNAUTHENTICATED");
+      const record = videos.get(`${tenant}:${decodeURIComponent(videoMatch[1])}`);
+      if (!record) return intakeError(404, "NOT_FOUND");
+      const sub = videoMatch[2] || "";
+      if (!sub && method === "GET") {
+        if (user === "shop-only") return intakeError(403, "FORBIDDEN");
+        return jsonResponse(200, record);
+      }
+      if (sub === "corrections" && method === "POST") {
+        if (user === "shop-only" || user === "reviewer-only") return intakeError(403, "FORBIDDEN");
+        const parsed = parseJson(String(init.body || ""));
+        if (parsed.error) return parsed.error;
+        let body;
+        try { body = parseCorrectionRequest(parsed.value); }
+        catch { return intakeError(400, "INVALID_REQUEST"); }
+        if (body.expectedRevision !== record.revision) return intakeError(409, "CONFLICT");
+        const labelError = checkVideoLabels(body.labels);
+        if (labelError) return labelError;
+        const event = {
+          revision: record.revision + 1,
+          actor: user,
+          at: Math.floor(Date.now() / 1000),
+          reason: body.reason,
+          action: "correct",
+          before: record.labels,
+          after: body.labels,
+        };
+        record.labels = body.labels;
+        record.review = "pending";
+        record.revision = event.revision;
+        record.history = [...record.history, event];
+        return jsonResponse(200, record);
+      }
+      if (sub === "reviews" && method === "POST") {
+        if (user === "shop-only" || user === "editor-only") return intakeError(403, "FORBIDDEN");
+        const parsed = parseJson(String(init.body || ""));
+        if (parsed.error) return parsed.error;
+        let body;
+        try { body = parseReviewRequest(parsed.value); }
+        catch { return intakeError(400, "INVALID_REQUEST"); }
+        if (body.expectedRevision !== record.revision || record.review !== "pending") {
+          return intakeError(409, "CONFLICT");
+        }
+        if (body.decision === "approved" && record.labels.industries.length === 0) {
+          return intakeError(422, "INVALID_LABELS");
+        }
+        const event = {
+          revision: record.revision + 1,
+          actor: user,
+          at: Math.floor(Date.now() / 1000),
+          reason: body.reason,
+          action: body.decision,
+          before: record.labels,
+          after: record.labels,
+        };
+        record.review = body.decision;
+        record.revision = event.revision;
+        record.history = [...record.history, event];
+        return jsonResponse(200, record);
+      }
+    }
+
+    if (path === "/api/videos/match" && method === "POST") {
+      if (!headers.get("x-dev-tenant")) return intakeError(401, "UNAUTHENTICATED");
+      const parsed = parseJson(String(init.body || ""));
+      if (parsed.error) return parsed.error;
+      let query;
+      try { query = parseMatchQuery(parsed.value); }
+      catch { return intakeError(400, "INVALID_REQUEST"); }
+      const shop = shops.get(query.shopId);
+      if (!shop) return intakeError(404, "NOT_FOUND");
+      if (shop.tenant !== tenant || shop.owner !== user) return intakeError(403, "FORBIDDEN");
+      const shopPhotos = photos.get(shop.id) || [];
+      const validAssets = query.assetIds.filter((id) => shopPhotos.some((p) => (p.id === id || p.sha256 === id) && p.source !== "reference"));
+      if (!validAssets.length) return jsonResponse(200, { status: "no_match", matches: [], missingSlots: ["interior"] });
+      const targetTag = shop.tagId || industries.get(shop.category)?.tagId;
+      const candidates = [...videos.values()].filter((v) =>
+        v.tenant === tenant && v.review === "approved" && v.usage === "production" &&
+        !/^(revoked|expired)/i.test(v.grantId) &&
+        v.labels.industries.some((p) => p.tagId === targetTag));
+      if (!candidates.length) return jsonResponse(200, { status: "no_match", matches: [], missingSlots: [] });
+      candidates.sort((a, b) => a.videoId.localeCompare(b.videoId));
+      return jsonResponse(200, {
+        status: "matched",
+        matches: candidates.map((v) => ({
+          videoId: v.videoId,
+          revision: v.revision,
+          templateVersion: `${shop.category}-tour@1`,
+          costMinor: null,
+          reasons: ["objective", "exact"],
+        })),
+        missingSlots: [],
+      });
+    }
 
     const checkIdem = (scope, bodyText) => {
       if (!key) return null;
@@ -149,7 +303,8 @@ export function createMockFetch() {
   };
 }
 
-import { industries, categoriesFor, genericDemo, catalogFixture } from "./slots.js";
+import { industries, categoriesFor, genericDemo, catalogFixture, catalogIdentity } from "./slots.js";
+import { parseCorrectionRequest, parseIntakeRequest, parseMatchQuery, parseReviewRequest } from "./contract.js";
 
 function buildMockRecommend(shop, list, generic) {
   const config = industries.get(shop.category);
