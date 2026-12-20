@@ -40,6 +40,7 @@ function readJson(storage, key, fallback) {
 export function createStore(win = globalThis) {
   const local = win.localStorage;
   const session = win.sessionStorage;
+  const tokenKey = (tenant,user)=>PREFIX+".shopToken."+JSON.stringify([tenant,user]);
 
   return {
     getShopSession() {
@@ -71,11 +72,9 @@ export function createStore(win = globalThis) {
       safeRemove(local, `${PREFIX}.shopId`);
     },
     getSettings() {
-      return {
-        devUser: safeGet(local, `${PREFIX}.devUser`) || DEFAULT_DEV_USER,
-        tenant: safeGet(local, `${PREFIX}.tenant`) || DEFAULT_TENANT,
-        token: safeGet(session, `${PREFIX}.shopToken`) || "",
-      };
+      const devUser = safeGet(local, PREFIX+".devUser") || DEFAULT_DEV_USER;
+      const tenant = safeGet(local, PREFIX+".tenant") || DEFAULT_TENANT;
+      return {devUser,tenant,token:safeGet(session,tokenKey(tenant,devUser)) || ""};
     },
     saveSettings(settings) {
       if (settings.devUser !== undefined) {
@@ -85,8 +84,10 @@ export function createStore(win = globalThis) {
         safeSet(local, `${PREFIX}.tenant`, settings.tenant.trim() || DEFAULT_TENANT);
       }
       if (settings.token !== undefined) {
-        if (settings.token) safeSet(session, `${PREFIX}.shopToken`, settings.token.trim());
-        else safeRemove(session, `${PREFIX}.shopToken`);
+        const {tenant,devUser} = this.getSettings();
+        const key = tokenKey(tenant,devUser);
+        if (settings.token) safeSet(session,key,settings.token.trim());
+        else safeRemove(session,key);
       }
     },
     getDraft(shopKey) {

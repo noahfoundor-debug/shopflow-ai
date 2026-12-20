@@ -31,6 +31,8 @@ import { createStore } from "./store.js";
 
 const $ = (id) => document.getElementById(id);
 const store = createStore(window);
+const query = new URLSearchParams(window.location.search);
+const inspecting = query.has("review") || query.has("attempt");
 const isMockMode = new URLSearchParams(window.location.search).get("mock") === "1";
 const api = createApiClient(() => ({
   devUser: state.settings.devUser,
@@ -49,7 +51,7 @@ let previewTimer = 0;
 let disposeSynthetic = null;
 
 const state = {
-  settings: store.getSettings(),
+  settings: inspecting ? {} : store.getSettings(),
   shop: null,
   shopLoading: false,
   photos: [],
@@ -1033,7 +1035,7 @@ const updateCenter = mountCenter(api.batchRequest, () => {
     const match = state.recommendation?.matches.find(m=>m.key === key);
     const c = draft.confirmationByKey?.[key];
     const saved = draft.previewByKey?.[key];
-    return {store:state.shop.id,...c,key,item,identity:videoIdentity(match),
+    return {store:state.shop.id,...c,key,item,templateVersion:match?.templateVersion,identity:videoIdentity(match),
       bindings:draft.bindingsByKey?.[key],revisionAtRead:state.revisionByItem[item],exclusion:batchExclusion(match,draft.bindingsByKey?.[key]),original:saved?.preview?.videoUrl,assets:saved?.snapshot?.bindings?.map(b=>b.assetHash),valid:Boolean(match?.hasVideo && c && c.templateKey === key &&
       matchesSnapshot(saved,match,draft.bindingsByKey?.[key],item,c.revision) &&
       c.item === item && c.paramsHash === saved.snapshot.paramsHash &&
@@ -1207,7 +1209,7 @@ async function loadShop(id, { restoring = false } = {}) {
   } catch (error) {
     if (requestShop !== shopSeq) return;
     if (error?.status === 404) {
-      store.setShopSession(null);
+      if (store.getShopSession()?.owner === state.settings.devUser) store.setShopSession(null);
       state.shop = null;
       $("shopError").textContent = "未找到已保存的门店（404），请重新建档。";
       $("shopError").hidden = false;
@@ -1768,12 +1770,17 @@ function bindEvents() {
 
   $("settingsForm").addEventListener("submit", (event) => {
     event.preventDefault();
+    closeResult();
+    const changed = state.settings.devUser !== $("settingDevUser").value.trim() ||
+      state.settings.tenant !== $("settingTenant").value.trim();
+    const useSaved = changed && $("settingToken").value.trim() === state.settings.token;
     state.settings = {
       devUser: $("settingDevUser").value.trim() || "employee",
       tenant: $("settingTenant").value.trim() || "local",
       token: $("settingToken").value.trim(),
     };
-    store.saveSettings(state.settings);
+    store.saveSettings({...state.settings,token:useSaved ? undefined : state.settings.token});
+    if (useSaved) $("settingToken").value = state.settings.token = store.getSettings().token;
     $("settingsSaved").textContent = "已保存";
     setTimeout(() => { $("settingsSaved").textContent = ""; }, 2000);
     if (state.shop) loadShop(state.shop.id, { restoring: true });
@@ -1839,6 +1846,32 @@ function bindEvents() {
 }
 
 async function init() {
+  if (inspecting) {
+    document.querySelector("main").hidden = true;
+    document.querySelector("header").remove();
+    $("inspection").hidden = false;
+    $("inspection").append(panel);
+    const form = $("inspectionForm");
+    if (query.has("attempt")) $("locationInput").value = location.href;
+    const snapshot = ()=>JSON.stringify(["locationInput","reviewTenant","reviewUser"].map(id=>$(id).value));
+    form.oninput = form.onreset = ()=>{ closeResult(); $("reviewNotice").textContent = ""; };
+    form.onsubmit = event=>{
+      event.preventDefault();
+      closeResult();
+      $("reviewNotice").textContent = "";
+      try {
+        const link = new URL($("locationInput").value);
+        if (link.origin !== location.origin) throw Error("请使用本站审片链接");
+        const scope = {tenant:$("reviewTenant").value.trim(),store:link.searchParams.get("store")};
+        const attempt = link.searchParams.get("attempt");
+        const user = $("reviewUser").value.trim();
+        const original = snapshot();
+        const client = inspectionClient({...scope,attempt,devUser:user});
+        openResult({scope,user,client,valid:()=>snapshot()===original},{attempt});
+      } catch(e) { $("reviewNotice").textContent = e.message; }
+    };
+    return;
+  }
   const settings = state.settings;
   $("settingDevUser").value = settings.devUser;
   $("settingTenant").value = settings.tenant;
@@ -1922,10 +1955,13 @@ export function mountCenter(request, context) {
     if (busy || !ctx) return;
     const key = owner;
     const id = op === "restore" ? $("batchId").value.trim() : batch;
-    if (op === "restore") op = "status";
+    if (op === "restore") {
+      if (id !== batch) closeResult();
+      op = "status";
+    }
     const {items} = selection(ctx);
     const writing = op === "batch" || op === "retry";
-    const current = captureContext(()=>[owner,shopSeq,writing ? studioContext() : null,
+    const current = captureContext(()=>[owner,shopSeq,context()?.user,context()?.scope,writing ? studioContext() : null,
       writing ? context()?.rows : null]);
     let checking;
     if (op === "batch" ? !items.length : !id) {
@@ -1944,9 +1980,8 @@ export function mountCenter(request, context) {
           checking = entry;
           const {data} = await request(confirmationPath(ctx.scope.store,entry.item));
           if (!current()) return;
-          if (data?.valid && data.revision === entry.revision && !data.confirmation)
-            throw Error("服务端未返回确认串，无法核验，已阻止提交");
-          if (!matchesConfirmation(data,entry))
+          const row = ctx.rows.find(r=>r.item===entry.item);
+          if (!matchesConfirmation(data,entry,row))
             throw Object.assign(Error("确认已失效，请重新播放并确认"), {code:"STALE_CONFIRMATION"});
         }
         checking = null;
@@ -1986,7 +2021,10 @@ export function mountCenter(request, context) {
         if (active) await refreshRevision(active.key,active.item);
         return;
       }
-      if (key === owner && (e.status === 401 || e.code === "DENIED")) lines = [];
+      if (key === owner && (e.status === 401 || e.code === "DENIED")) {
+        closeResult();
+        lines = [];
+      }
       if (key === owner && ["REVOKED","STALE_CONFIRMATION"].includes(e.code))
         lines = lines.map(l=>e.code === "REVOKED" || !line || l === line ? {...l,reason:e.code} : l);
       if (key === owner) $("batchMessage").textContent = e.message+"，请手动刷新核实";
@@ -2003,7 +2041,7 @@ export function mountCenter(request, context) {
   return render;
 }
 
-import { batchExclusion, verifyArtifact, parseResult, localMedia, decision, deliveryGate } from "./api.js";
+import { signedAction, inspectionLink, inspectionClient, batchExclusion, verifyArtifact, parseResult, localMedia, decision, deliveryGate } from "./api.js";
 import { reviewFixture, sample } from "./mock.js";
 
 let activeResult;
@@ -2012,8 +2050,19 @@ panel.className = "panel f5";
 panel.hidden = true;
 $("center").after(panel);
 
+window.addEventListener("pagehide",closeResult);
+function clearMedia() {
+  panel.querySelectorAll("video").forEach(v=>{
+    v.pause();
+    v.removeAttribute("src");
+    v.load();
+    v.remove();
+  });
+  activeResult?.urls.splice(0).forEach(url=>URL.revokeObjectURL(url));
+}
+
 function closeResult() {
-  activeResult?.urls.forEach(url=>URL.revokeObjectURL(url));
+  if (activeResult) clearMedia();
   activeResult = null;
   panel.replaceChildren();
   panel.hidden = true;
@@ -2026,14 +2075,16 @@ const explanations = {
 };
 
 async function openResult(ctx,line,row,role="reviewer") {
+  if (ctx.valid && !ctx.valid()) return;
   closeResult();
   const {scope,mock,user} = ctx;
   const {attempt} = line;
   const view = activeResult = {urls:[],attempt};
-  const current = ()=>activeResult === view;
-  const request = mock ? reviewFixture(sessionStorage,scope,attempt,role) : api.batchRequest;
+  const client = ctx.client || api;
+  const current = ()=>activeResult === view && (!ctx.valid || ctx.valid());
+  const request = mock ? reviewFixture(sessionStorage,scope,attempt,role) : client.batchRequest;
   const owner = JSON.stringify(["batch",mock,user,scope]);
-  sessionStorage.setItem("F5:"+owner,attempt);
+  if (!ctx.client) sessionStorage.setItem("F5:"+owner,attempt);
   panel.hidden = false;
   panel.innerHTML = '<h2>成片复核与交付</h2><p role="status">正在核实门店与成片…</p>';
   const message = panel.querySelector("p");
@@ -2057,7 +2108,7 @@ async function openResult(ctx,line,row,role="reviewer") {
         if (!current()) return;
         message.textContent = explanations[e.code] || e.message;
         if (e.status) {
-          panel.querySelectorAll("video").forEach(v=>v.remove());
+          clearMedia();
           buttons.splice(1);
         }
       } finally { buttons.forEach(x=>x.disabled=false); }
@@ -2074,13 +2125,18 @@ async function openResult(ctx,line,row,role="reviewer") {
   panel.scrollIntoView({block:"start"});
   try {
     const path = "/api/shops/"+encodeURIComponent(scope.store)+"/attempts/"+encodeURIComponent(attempt)+"/result";
-    const read = async ()=>parseResult((await request(path)).data,attempt);
+    const read = async ()=>{
+      if (!current()) throw Error("已切换记录");
+      const response = await request(path);
+      if (!current()) throw Error("已切换记录");
+      return parseResult(response.data,attempt);
+    };
     const r = await read();
     if (!current()) return;
     const gate = deliveryGate(r);
-    const blocked = r.issues.find(code=>["REVOKED","STALE_CONFIRMATION","DENIED"].includes(code));
+    const blocked = r.issues.map(code=>code.toUpperCase()).find(code=>["REVOKED","STALE_CONFIRMATION","DENIED"].includes(code));
     const stale = row && (!row.valid || row.revision !== line.revision);
-    const allowed = !blocked && !stale && (!mock || role==="delivery");
+    const allowed = !ctx.client && !blocked && !stale && (!mock || role==="delivery");
     const labels = {passed:"通过",pending:"待审核",rejected:"驳回"};
     message.textContent = blocked ? explanations[blocked] : stale ? explanations.STALE_CONFIRMATION :
       !r.outputHash ? "暂无可用成片" : !gate.download ?
@@ -2091,6 +2147,10 @@ async function openResult(ctx,line,row,role="reviewer") {
     add("strong","自动检查（只读）"+labels[r.autoReview]+"　人工审核 "+labels[r.humanReview]);
     for (const issue of r.issues) add("p",explanations[issue] ||
       ({DEMO_CHECKS_PASSED:"测试样片 · 解码、黑帧检查通过",HUMAN_REJECTED:"人工驳回"})[issue] || issue);
+    if (!mock && !ctx.client) button("复制审片链接",async ()=>{
+      await navigator.clipboard.writeText(inspectionLink(location.href,scope.store,attempt));
+      if (current()) message.textContent = "审片链接已复制";
+    });
     const comparison = add("div","");
     comparison.className = "comparison";
     async function preview(title,path) {
@@ -2099,7 +2159,7 @@ async function openResult(ctx,line,row,role="reviewer") {
       const status = add("span","加载中…",box);
       try {
         if (!localMedia(path)) throw Error();
-        const blob = mock ? sample(path) : await api.fetchMediaBlob(path);
+        const blob = mock ? sample(path) : await client.fetchMediaBlob(path);
         if (!current() || !blob.size) throw Error();
         const video = add("video","",box);
         video.controls = true;
@@ -2125,7 +2185,7 @@ async function openResult(ctx,line,row,role="reviewer") {
       if (!current()) throw Error("已切换记录");
       return data;
     }
-    if (!blocked && !stale && gate.review) {
+    if (!blocked && !stale && gate.review && (mock || ctx.client && view.urls.length)) {
       const choice = add("select","");
       choice.setAttribute("aria-label","人工结论");
       choice.add(new Option("请选择人工结论",""));
@@ -2135,24 +2195,17 @@ async function openResult(ctx,line,row,role="reviewer") {
       reason.placeholder = "驳回原因（驳回必填）";
       button("提交审核",async ()=>{
         await post("review",decision(r,choice.value ? choice.value==="yes" : null,reason.value));
-        await reload();
+        if (current()) await reload();
       });
     } else if (!r.previewUrl) add("p","未获审片地址，当前身份无法预览或审核");
+    if (ctx.client) {
+      if (r.humanReview === "passed") message.textContent = "审核通过，请由店主办理交付";
+      return;
+    }
     add("h3","正式交付 · "+(r.deliveryId || "尚未交付"));
-    const deliver = async (format="issue")=>{
-      const latest = await read();
-      if (latest.outputHash !== r.outputHash || latest.deliveryId !== r.deliveryId ||
-          !(r.deliveryId ? deliveryGate(latest).download : deliveryGate(latest).deliver))
-        throw Error("成片或权限已变化，请重新查询");
-      const d = await post("deliver",{attempt},"application/json",format);
-      if (!d.ticket || d.outputHash !== r.outputHash || !(d.expiresMs>Date.now()))
-        throw Error("交付凭据过期或摘要不符");
-      return d;
-    };
-    button("正式交付",async ()=>{ await deliver(); await reload(); },allowed && gate.deliver);
+    button("正式交付",async ()=>{ await signedAction(read,post,r); if (current()) await reload(); },allowed && gate.deliver);
     for (const ext of ["mp4","json"]) button(ext==="mp4" ? "下载 MP4" : "下载 JSON 清单",async ()=>{
-      const {ticket} = await deliver(ext);
-      const blob = await post("download",{ticket},ext==="json" ? "application/json" : "video/mp4");
+      const blob = await signedAction(read,post,r,ext==="json" ? "application/json" : "video/mp4");
       const file = await verifyArtifact(blob,ext,r);
       if (!current()) return;
       const a = document.createElement("a");
@@ -2171,7 +2224,7 @@ async function openResult(ctx,line,row,role="reviewer") {
         const assetHash = target.value;
         if (!confirm("撤销已上传素材 "+assetHash+" 的授权？引用该素材的已确认条目将失效，排队和生成中的任务将被拦截，已交付链接将失效。确定继续？")) return;
         if (!(await post("revoke",{assetHash})).revoked) throw Error("未确认撤销");
-        await reload();
+        if (current()) await reload();
       },allowed && assets.length>0 && r.canDownload);
     }
     panel.scrollIntoView({block:"start"});
@@ -2179,7 +2232,7 @@ async function openResult(ctx,line,row,role="reviewer") {
 }
 
 init();
-if (isMockMode) {
+if (isMockMode && $("inspection").hidden) {
   const demo = document.createElement("button");
   demo.className = "btn";
   demo.textContent = "测试批次 · 复核样片";

@@ -318,10 +318,23 @@ export function matchesSnapshot(saved, match, bindings, item, revision) {
     preview.item === item && preview.revision === revision && revision > 0;
 }
 
-export function matchesConfirmation(status, entry) {
-  return status?.valid === true && status.item === entry.item &&
-    status.revision === entry.revision && (status.current_revision ?? status.revision) === entry.revision &&
-    !!entry.confirmation && status.confirmation === entry.confirmation;
+export function matchesConfirmation(status, entry, row) {
+  if (!entry.confirmation || status?.valid !== true || status.item !== entry.item ||
+      status.revision !== entry.revision || status.snapshot_changed ||
+      status.needs_reconfirm || status.invalidated_at != null ||
+      (status.current_revision ?? entry.revision) !== entry.revision) return false;
+  // GET exposes a record ID only. The original POST secret stays in the session.
+  if (!row) return status.confirmation === entry.confirmation;
+  return row.valid && row.confirmation === entry.confirmation &&
+    row.revision === entry.revision && row.item === entry.item &&
+    status.shop_id === row.store && status.status === "valid" &&
+    status.current_revision === entry.revision && status.snapshot_changed === false &&
+    status.template_version === row.templateVersion &&
+    status.current_template_version === row.templateVersion &&
+    (!status.paramsHash || status.paramsHash === row.paramsHash) &&
+    /^cfid_[a-f0-9]+$/.test(status.confirmation_id) &&
+    (!row.confirmationId || row.confirmationId === status.confirmation_id) &&
+    entry.confirmation.startsWith("cf_");
 }
 
 // A lost preview can advance the server before any confirmation exists.

@@ -887,3 +887,119 @@ test("确认返回冲突后回读新版本，旧确认失效，重播后可重�
   assert.equal(ui.state.confirmation.confirmation,"replacement");
   assert.equal(ui.state.confirmation.revision,9);
 });
+
+import {inspectionClient, inspectionLink, signedAction} from "../src/api.js";
+import {createStore} from "../src/store.js";
+
+test("独立审片只使用审核员身份和同一成片地址，不发店主令牌或 status",async()=>{
+  const link=inspectionLink("https://example.org/web/index.html?token=secret#owner","s","a");
+  assert.equal(link,"https://example.org/web/index.html?store=s&attempt=a");
+  const paths=[];
+  const client=inspectionClient({tenant:"t",devUser:"inspector",store:"s",attempt:"a",token:"secret"},
+    async(path,options)=>{
+      paths.push(path);
+      assert.equal(options.headers.get("X-Dev-User"),"inspector");
+      assert.equal(options.headers.has("X-Shop-Token"),false);
+      assert.equal(options.credentials,"omit");
+      assert.equal(options.redirect,"error");
+      return Response.json({});
+    });
+  const base="/api/shops/s/attempts/a";
+  await client.batchRequest(base+"/result",{headers:{"X-Shop-Token":"secret"}});
+  await client.fetchMediaBlob(base+"/preview/token");
+  await client.batchRequest("/v1/review",{method:"POST",body:{store:"s",attempt:"a"}});
+  for(const path of ["/v1/status","/v1/deliver","/v1/download",base+"2/result"])
+    assert.throws(()=>client.batchRequest(path));
+  for(const path of ["//other/x","https://other/x",base+"/preview/../x"])
+    assert.throws(()=>client.fetchMediaBlob(path));
+  assert.equal(paths.length,3);
+});
+
+test("切换身份保留批次索引，恢复店铺不覆盖身份，令牌按主体分隔",()=>{
+  function storage(){
+    const map=new Map();
+    return {getItem:k=>map.get(k),setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+  }
+  const localStorage=storage(),store=createStore({localStorage,sessionStorage:storage()});
+  store.saveSettings({tenant:"t",devUser:"owner",token:"private"});
+  store.setShopSession({shopId:"s",tenant:"t",owner:"owner"});
+  localStorage.setItem("batch-owner","b");
+  store.saveSettings({devUser:"inspector"});
+  assert.equal(store.getShopSession().owner,"owner");
+  assert.deepEqual(store.getSettings(),{tenant:"t",devUser:"inspector",token:""});
+  store.saveSettings({devUser:"owner"});
+  assert.equal(store.getSettings().token,"private");
+  assert.equal(localStorage.getItem("batch-owner"),"b");
+});
+
+const ready={attempt:"a",outputHash:"hash",deliveryId:"d",issues:[],canDownload:true,
+  autoReview:"passed",humanReview:"passed"};
+test("未完成签票重试复用键，过期续签和下一次下载换键",async()=>{
+  const keys=[];
+  const post=async(op,body,accept,key)=>{
+    if(op==="download") return body.ticket;
+    keys.push(key);
+    if(keys.length===1) throw {kind:"network"};
+    return {ticket:"valid",outputHash:"hash",expiresMs:Date.now()+(keys.length===2?-1:5000)};
+  };
+  for(let i=0;i<2;i++) assert.equal(await signedAction(async()=>ready,post,ready,"video/mp4"),"valid");
+  assert.equal(keys.length,4);
+  assert.equal(keys[0],keys[1]);
+  assert.equal(new Set(keys).size,3);
+});
+
+test("撤销禁止重签，持续过期最多续签一次",async()=>{
+  for(const code of ["revoked","REVOKED"]){
+    let calls=0;
+    await assert.rejects(signedAction(async()=>({...ready,issues:[code]}),()=>calls++,ready),/撤销/);
+    assert.equal(calls,0);
+    await assert.rejects(signedAction(async()=>ready,async()=>{calls++;throw {code,status:503}},ready));
+    assert.equal(calls,1);
+  }
+  let issued=0;
+  await assert.rejects(signedAction(async()=>ready,async op=>{
+    if(op==="download") throw {code:"EXPIRED"};
+    issued++;
+    return {ticket:"t",outputHash:"hash",expiresMs:Date.now()+5000};
+  },ready,"video/mp4"),/过期/);
+  assert.equal(issued,2);
+});
+
+test("真实双确认回读只含记录 ID，入批保留两份本地秘密凭证",async()=>{
+  const ui=await studio(),sent=[];
+  const rows=["a","b"].map(item=>({key:item,item,revision:2,store:"A",valid:true,
+    confirmation:"cf_"+item,templateVersion:item+"@1",paramsHash:"hash"}));
+  const status=r=>({valid:true,status:"valid",shop_id:"A",item:r.item,revision:2,current_revision:2,
+    template_version:r.templateVersion,current_template_version:r.templateVersion,
+    snapshot_changed:false,needs_reconfirm:false,confirmation_id:"cfid_"+r.item,invalidated_at:null});
+  const render=ui.mountCenter(async(path,options)=>{
+    if(path.startsWith("/api/")) return {data:status(rows.find(r=>path.endsWith("/"+r.item)))};
+    if(path==="/v1/batch") sent.push(options.body.items);
+    return {data:{batch:"b",lines:rows.map(r=>({...r,lineId:r.item,attempt:r.item,state:"failed",reason:"FAIL"}))}};
+  },()=>({scope:{tenant:"t",store:"A"},rows,user:"owner",mock:false}));
+  render();
+  await ui.nodes.submitBatch.onclick();
+  assert.deepEqual(sent,[rows.map(({item,confirmation,revision})=>({item,confirmation,revision}))]);
+  const row=rows[0],entry=sent[0][0];
+  for(const change of [{shop_id:"B"},{revision:3},{current_revision:3},{valid:false},
+    {snapshot_changed:true},{paramsHash:"other"},{current_template_version:"other"}])
+    assert.equal(matchesConfirmation({...status(row),...change},entry,row),false);
+  for(const confirmation of [null,"cfid_a"])
+    assert.equal(matchesConfirmation(status(row),{...entry,confirmation},{...row,confirmation}),false);
+  assert.equal(eligible([{...row,confirmation:null}],"A").items.length,0);
+});
+
+test("回读期间切换操作者，迟到的真实记录不得创建批次",async()=>{
+  const ui=await studio(),late=Promise.withResolvers(),paths=[];
+  const row={store:"A",item:"a",key:"a",revision:2,confirmation:"cf_a",valid:true,templateVersion:"a@1"};
+  let user="owner";
+  const render=ui.mountCenter(async path=>{paths.push(path);return late.promise},
+    ()=>({scope:{tenant:"t",store:"A"},rows:[row],user,mock:false}));
+  render();
+  const pending=ui.nodes.submitBatch.onclick();
+  user="inspector";
+  late.resolve({data:{shop_id:"A",item:"a",valid:true,status:"valid",revision:2,current_revision:2,
+    template_version:"a@1",current_template_version:"a@1",snapshot_changed:false,confirmation_id:"cfid_a"}});
+  await pending;
+  assert.deepEqual(paths,["/api/shops/A/confirmations/a"]);
+});
