@@ -1003,3 +1003,148 @@ test("回读期间切换操作者，迟到的真实记录不得创建批次",asy
   await pending;
   assert.deepEqual(paths,["/api/shops/A/confirmations/a"]);
 });
+
+import { categoriesFor, industryError } from "../src/slots.js";
+
+test("industry selection and legacy defaults",()=>{
+  assert.equal(toIndustry(), "火锅");
+  assert.equal(toIndustry("bathhouse"), "洗浴中心");
+  assert.match(readFileSync(new URL("../index.html",import.meta.url),"utf8"), /id="industryGroup"/);
+  assert.deepEqual(categoriesFor("bathhouse").map(c=>c.id), ["storefront","interior","lounge","amenity"]);
+  assert.ok(!categoriesFor().some(c=>c.id==="lounge"));
+});
+for (const [id,seconds,names] of [
+  ["tour",15,["storefront","interior","lounge"]],
+  ["relax",20,["storefront","interior","amenity","lounge"]]
+]) test("bathhouse "+id+" batch and industry boundaries",()=>{
+  const match={templateVersion:"bathhouse-"+id+"@1",durationMs:seconds*1000,aspectRatio:"9:16",
+    slots:names.map(slot=>({slot,required:true}))};
+  const bindings=names.map(slot=>({slot,assetHash:slot}));
+  assert.equal(batchExclusion(match,bindings,"bathhouse"),"");
+  assert.ok(batchExclusion(match,bindings.slice(1),"bathhouse"));
+  assert.ok(batchExclusion({...match,durationMs:100},bindings,"bathhouse"));
+  assert.ok(industryError(match,"hotpot"));
+  assert.ok(industryError({...match,templateVersion:"hotpot-classic@1"},"bathhouse"));
+  assert.ok(industryError({...match,templateVersion:match.templateVersion+"2"},"bathhouse"));
+  assert.ok(industryError({...match,slots:[...match.slots,{slot:"person"}]},"bathhouse"));
+});
+
+import {industries, shopIndustry, acceptsSlot, noTemplates} from "../src/slots.js";
+
+test("shop category drives recommendation industry and rejects conflicting aliases",()=>{
+  const old = parseShop({id:"old",name:"legacy"});
+  for (const alias of ["huoguo","火锅","hotpot"]) {
+    assert.equal(shopIndustry(old,alias),"hotpot");
+    assert.throws(()=>shopIndustry({category:"bathhouse"},alias),/不一致/);
+  }
+  assert.equal(shopIndustry({category:"bathhouse"}),"bathhouse");
+  assert.ok(acceptsSlot("hotpot","signboard"));
+  assert.ok(acceptsSlot("hotpot","logo"));
+  assert.ok(!acceptsSlot("bathhouse","logo"));
+  const match={templateVersion:"hotpot-classic@1",aspectRatio:"9:16",durationMs:15000,
+    slots:[{slot:"signboard",required:true,candidates:[]}]};
+  assert.ok(batchExclusion(match,[],"bathhouse"));
+  assert.ok(evaluateConfirmGate({template:match,category:"bathhouse"}).reasons.some(r=>r.includes("洗浴中心")));
+  const app=readFileSync(new URL("../src/app.js",import.meta.url),"utf8");
+  assert.match(app,/industry:shopIndustry\(state.shop\)/);
+});
+
+test("generic title and unsupported category have no fallback templates",()=>{
+  assert.match(readFileSync(new URL("../index.html",import.meta.url),"utf8"),/<h1>万象引流·本地生活短视频工作台<\/h1>/);
+  assert.equal(industries.get("bathhouse").batch.length,2);
+  assert.deepEqual(categoriesFor("future"),[]);
+  assert.equal(batchExclusion({},[],"future"),noTemplates);
+  assert.ok(evaluateConfirmGate({category:"future",template:{slots:[]}}).reasons.includes(noTemplates));
+});
+
+test("mock shop creation, missing photos and industry-specific recommendation",async()=>{
+  const api=createApiClient(()=>({mock:true,devUser:"employee",tenant:"local"}));
+  for (const category of ["bathhouse","hotpot"]) {
+    const {data:shop}=await api.createShop({name:"测试",category});
+    assert.equal((await api.getShop(shop.id)).data.category,category);
+    const {data:rec}=await api.getShopRecommendations(shop.id);
+    assert.ok(rec.matches.every(m=>m.templateVersion.startsWith(category+"-")));
+    assert.equal((await api.getShopPreview(shop.id)).data.confirmable,false);
+    assert.ok(rec.matches.every(m=>m.missingSlots.length));
+  }
+});
+
+import {catalogFixture, configureCatalog, resolveShop, shopTypes, industryFields} from "../src/slots.js";
+
+test("45 groups and 782 stable tags: authenticated catalog, search, create and reload",async()=>{
+  const api=createApiClient(()=>({mock:true,devUser:"employee",tenant:"local"}));
+  const {data}=await api.getCatalog();
+  configureCatalog(data);
+  assert.equal(data.catalog.length,45);
+  assert.equal(industries.size,782);
+  assert.equal(shopTypes("","hot_pot")[0][0],"hotpot");
+  for (const [category,c] of industries) {
+    assert.ok(shopTypes(c.group,c.tag).some(([key])=>key===category));
+    const {data:created}=await api.createShop({name:c.tag,category,identity:true});
+    const {data:read}=await api.getShop(created.id);
+    assert.equal(read.category,category);
+    assert.equal(read.tagId,data.identity.tags[c.tag].id);
+    assert.equal(read.groupId,data.identity.groups[c.group].id);
+    assert.equal(read.catalogVersion,1);
+    if (!c.categories.some(s=>s.id==="pot")) assert.doesNotMatch(c.hint+c.selling,/锅底/);
+  }
+});
+
+test("identity legacy, renamed alias, inactive tag and inconsistent group",()=>{
+  assert.equal(resolveShop({category:"bathhouse"}).tagId,catalogFixture.identity.legacy.bathhouse);
+  const fixture=structuredClone(catalogFixture);
+  fixture.identity.tags["影院"].aliases.push("影院别名");
+  fixture.identity.tags["酒店"].active=false;
+  try {
+    configureCatalog(fixture);
+    assert.equal(shopTypes("","影院别名")[0][1].tag,"影院");
+    assert.ok(!shopTypes("","酒店").some(([id])=>id==="hotel"));
+    assert.throws(()=>industryFields("hotel"));
+    fixture.identity.tags["影院"].groupId="bad";
+    assert.throws(()=>configureCatalog(fixture));
+  } finally { configureCatalog(catalogFixture); }
+});
+
+test("template gap allows upload, explicit demo and correction without deleting library",async()=>{
+  const api=createApiClient(()=>({mock:true,devUser:"employee",tenant:"local"}));
+  const category=catalogFixture.identity.tags["博物馆"].id;
+  const {data:shop}=await api.createShop({name:"样例馆",category,identity:true});
+  assert.equal((await api.getShopRecommendations(shop.id)).data.matches.length,0);
+  await api.uploadShopPhoto({shopId:shop.id,slot:"general",file:new File(["fixture"],"demo.png",{type:"image/png"})});
+  const {data}=await api.getShopRecommendations(shop.id,{generic:true});
+  assert.equal(data.matches[0].slots[0].available,true);
+  assert.ok(industryError({...data.matches[0],authorized:false},category));
+  assert.ok(industryError({...data.matches[0],referenceOnly:true},category));
+  await api.correctMockShop(shop.id,"bathhouse");
+  assert.equal((await api.listShopPhotos(shop.id)).data.photos.length,1);
+  assert.equal((await api.getShopRecommendations(shop.id)).data.photos.length,0);
+});
+
+test("same group does not confer template rights, slots and five second timing are required",async()=>{
+  const api=createApiClient(()=>({mock:true,devUser:"employee",tenant:"local"}));
+  for (const category of ["bbq","chinese_restaurant","cafe_drinks","ktv","billiards","board_games"]) {
+    const {data:shop}=await api.createShop({name:category,category,identity:true});
+    const {data:{matches:[m]}}=await api.getShopRecommendations(shop.id);
+    assert.equal(m.durationMs,15000);
+    assert.equal(industryError(m,category),"");
+    assert.ok(industryError(m,category==="bbq" ? "chinese_restaurant" : "bbq"));
+    assert.ok(industryError({...m,durationMs:20000},category));
+    m.slots[0].endMs=100;
+    assert.ok(industryError(m,category));
+  }
+});
+
+test("catalog sends both development headers and milk tea keeps its own identity",async()=>{
+  const client=createApiClient(()=>({tenant:"local",devUser:"staff"}),async(path,init)=>{
+    assert.equal(path,"/api/industry-catalog");
+    assert.equal(init.headers.get("X-Dev-User"),"staff");
+    assert.equal(init.headers.get("X-Dev-Tenant"),"local");
+    return Response.json(catalogFixture);
+  });
+  const {data}=await client.getCatalog();
+  assert.throws(()=>configureCatalog({...data,platform:{}}));
+  assert.throws(()=>configureCatalog({...data,catalogVersion:2}));
+  assert.equal(data.identity.tags["奶茶店"].id,"t_199eec74851643639037f9e60a27f917");
+  assert.notEqual(data.identity.tags["奶茶店"].id,data.identity.legacy.cafe_drinks);
+  assert.throws(()=>resolveShop({category:"cafe_drinks",tagId:data.identity.tags["奶茶店"].id}));
+});

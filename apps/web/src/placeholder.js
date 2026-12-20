@@ -7,7 +7,7 @@ function escapeXml(value) {
 }
 
 export function syntheticCoverDataUrl(match) {
-  const title = escapeXml(match?.title || match?.originalId || "火锅模板");
+  const title = escapeXml(match?.title || match?.originalId || "门店模板");
   const version = escapeXml(match?.templateVersion || "v1");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
   <defs>

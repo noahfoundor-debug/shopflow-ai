@@ -3,16 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>ShopFlow 员工工作台 · 火锅店建档与选模板</title>
+    <title>万象引流·本地生活短视频工作台</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <header class="topbar">
       <div class="brand">
-        <span class="brand-mark" aria-hidden="true">锅</span>
+        <span class="brand-mark" aria-hidden="true">店</span>
         <div>
-          <h1>ShopFlow 员工工作台</h1>
-          <p>火锅店建档 · 照片校验 · 模板推荐 · 原片确认</p>
+          <h1>万象引流·本地生活短视频工作台</h1>
+          <p>门店建档 · 照片校验 · 模板推荐 · 原片确认</p>
         </div>
       </div>
       <div class="topbar-meta">
@@ -55,7 +55,7 @@
 
     <section id="inspection" class="container" hidden>
       <h1>独立审片</h1>
-      <p>本地试用，未接入生产登录。请使用本店授权的审核员身份，权限由服务端核验。</p>
+      <p>请核对门店、行业及素材授权，洗浴空景不得含顾客、私密空间或个人信息。双审通过后由店主交付下载。本地试用，未接入生产登录。请使用本店授权的审核员身份，权限由服务端核验。</p>
       <form class="panel f5" id="inspectionForm" autocomplete="off">
         <label>审片链接 <input id="locationInput" type="text" required placeholder="粘贴店主复制的审片链接"></label>
         <label>租户 <input id="reviewTenant" value="local" required></label>
@@ -75,10 +75,11 @@
       <section id="shopSection" class="card" aria-labelledby="shopHeading">
         <div class="section-head">
           <div>
-            <h2 id="shopHeading">1. 火锅店建档</h2>
+            <h2 id="shopHeading">1. 门店建档</h2>
             <p class="muted">创建门店档案后，刷新页面会通过 GET /api/shops/{id} 自动回读恢复。</p>
           </div>
           <div id="shopActions" class="row-actions" hidden>
+            <button id="correctCategory" type="button" class="btn btn-small">纠正行业</button>
             <button id="reloadShopButton" type="button" class="btn btn-small">重新回读</button>
             <button id="resetShopButton" type="button" class="btn btn-small btn-ghost">切换 / 重新建档</button>
           </div>
@@ -86,13 +87,19 @@
         <form id="shopForm" class="shop-form">
           <label class="field-grow">
             店名 <span class="required">*</span>
-            <input id="shopName" name="name" required maxlength="100" placeholder="例如：江城老火锅（滨江店）" autocomplete="organization" />
+            <input id="shopName" name="name" required maxlength="100" placeholder="输入店名" autocomplete="organization" />
           </label>
           <label>
-            经营品类
-            <select id="shopCategory" name="category">
-              <option value="hotpot" selected>火锅（hotpot）</option>
-            </select>
+            搜索行业
+            <input id="industrySearch" type="search" placeholder="输入行业组或标签" autocomplete="off" />
+          </label>
+          <label>
+            行业组
+            <select id="industryGroup"></select>
+          </label>
+          <label>
+            行业标签（可手动纠正）
+            <select id="shopCategory" name="category" required></select>
           </label>
           <button id="shopSubmit" type="submit" class="btn btn-primary">创建门店档案</button>
         </form>
@@ -104,7 +111,7 @@
         <div class="section-head">
           <div>
             <h2 id="uploadHeading">2. 照片分类上传与校验</h2>
-            <p class="muted">按模板槽位上传照片（pot / dish / storefront / menu 等），无需上传视频。支持 JPEG / PNG / WebP，单张不超过 20MiB、不超过 4000 万像素。</p>
+            <p class="muted"><span id="slotHint">按模板槽位上传照片</span>，无需上传视频。支持 JPEG / PNG / WebP，单张不超过 20MiB、不超过 4000 万像素。</p>
           </div>
         </div>
         <div class="upload-layout">
@@ -120,13 +127,14 @@
             <div id="filePrecheck" class="precheck muted">尚未选择文件。</div>
             <label class="checkbox-row">
               <input id="rightsConfirm" type="checkbox" />
-              <span>确认本店拥有该照片商用授权；若含人物，已取得出镜同意。</span>
+              <span id="rightsText">确认本店拥有该照片商用授权；若含人物，已取得出镜同意。</span>
             </label>
             <button id="uploadSubmit" type="submit" class="btn btn-primary" disabled>上传到本店素材库</button>
             <p id="uploadError" class="form-error" role="alert" hidden></p>
           </form>
           <div>
             <h3 class="list-title">已上传素材 <span id="photoCount" class="muted">(0)</span></h3>
+            <p id="libraryNote" class="muted"></p>
             <div id="photoList" class="photo-list"></div>
           </div>
         </div>
@@ -136,12 +144,13 @@
         <div class="section-head">
           <div>
             <h2 id="recommendHeading">3. 模板推荐</h2>
-            <p class="muted">基于已上传照片匹配火锅行业模板；原片由模板提供，缺项会逐项标明原因。</p>
+            <p class="muted"><span id="sellingHint">基于已上传照片匹配行业模板</span>；原片由模板提供，缺项会逐项标明原因。</p>
           </div>
           <button id="recommendRefresh" type="button" class="btn btn-small" disabled>重新推荐</button>
         </div>
         <div id="recommendStatus" class="status-box muted">请先完成建档，服务端将按已传照片计算模板匹配与缺项。</div>
         <ul id="recommendHints" class="reason-list is-optional"></ul>
+        <button id="genericDemo" type="button" class="btn" hidden>选择已授权通用模板（模拟/测试占位）</button>
         <div id="templateGrid" class="template-grid"></div>
       </section>
 
@@ -181,7 +190,7 @@
               </div>
             </div>
             <div id="originalPhotosWrap" class="original-photos-wrap" hidden>
-              <h3>原片引用的本店真实照片</h3>
+              <h3>原片引用的本店照片</h3>
               <div id="originalPhotos" class="original-photos"></div>
             </div>
 
@@ -202,6 +211,7 @@
               <ul id="gateReasons" class="gate-reasons"></ul>
               <button id="confirmButton" type="button" class="btn btn-primary btn-block" disabled>确认模板</button>
               <p class="muted small">本阶段仅确认模板与槽位绑定，不会启动视频生成或产生生成费用；has_video=false 时禁止确认。</p>
+              <button id="demoBatch" type="button" class="btn" hidden>模拟确认并入批 · 打开独立审片</button>
               <div id="confirmResult" class="alert alert-success" role="status" hidden></div>
             </div>
           </div>
@@ -209,6 +219,7 @@
       </section>
       <section id="center" class="panel" hidden>
         <h2>批量提交与进度中心</h2>
+        <p class="muted" id="reviewHint"></p>
         <p id="candidates"></p>
         <button class="btn btn-primary" id="submitBatch" type="button">批量提交</button>
         <span class="muted">新店尚未获得商用授权，需另行授权。时长与费用待核，请人工核对预算。仅限本地测试。</span>
