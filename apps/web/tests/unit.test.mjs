@@ -704,3 +704,186 @@ test("F5 两种取件分别核对 MIME、清单身份与文件摘要",async ()=>
   for (const change of [{extra:1},{issues:[{}]},{deliveryId:null},{humanReview:"pending"}])
     assert.throws(()=>parseResult({...r,...change},"a"));
 });
+
+import { matchesConfirmation, matchesSnapshot, recoverRevision } from "../src/slots.js";
+
+const classic = {originalId:"hotpot-classic",originalVersion:1,sourceHash:"a".repeat(64),
+  templateVersion:"hotpot-classic@1",key:"classic",hasVideo:true,durationMs:15000,
+  aspectRatio:"9:16",videoUrl:"/original",slots:[{slot:"pot",available:true,required:true,
+    candidates:["b".repeat(64)]}]};
+const vector = ["pot","dish","storefront"].map((slot,i)=>({slot,assetHash:"bcd"[i].repeat(64),
+  crop:i ? "0,0,1,1" : "0.100000,0.200000,0.500000,0.400000"}));
+
+test("公开三槽向量不变，缺省和空白裁剪统一为全幅",()=>{
+  assert.equal(computeParamsHash(buildParams(classic,vector)),
+    "5eb0f830965d5940c5c72a95dc5ebc13e6f517c727e3f2e37273915547a307b9");
+  for (const crop of [undefined,null,"","  "," 0,0,1,1 "]) {
+    const params = buildParams(classic,[{...vector[0],crop}]);
+    assert.equal(params.bindings[0].crop,"0,0,1,1");
+    assert.equal(computeParamsHash({...params,bindings:[{...vector[0],crop}]}),
+      sha256Text(canonicalJson(params)));
+  }
+});
+
+// Run the page handlers with isolated storage and controlled network promises.
+// No test exports or diagnostic switches are shipped in the browser module.
+let instance = 0;
+async function studio() {
+  const url = new URL("../src/app.js",import.meta.url);
+  const page = readFileSync(url,"utf8").split("\ninit();")[0]
+    .replaceAll('from "./','from "' + new URL(".",url).href);
+  const harness = `
+    const storage = ()=>{const m=new Map();return {getItem:k=>m.get(k),setItem:(k,v)=>m.set(k,v)}};
+    const window = {location:{search:""},addEventListener(){},localStorage:storage(),sessionStorage:storage()};
+    const nodes = {};
+    const element = ()=>({after(){},replaceChildren(){},append(){},dataset:{},ended:true});
+    const document = {getElementById:id=>nodes[id]??=element(),createElement:element};
+    const localStorage=window.localStorage,sessionStorage=window.sessionStorage;
+  ` + page + `
+    renderStudio=renderAll=renderRecommendations=setupVideo=announce=()=>{};
+    syncPlayedRanges=()=>{};
+    showAlert=(_,err)=>{if(err) throw err};
+    export {state,api,store,shopKey,loadPreview,updateCrop,bindSlot,requestPlayback,
+      handleConfirm,restoreSelectedTemplate,invalidateStudio,updateCenter,nodes};
+  `;
+  const ui = await import("data:text/javascript;base64,"+Buffer.from(harness).toString("base64")+"#"+ ++instance);
+  Object.assign(ui.state,{shop:{tenant:"t",id:"A"},selectedKey:"classic",itemByKey:{classic:"i"},
+    recommendation:{matches:[{...classic}]},bindings:[{...vector[0]}]});
+  ui.api.preview=async body=>previewReply(body.expectedRevision+1);
+  ui.api.playback=async()=>({data:{playbackEvent:"event"}});
+  ui.api.confirm=async()=>({data:{confirmation:"new"}});
+  return ui;
+}
+function previewReply(revision) {
+  return {data:{item:"i",revision,source:"v1",hasVideo:true,sessionId:"s"+revision,confirmable:true,
+    videoUrl:"/original",missingSlots:[]}};
+}
+async function play(ui) {
+  ui.state.playedRanges=[[0,15000]];
+  await ui.requestPlayback();
+  assert.equal(ui.state.playback?.playbackEvent,"event");
+}
+
+test("防抖期间改裁剪立即丢弃旧预览，乱序回包不能覆盖新版",async()=>{
+  const ui=await studio();
+  const old=Promise.withResolvers();
+  ui.api.preview=()=>old.promise;
+  const first=ui.loadPreview();
+  ui.updateCrop("pot","  ");
+  old.resolve(previewReply(1));
+  await first;
+  assert.equal(ui.state.previewDirty,true);
+  assert.equal(ui.state.preview,null);
+  const second=Promise.withResolvers();
+  ui.api.preview=()=>second.promise;
+  const pending=ui.loadPreview();
+  let sent;
+  ui.api.preview=async body=>{sent=body;return previewReply(3)};
+  await ui.loadPreview();
+  second.resolve(previewReply(2));
+  await pending;
+  assert.equal(ui.state.preview.revision,3);
+  assert.equal(sent.bindings[0].crop,"0,0,1,1");
+  assert.equal(sent.paramsHash,computeParamsHash(buildParams(classic,sent.bindings)));
+});
+
+test("换图和身份切换丢弃迟到播放、确认及旧草稿",async()=>{
+  const ui=await studio();
+  await ui.loadPreview();
+  const old=Promise.withResolvers();
+  ui.api.playback=()=>old.promise;
+  ui.state.playedRanges=[[0,15000]];
+  const pending=ui.requestPlayback();
+  ui.bindSlot("pot","e".repeat(64));
+  old.resolve({data:{playbackEvent:"old"}});
+  await pending;
+  assert.equal(ui.state.playback,null);
+  assert.equal(ui.store.getDraft(ui.shopKey()).previewByKey.classic,null);
+  ui.invalidateStudio();
+  const other=await studio();
+  await other.loadPreview();
+  await play(other);
+  const late=Promise.withResolvers();
+  other.api.confirm=()=>late.promise;
+  const before=other.shopKey(), confirming=other.handleConfirm();
+  other.state.settings.token="another";
+  late.resolve({data:{confirmation:"old"}});
+  await confirming;
+  assert.equal(other.state.confirmation,null);
+  assert.notEqual(before,other.shopKey());
+  assert.deepEqual(other.store.getDraft(other.shopKey()),{});
+  assert.equal(other.store.getDraft(before).confirmationByKey.classic,null);
+});
+
+test("丢失预览后按最新版本恢复、播放确认、刷新复用，改图不可入批",async()=>{
+  const ui=await studio();
+  const revisions=[];
+  ui.api.preview=async body=>{
+    revisions.push(body.expectedRevision);
+    if (!body.expectedRevision) throw Object.assign(Error("conflict"),{status:409});
+    return previewReply(5);
+  };
+  ui.api.batchRequest=async()=>({data:{item:"i",current_revision:4,revision:2,valid:false}});
+  await ui.loadPreview();
+  assert.deepEqual(revisions,[0,4]);
+  await play(ui);
+  await ui.handleConfirm();
+  assert.equal(ui.state.confirmation?.confirmation,"new");
+  ui.restoreSelectedTemplate("classic",{forcePreview:true});
+  assert.equal(ui.state.confirmation?.revision,5);
+  ui.updateCenter();
+  assert.equal(ui.nodes.submitBatch.disabled,false);
+  const saved=ui.store.getDraft(ui.shopKey()).previewByKey.classic;
+  for (const change of [{sourceHash:"changed"},{originalVersion:2},{templateVersion:"other"}])
+    assert.equal(matchesSnapshot(saved,{...classic,...change},ui.state.bindings,"i",5),false);
+  ui.bindSlot("pot","f".repeat(64));
+  ui.updateCenter();
+  assert.equal(ui.nodes.submitBatch.disabled,true);
+  ui.invalidateStudio();
+});
+
+test("未确认条目 404 换新条目，核验版本及确认串，拒绝以 ID 代替",async()=>{
+  assert.deepEqual(await recoverRevision(async()=>{throw {status:404}},"i",()=>"fresh"),
+    {item:"fresh",revision:0});
+  const entry={item:"i",revision:5,confirmation:"new"};
+  assert.ok(matchesConfirmation({...entry,valid:true},entry));
+  for (const change of [{revision:6},{current_revision:6},{confirmation:"old"},
+    {confirmation:undefined,confirmation_id:"new"}])
+    assert.equal(matchesConfirmation({...entry,valid:true,...change},entry),false);
+});
+
+test("入批回读期间修改裁剪，迟到有效确认也不能发送批次",async()=>{
+  const ui=await studio();
+  await ui.loadPreview();
+  await play(ui);
+  await ui.handleConfirm();
+  const late=Promise.withResolvers(), paths=[];
+  const row={store:"A",item:"i",revision:1,confirmation:"new",key:"classic",valid:true};
+  const render=ui.mountCenter(async path=>{paths.push(path);return late.promise},
+    ()=>({scope:{tenant:"t",store:"A"},rows:[row],user:"demo",mock:false}));
+  render();
+  const submitting=ui.nodes.submitBatch.onclick();
+  ui.updateCrop("pot","0,0,1,1");
+  late.resolve({data:{...row,valid:true}});
+  await submitting;
+  assert.deepEqual(paths,["/api/shops/A/confirmations/i"]);
+  assert.equal(ui.state.confirmation,null);
+  ui.invalidateStudio();
+});
+
+test("确认返回冲突后回读新版本，旧确认失效，重播后可重新确认",async()=>{
+  const ui=await studio();
+  await ui.loadPreview();
+  await play(ui);
+  ui.api.confirm=async()=>{throw Object.assign(Error("stale"),{status:409,code:"STALE_CONFIRMATION"})};
+  ui.api.batchRequest=async()=>({data:{item:"i",current_revision:8}});
+  await ui.handleConfirm();
+  assert.equal(ui.state.preview.revision,9);
+  assert.equal(ui.state.confirmation,null);
+  assert.equal(ui.state.playback,null);
+  await play(ui);
+  ui.api.confirm=async()=>({data:{confirmation:"replacement"}});
+  await ui.handleConfirm();
+  assert.equal(ui.state.confirmation.confirmation,"replacement");
+  assert.equal(ui.state.confirmation.revision,9);
+});

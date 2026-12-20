@@ -13,7 +13,8 @@ import {
   videoIdentity,
 } from "./playback.js";
 import { mountSyntheticVideoPlaceholder, syntheticCoverDataUrl } from "./placeholder.js";
-import { canonicalJson, computeParamsHash, sha256Bytes } from "./sha256.js";
+import { captureContext, matchesSnapshot, matchesConfirmation, recoverRevision } from "./slots.js";
+import { normalizeCrop, sha256Text, canonicalJson, computeParamsHash, sha256Bytes } from "./sha256.js";
 import {
   PHOTO_CATEGORIES,
   buildParams,
@@ -43,6 +44,7 @@ const thumbnailPromises = new Map();
 let pendingFile = null;
 let recommendSeq = 0;
 let previewSeq = 0;
+let shopSeq = 0;
 let previewTimer = 0;
 let disposeSynthetic = null;
 
@@ -80,7 +82,53 @@ function currentMatch() {
 }
 
 function shopKey(shop = state.shop) {
-  return shop ? `${shop.tenant}:${shop.id}` : "";
+  return shop ? JSON.stringify([isMockMode,shop.tenant,shop.id,sha256Text(canonicalJson(state.settings))]) : "";
+}
+
+function invalidateStudio() {
+  ++previewSeq;
+  clearTimeout(previewTimer);
+  state.previewLoading = state.playbackLoading = state.confirming = false;
+  state.previewDirty = true;
+  state.preview = state.previewSnapshot = state.confirmation = null;
+  resetPlayedTracking();
+}
+
+function studioContext() {
+  const match = currentMatch();
+  const item = state.itemByKey[state.selectedKey];
+  const params = match && buildParams(match,state.bindings);
+  return {seq:previewSeq,shop:shopKey(),item,key:state.selectedKey,
+    revision:state.revisionByItem[item] || 0, identity:videoIdentity(match),
+    params,hash:params && computeParamsHash(params),snapshot:state.previewSnapshot,
+    session:state.preview?.sessionId,previewRevision:state.preview?.revision};
+}
+
+function confirmationPath(store,item) {
+  return "/api/shops/"+encodeURIComponent(store)+"/confirmations/"+encodeURIComponent(item);
+}
+
+async function refreshRevision(key, item, retry=true) {
+  if (state.itemByKey[key] !== item) return;
+  const active = key === state.selectedKey;
+  if (active) invalidateStudio();
+  const draft = store.getDraft(shopKey());
+  for (const map of ["previewByKey","confirmationByKey"]) if (draft[map]) delete draft[map][key];
+  store.saveDraft(shopKey(),draft);
+  renderAll();
+  const current = captureContext(()=>[studioContext(),state.itemByKey[key],state.revisionByItem[item]]);
+  try {
+    const latest = await recoverRevision(()=>api.batchRequest(confirmationPath(state.shop.id,item)),
+      item,()=>newIdempotencyKey("item"));
+    if (!current()) return;
+    state.itemByKey[key] = latest.item;
+    state.revisionByItem[latest.item] = latest.revision;
+    persistDraft();
+    if (active && retry) await loadPreview(false);
+    else renderAll();
+  } catch (error) {
+    if (current()) showAlert("studio",error,()=>current() && refreshRevision(key,item));
+  }
 }
 
 function makeItemId(shopId, templateId) {
@@ -985,13 +1033,15 @@ const updateCenter = mountCenter(api.batchRequest, () => {
     const match = state.recommendation?.matches.find(m=>m.key === key);
     const c = draft.confirmationByKey?.[key];
     const saved = draft.previewByKey?.[key];
-    return {store:state.shop.id,...c,key,item,exclusion:batchExclusion(match,draft.bindingsByKey?.[key]),original:saved?.preview?.videoUrl,assets:saved?.snapshot?.bindings?.map(b=>b.assetHash),valid:Boolean(match?.hasVideo && c && c.templateKey === key &&
-      saved?.preview?.item === item && saved.preview.revision === c.revision &&
+    return {store:state.shop.id,...c,key,item,identity:videoIdentity(match),
+      bindings:draft.bindingsByKey?.[key],revisionAtRead:state.revisionByItem[item],exclusion:batchExclusion(match,draft.bindingsByKey?.[key]),original:saved?.preview?.videoUrl,assets:saved?.snapshot?.bindings?.map(b=>b.assetHash),valid:Boolean(match?.hasVideo && c && c.templateKey === key &&
+      matchesSnapshot(saved,match,draft.bindingsByKey?.[key],item,c.revision) &&
+      c.item === item && c.paramsHash === saved.snapshot.paramsHash &&
       state.revisionByItem[item] === c.revision && draft.videoIdentityByKey?.[key] === videoIdentity(match) &&
       canonicalJson(saved.snapshot?.bindings) === canonicalJson(draft.bindingsByKey[key]) &&
       (key !== state.selectedKey || (!state.previewDirty && state.confirmation?.confirmation === c.confirmation)))};
   });
-  return {scope:{tenant:state.shop.tenant,store:state.shop.id},rows,user:state.settings.devUser,mock:isMockMode};
+  return {scope:{tenant:state.shop.tenant,store:state.shop.id},rows,user:shopKey(),mock:isMockMode};
 });
 
 function renderAll() {
@@ -1009,6 +1059,10 @@ function persistDraft() {
   const key = shopKey();
   if (!key) return;
   const previous = store.getDraft(key);
+  const match = currentMatch();
+  const item = state.itemByKey[state.selectedKey];
+  const valid = !state.previewDirty && matchesSnapshot({preview:state.preview,snapshot:state.previewSnapshot},
+    match,state.bindings,item,state.revisionByItem[item]);
   store.saveDraft(key, {
     selectedKey: state.selectedKey,
     bindings: state.bindings,
@@ -1018,13 +1072,11 @@ function persistDraft() {
     },
     previewByKey: {
       ...(previous.previewByKey || {}),
-      ...(state.selectedKey && state.preview && state.previewSnapshot
-        ? { [state.selectedKey]: { preview: state.preview, snapshot: state.previewSnapshot } }
-        : {}),
+      ...(state.selectedKey ? { [state.selectedKey]: valid ? {preview:state.preview,snapshot:state.previewSnapshot} : null } : {}),
     },
     confirmationByKey: {
       ...(previous.confirmationByKey || {}),
-      ...(state.selectedKey ? { [state.selectedKey]: state.confirmation } : {}),
+      ...(state.selectedKey ? { [state.selectedKey]: valid && state.confirmation?.paramsHash === state.previewSnapshot.paramsHash ? state.confirmation : null } : {}),
     },
     videoIdentityByKey: {
       ...(previous.videoIdentityByKey || {}),
@@ -1036,6 +1088,10 @@ function persistDraft() {
 }
 
 function resetWorkspace() {
+  ++shopSeq;
+  ++recommendSeq;
+  invalidateStudio();
+  state.shopLoading = state.recommendLoading = false;
   stopSynthetic();
   releaseObjectUrls();
   state.photos = [];
@@ -1093,9 +1149,20 @@ async function refreshShopData({ refreshPreview = false } = {}) {
       }
     }
     state.recommendation = recResult.value.data;
+    const draft = store.getDraft(shopKey());
+    for (const [key,item] of Object.entries(state.itemByKey)) {
+      const match = state.recommendation.matches.find(m=>m.key===key);
+      if (!matchesSnapshot(draft.previewByKey?.[key],match,draft.bindingsByKey?.[key],
+          item,state.revisionByItem[item])) {
+        if (draft.previewByKey) delete draft.previewByKey[key];
+        if (draft.confirmationByKey) delete draft.confirmationByKey[key];
+      }
+    }
+    store.saveDraft(shopKey(),draft);
     state.recommendWarnings = recResult.value.data.warnings;
     const match = currentMatch();
     if (!match && state.selectedKey) {
+      invalidateStudio();
       state.selectedKey = "";
       state.preview = null;
       state.previewSnapshot = null;
@@ -1112,15 +1179,18 @@ async function refreshShopData({ refreshPreview = false } = {}) {
 }
 
 async function loadShop(id, { restoring = false } = {}) {
+  resetWorkspace();
+  state.shop = null;
+  const requestShop = shopSeq;
   state.shopLoading = true;
+  renderAll();
   showAlert("global", null);
   $("shopError").hidden = true;
   renderShop();
   try {
     const { data } = await api.getShop(id);
-    state.shop = data;
+    if (requestShop !== shopSeq) return;
     store.setShopSession({ shopId: data.id, tenant: data.tenant, owner: data.owner || state.settings.devUser });
-    resetWorkspace();
     state.shop = data;
     const draft = store.getDraft(shopKey(data));
     state.itemByKey = draft.itemByKey || {};
@@ -1135,6 +1205,7 @@ async function loadShop(id, { restoring = false } = {}) {
     renderAll();
     await refreshShopData({ refreshPreview: restoring });
   } catch (error) {
+    if (requestShop !== shopSeq) return;
     if (error?.status === 404) {
       store.setShopSession(null);
       state.shop = null;
@@ -1149,6 +1220,7 @@ async function loadShop(id, { restoring = false } = {}) {
     }
     renderAll();
   } finally {
+    if (requestShop !== shopSeq) return;
     state.shopLoading = false;
     renderShop();
   }
@@ -1163,24 +1235,29 @@ async function handleCreateShop(event) {
     return;
   }
   $("shopError").hidden = true;
+  resetWorkspace();
+  state.shop = null;
+  const requestShop = shopSeq;
   state.shopLoading = true;
+  renderAll();
   renderShop();
   try {
     const { data, status } = await api.createShop({ name, category: DEFAULT_SHOP_CATEGORY });
-    state.shop = data;
+    if (requestShop !== shopSeq) return;
     store.setShopSession({ shopId: data.id, tenant: data.tenant, owner: data.owner || state.settings.devUser });
-    resetWorkspace();
     state.shop = data;
     renderAll();
     announce(`门店 ${data.name} 创建成功（HTTP ${status}）`);
     await refreshShopData();
     $("photoFile").focus();
   } catch (error) {
+    if (requestShop !== shopSeq) return;
     const info = describeApiError(error);
     $("shopError").textContent = `${info.title}：${info.message}`;
     $("shopError").hidden = false;
     showAlert("global", error, () => $("shopForm").requestSubmit());
   } finally {
+    if (requestShop !== shopSeq) return;
     state.shopLoading = false;
     renderShop();
   }
@@ -1193,8 +1270,10 @@ async function handleFileSelect() {
     renderPrecheck();
     return;
   }
+  const owner = shopSeq;
   const previewUrl = trackObjectUrl(URL.createObjectURL(file));
   const [dims, buffer] = await Promise.all([readImageDimensions(file), file.arrayBuffer()]);
+  if (owner !== shopSeq || $("photoFile").files?.[0] !== file) return;
   const sha256 = sha256Bytes(buffer);
   const check = validateImageFileMeta({ type: file.type, size: file.size, width: dims.width, height: dims.height });
   pendingFile = { file, ...dims, sha256, check, previewUrl };
@@ -1203,7 +1282,9 @@ async function handleFileSelect() {
 
 async function uploadNewPhoto({ file, slot, width = 0, height = 0, sha256, idempotencyKey, slotToBind = "" }) {
   if (!state.shop) return null;
+  const owner = shopSeq, seq = previewSeq;
   const digest = sha256 || sha256Bytes(await file.arrayBuffer());
+  if (owner !== shopSeq || (slotToBind && seq !== previewSeq)) return null;
   const entry = {
     id: newIdempotencyKey("pending"),
     file,
@@ -1225,6 +1306,7 @@ async function uploadNewPhoto({ file, slot, width = 0, height = 0, sha256, idemp
 
 async function performUpload(entry) {
   if (!state.shop) return null;
+  const owner = shopSeq, seq = previewSeq, key = state.selectedKey;
   entry.status = "uploading";
   entry.error = null;
   $("uploadError").hidden = true;
@@ -1239,16 +1321,20 @@ async function performUpload(entry) {
       idempotencyKey: entry.idempotencyKey,
     });
     const previewDataUrl = await readFileAsDataUrl(entry.file);
+    if (owner !== shopSeq) return null;
     data.previewDataUrl = previewDataUrl;
     data.objectUrl = trackObjectUrl(URL.createObjectURL(entry.file));
     state.uploads = state.uploads.filter((item) => item.id !== entry.id);
     announce(`照片 ${entry.name} 已上传到槽位 ${data.slot}（HTTP ${status}）`);
+    const bind = entry.slotToBind && seq === previewSeq;
     await refreshShopData();
-    if (entry.slotToBind && !state.bindings.some(b=>b.slot===entry.slotToBind && b.assetHash===data.sha256)) {
+    if (owner !== shopSeq) return null;
+    if (bind && key === state.selectedKey && !state.bindings.some(b=>b.slot===entry.slotToBind && b.assetHash===data.sha256)) {
       bindSlot(entry.slotToBind, data.sha256);
     }
     return data;
   } catch (error) {
+    if (owner !== shopSeq) return null;
     entry.status = [413, 415, 422].includes(error?.status) ? "invalid" : "error";
     entry.error = error;
     renderPhotos();
@@ -1306,7 +1392,6 @@ function removeTemplate(key) {
 }
 
 function selectTemplate(key, { scroll = false } = {}) {
-  if (state.confirming || state.previewLoading || state.playbackLoading) return;
   clearTimeout(previewTimer);
   const match = state.recommendation?.matches.find((item) => item.key === key);
   if (!match || !state.shop) return;
@@ -1325,6 +1410,7 @@ function restoreSelectedTemplate(key, { fillMissing = false, forcePreview = fals
   const match = state.recommendation?.matches.find((item) => item.key === key);
   if (!match || !state.shop) return;
   const draft = store.getDraft(shopKey());
+  invalidateStudio();
   const savedBindings = Array.isArray(draft.bindingsByKey?.[key])
     ? draft.bindingsByKey[key].filter((binding) => match.slots.some((slot) => slot.slot === binding.slot))
     : defaultBindingsForMatch(match, state.photos);
@@ -1343,7 +1429,7 @@ function restoreSelectedTemplate(key, { fillMissing = false, forcePreview = fals
     }
   }
 
-  state.bindings = savedBindings;
+  state.bindings = buildParams(match,savedBindings).bindings;
   if (!state.itemByKey[key]) {
     state.itemByKey[key] = newIdempotencyKey("item");
   }
@@ -1352,8 +1438,7 @@ function restoreSelectedTemplate(key, { fillMissing = false, forcePreview = fals
   const identityChanged = draft.videoIdentityByKey?.[key] !== videoIdentity(match);
   const bindingsUnchanged =
     !identityChanged &&
-    savedPreview &&
-    savedPreview.snapshot?.matchKey === key &&
+    matchesSnapshot(savedPreview,match,state.bindings,state.itemByKey[key],state.revisionByItem[state.itemByKey[key]]) &&
     canonicalJson(savedPreview.snapshot.bindings) === canonicalJson(state.bindings) &&
     savedPreview.preview?.hasVideo === match.hasVideo &&
     (!match.hasVideo || Boolean(savedPreview.preview?.videoUrl));
@@ -1363,7 +1448,7 @@ function restoreSelectedTemplate(key, { fillMissing = false, forcePreview = fals
     state.preview = savedPreview.preview;
     state.previewSnapshot = savedPreview.snapshot;
     state.previewDirty = false;
-    state.confirmation = savedConfirmation?.revision === state.preview.revision ? savedConfirmation : null;
+    state.confirmation = savedConfirmation?.revision === state.preview.revision && savedConfirmation.paramsHash === state.previewSnapshot.paramsHash && savedConfirmation.item === state.preview.item ? savedConfirmation : null;
     setupVideo(false);
     persistDraft();
     renderAll();
@@ -1411,11 +1496,17 @@ function schedulePreview() {
   previewTimer = setTimeout(() => loadPreview(), 250);
 }
 
-async function loadPreview() {
+async function loadPreview(retry=true) {
   const match = currentMatch();
   if (!match || !state.shop) return;
-  const seq = ++previewSeq;
-  const bindingsSnapshot = state.bindings.map((binding) => ({ ...binding }));
+  invalidateStudio();
+  const seq = previewSeq;
+  state.itemByKey[state.selectedKey] ||= makeItemId(state.shop.id,match.templateId);
+  const item = state.itemByKey[state.selectedKey];
+  const current = captureContext(studioContext);
+  const params = buildParams(match,state.bindings);
+  const bindingsSnapshot = params.bindings;
+  persistDraft();
   state.previewLoading = true;
   state.previewDirty = true;
   resetPlayedTracking();
@@ -1424,7 +1515,7 @@ async function loadPreview() {
   try {
     if (!match.hasVideo) {
       const { data } = await api.getShopPreview(state.shop.id);
-      if (seq !== previewSeq) return;
+      if (!current()) return;
       state.preview = data;
       state.previewSnapshot = {
         bindings: bindingsSnapshot,
@@ -1438,10 +1529,8 @@ async function loadPreview() {
       return;
     }
 
-    const params = buildParams(match, bindingsSnapshot);
     const paramsHash = computeParamsHash(params);
-    const item = state.itemByKey[state.selectedKey] || makeItemId(state.shop.id, match.templateId);
-    state.itemByKey[state.selectedKey] = item;
+
     const { data } = await api.preview({
       tenant: state.shop.tenant,
       store: state.shop.id,
@@ -1451,9 +1540,10 @@ async function loadPreview() {
       bindings: bindingsSnapshot,
       paramsHash,
     });
-    if (seq !== previewSeq) return;
+    if (!current()) return;
+    if (data.item !== item) throw Error("预览条目不匹配");
     state.preview = data;
-    state.previewSnapshot = { bindings: bindingsSnapshot, paramsHash, matchKey: state.selectedKey };
+    state.previewSnapshot = { identity:videoIdentity(match), bindings: bindingsSnapshot, paramsHash, matchKey: state.selectedKey };
     state.revisionByItem[item] = data.revision;
     state.previewDirty = false;
     resetPlayedTracking();
@@ -1464,8 +1554,9 @@ async function loadPreview() {
     }
     renderAll();
   } catch (error) {
-    if (seq !== previewSeq) return;
-    showAlert("studio", error, loadPreview);
+    if (!current()) return;
+    if (retry && error.status === 409) return refreshRevision(state.selectedKey,item);
+    showAlert("studio", error, ()=>current() && loadPreview());
   } finally {
     if (seq === previewSeq) {
       state.previewLoading = false;
@@ -1499,6 +1590,8 @@ async function requestPlayback() {
     renderStudio();
     return;
   }
+  ++previewSeq;
+  const current = captureContext(studioContext);
   state.playbackLoading = true;
   showAlert("studio", null);
   renderStudio();
@@ -1517,6 +1610,7 @@ async function requestPlayback() {
       },
       { playedRanges: coverage.mergedRanges },
     );
+    if (!current() || state.videoError) return;
     state.playback = {
       ...data,
       revision: state.preview.revision,
@@ -1525,33 +1619,34 @@ async function requestPlayback() {
     };
     announce("已获取完整播放凭证，可确认模板");
   } catch (error) {
+    if (!current()) return;
+    if (error.status === 409) return refreshRevision(state.selectedKey,state.preview.item);
     showAlert("studio", error, requestPlayback);
   } finally {
-    state.playbackLoading = false;
-    renderStudio();
+    if (current()) {
+      state.playbackLoading = false;
+      renderStudio();
+    }
   }
 }
 
 function bindSlot(slotName, assetHash) {
   const index = state.bindings.findIndex((binding) => binding.slot === slotName);
-  const next = { slot: slotName, assetHash, crop: state.bindings[index]?.crop || "0,0,1,1" };
+  const next = { slot: slotName, assetHash, crop: normalizeCrop(state.bindings[index]?.crop) };
   if (index >= 0) state.bindings[index] = next;
   else state.bindings.push(next);
-  state.confirmation = null;
-  resetPlayedTracking();
-  state.previewDirty = true;
+  invalidateStudio();
   persistDraft();
   renderAll();
   schedulePreview();
 }
 
 function updateCrop(slotName, crop) {
+  crop = normalizeCrop(crop);
   const binding = state.bindings.find((item) => item.slot === slotName);
   if (!binding || binding.crop === crop) return;
   binding.crop = crop;
-  state.confirmation = null;
-  resetPlayedTracking();
-  state.previewDirty = true;
+  invalidateStudio();
   persistDraft();
   renderAll();
   schedulePreview();
@@ -1567,7 +1662,9 @@ async function handleSlotAddPhoto(input) {
     $("uploadSection").scrollIntoView({ behavior: "smooth" });
     return;
   }
+  const current = captureContext(studioContext);
   const dims = await readImageDimensions(file);
+  if (!current()) return;
   const check = validateImageFileMeta({ type: file.type, size: file.size, width: dims.width, height: dims.height });
   if (!check.ok) {
     showAlert("studio", new Error(`不通过：${check.errors.join("；")}`));
@@ -1595,6 +1692,8 @@ async function handleConfirm() {
     !state.preview ||
     state.preview.source !== "v1" ||
     !state.previewSnapshot ||
+    !matchesSnapshot({preview:state.preview,snapshot:state.previewSnapshot},match,state.bindings,
+      state.itemByKey[state.selectedKey],state.revisionByItem[state.preview.item]) ||
     !state.playback ||
     isPlaybackExpired(state.playback) ||
     state.playback.videoIdentity !== videoIdentity(match)
@@ -1602,6 +1701,9 @@ async function handleConfirm() {
     renderStudio();
     return;
   }
+  ++previewSeq;
+  const current = captureContext(studioContext);
+  const event = state.playback.playbackEvent;
   state.confirming = true;
   showAlert("studio", null);
   renderStudio();
@@ -1619,7 +1721,9 @@ async function handleConfirm() {
       paramsHash: state.previewSnapshot.paramsHash,
       playbackEvent: state.playback.playbackEvent,
     });
+    if (!current() || state.playback?.playbackEvent !== event) return;
     state.confirmation = {
+      item:state.preview.item, paramsHash:state.previewSnapshot.paramsHash,
       store: state.shop.id,
       confirmation: data.confirmation,
       trace: data.trace,
@@ -1632,13 +1736,9 @@ async function handleConfirm() {
     renderRecommendations();
     announce("模板已确认。本阶段不启动视频生成。");
   } catch (error) {
+    if (!current()) return;
     if (error?.status === 409) {
-      state.playback = null;
-      state.previewDirty = true;
-      showAlert("studio", error, async () => {
-        await loadPreview();
-        announce("预览快照已刷新，请重新完整播放原片后再确认。");
-      });
+      return refreshRevision(state.selectedKey,state.preview.item);
     } else if (error?.status === 403 && state.playback) {
       state.playback = null;
       showAlert("studio", error, requestPlayback);
@@ -1646,8 +1746,10 @@ async function handleConfirm() {
       showAlert("studio", error, handleConfirm);
     }
   } finally {
-    state.confirming = false;
-    renderStudio();
+    if (current()) {
+      state.confirming = false;
+      renderStudio();
+    }
   }
 }
 
@@ -1674,8 +1776,11 @@ function bindEvents() {
     store.saveSettings(state.settings);
     $("settingsSaved").textContent = "已保存";
     setTimeout(() => { $("settingsSaved").textContent = ""; }, 2000);
-    renderShop();
     if (state.shop) loadShop(state.shop.id, { restoring: true });
+    else {
+      resetWorkspace();
+      renderAll();
+    }
   });
 
   $("photoCategory").innerHTML = PHOTO_CATEGORIES.map(
@@ -1742,10 +1847,7 @@ async function init() {
   renderAll();
   const saved = store.getShopSession();
   if (saved?.shopId) {
-    state.settings.tenant = saved.tenant;
-    if (saved.owner) state.settings.devUser = saved.owner;
-    $("settingTenant").value = state.settings.tenant;
-    $("settingDevUser").value = state.settings.devUser;
+    if (state.settings.tenant !== saved.tenant) return;
     await loadShop(saved.shopId, { restoring: true });
   }
 }
@@ -1822,6 +1924,10 @@ export function mountCenter(request, context) {
     const id = op === "restore" ? $("batchId").value.trim() : batch;
     if (op === "restore") op = "status";
     const {items} = selection(ctx);
+    const writing = op === "batch" || op === "retry";
+    const current = captureContext(()=>[owner,shopSeq,writing ? studioContext() : null,
+      writing ? context()?.rows : null]);
+    let checking;
     if (op === "batch" ? !items.length : !id) {
       $("batchMessage").textContent = op === "batch" ? "请先逐条确认" : "请输入批次 ID";
       return;
@@ -1831,27 +1937,28 @@ export function mountCenter(request, context) {
     $("batchMessage").textContent = "";
     render();
     try {
-      if (!ctx.mock && (op === "batch" || op === "retry")) {
-        for (const entry of line ? [line] : items) {
-          const path = "/api/shops/" + encodeURIComponent(ctx.scope.store) +
-            "/confirmations/" + encodeURIComponent(entry.item);
-          const {data} = await request(path);
-          if (owner !== key) return;
-          if (!data?.valid || data.item !== entry.item || data.revision !== entry.revision) {
+      if (!ctx.mock && writing) {
+        const entries = line ? items.filter(e=>e.item===line.item && e.revision===line.revision) : items;
+        if (!entries.length) throw Error("请重新确认当前条目");
+        for (const entry of entries) {
+          checking = entry;
+          const {data} = await request(confirmationPath(ctx.scope.store,entry.item));
+          if (!current()) return;
+          if (data?.valid && data.revision === entry.revision && !data.confirmation)
+            throw Error("服务端未返回确认串，无法核验，已阻止提交");
+          if (!matchesConfirmation(data,entry))
             throw Object.assign(Error("确认已失效，请重新播放并确认"), {code:"STALE_CONFIRMATION"});
-          }
         }
-        if (JSON.stringify(selection(context()).items) !== JSON.stringify(items))
-          throw Error("条目已变更，请重新确认");
+        checking = null;
       }
       const fields = op === "batch" ? {items} : op === "status" ? {batch:id} :
         op === "cancel" ? {attempt:line.attempt} : {batch:id,lineId:line.lineId,attempt:line.attempt};
-      const data = await send(op,ctx.scope,fields);
-      if (key !== owner) return;
+      const data = await send(op,ctx.scope,fields,current);
+      if (!current()) return;
       if (line) {
         lines = lines.map(l=>l === line ? {...l,state:"unknown",reason:"待刷新"} : l);
         const status = await send("status",ctx.scope,{batch:id});
-        if (owner === key) lines = status.lines;
+        if (current()) lines = status.lines;
       } else {
         batch = op === "batch" ? data.batch : id;
         lines = data.lines;
@@ -1859,10 +1966,26 @@ export function mountCenter(request, context) {
         try { localStorage.setItem(key,batch); } catch {}
         if (op === "batch") {
           const latest = await send("status",ctx.scope,{batch});
-          if (owner === key) lines = latest.lines;
+          if (current()) lines = latest.lines;
         }
       }
     } catch (e) {
+      if (!current()) return;
+      if (writing && (e.code==="STALE_CONFIRMATION" || e.status===409 || (checking && e.status===404))) {
+        const stale = checking ? [checking] : items;
+        const rows = stale.map(entry=>ctx.rows.find(row=>row.item===entry.item)).filter(Boolean);
+        // Invalidate every affected row before starting any recovery reads.
+        const draft = store.getDraft(shopKey());
+        for (const row of rows) {
+          if (draft.confirmationByKey) delete draft.confirmationByKey[row.key];
+          if (draft.previewByKey) delete draft.previewByKey[row.key];
+        }
+        store.saveDraft(shopKey(),draft);
+        const active = rows.find(row=>row.key===state.selectedKey);
+        $("batchMessage").textContent = "确认已失效，请逐条重新预览、播放并确认";
+        if (active) await refreshRevision(active.key,active.item);
+        return;
+      }
       if (key === owner && (e.status === 401 || e.code === "DENIED")) lines = [];
       if (key === owner && ["REVOKED","STALE_CONFIRMATION"].includes(e.code))
         lines = lines.map(l=>e.code === "REVOKED" || !line || l === line ? {...l,reason:e.code} : l);

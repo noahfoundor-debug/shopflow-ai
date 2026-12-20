@@ -102,6 +102,13 @@ export function canonicalJson(value) {
   throw new TypeError(`canonicalJson 不支持的类型: ${typeof value}`);
 }
 
+export function normalizeCrop(value) {
+  return typeof value === "string" ? value.trim() || "0,0,1,1" : value ?? "0,0,1,1";
+}
+
 export function computeParamsHash(params) {
+  if (Array.isArray(params?.bindings)) {
+    params = {...params, bindings:params.bindings.map(b=>({...b,crop:normalizeCrop(b.crop)}))};
+  }
   return sha256Text(canonicalJson(params));
 }
