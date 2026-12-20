@@ -72,7 +72,8 @@ class Tests(unittest.TestCase):
     def test_batch_review_is_exact(self):
         for pairs, count in ((sync.BATCH_IMAGES, 2), (sync.BATCH_LEDGERS, 4),
                              (sync.BATCH_TOKEN_FIXTURES, 24),
-                             (sync.REVIEW_LEDGERS, 4), (sync.REVIEW_MATCHES, 59),
+                             (sync.REVIEW_LEDGERS, 4), (sync.REVIEW_MATCHES, 64),
+                             (sync.INT12_ATTRIBUTES, 1),
                              (sync.INT11_TESTS, 1), (sync.INT11_MATCHES, 33)):
             self.assertEqual(len(pairs), count)
             for path, oid in pairs:
@@ -82,6 +83,16 @@ class Tests(unittest.TestCase):
                     changed = data[:-1] + bytes([data[-1] ^ 1])
                     self.assertTrue(sync.inspect(changed, path))
                     self.assertTrue(sync.inspect(data, "other/" + path))
+
+    def test_int12_review(self):
+        ((path, oid),) = sync.INT12_ATTRIBUTES
+        data = sync.run("git", "cat-file", "blob", oid)
+        self.assertEqual(data, b"catalog.json -text\n")
+        self.assertEqual(sync.inspect(data + b"*.json -text\n", path), "restricted path")
+        self.assertEqual(len(sync.INT12_MATCHES), 5)
+        for pair, spans in sync.INT12_MATCHES.items():
+            data = sync.run("git", "cat-file", "blob", pair[1])
+            self.assertEqual({m.span() for m in sync.PATTERN.finditer(data.decode())}, spans)
 
     def test_exact_images(self):
         self.assertEqual(len(sync.IMAGES), 21)

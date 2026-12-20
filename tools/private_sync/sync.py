@@ -126,7 +126,11 @@ INT11_TESTS = {
     ("apps/web/tests/industry.chrome.cjs", "0c3dd764201d3e57bb603eded4e01420192f0254"),
 }
 
-LEDGERS = BATCH_LEDGERS | REVIEW_LEDGERS | INT11_TESTS | {
+INT12_ATTRIBUTES = {
+    ("contracts/.gitattributes", "734920f52f3bb6bbd3d69d7a0f3bf819c39c37ec"),
+}
+
+LEDGERS = INT12_ATTRIBUTES | BATCH_LEDGERS | REVIEW_LEDGERS | INT11_TESTS | {
     # b15ad50: reviewed integration snapshot.
     ("ops/progress.csv", "b89be6de6e118e954d9b8ca36870ecf7e071efbe"),
     ("ops/progress.csv", "180625b78e61161ab10d59f21d10a731dd5b3105"),
@@ -243,7 +247,15 @@ INT11_MATCHES = {
     ("services/api/tests/test_render_queue.py", "d64727787f6eefb69439f5586bb7e32f5473c938"): {(2473, 2490), (20656, 20675), (2701, 2718)},
 }
 
-REVIEW_MATCHES = INT11_MATCHES | {
+INT12_MATCHES = {
+    ("apps/web/src/app.js", "eb8109ae846897e1b9e9e27f9f51f7106b5a94f8"): {(1424, 1451), (69609, 69623), (69721, 69746)},
+    ("apps/web/tests/unit.test.mjs", "b3ac9411ca1487ff1ccee144df574938663d1642"): {(37638, 37650), (4272, 4302), (39063, 39077), (37849, 37862), (34018, 34032), (15694, 15712), (38282, 38296)},
+    ("tests/qa06/live_http.py", "1e9b2132fdf9984f6d8d05ba904948ec1c1ebf04"): {(34226, 34240)},
+    ("tests/qa06/live_http.py", "46a2e2041217b8887323d0e664e2063d14e4bc76"): {(31015, 31029)},
+    ("tests/qa06/live_http.py", "c1f89f0ebde41a05548055a7295958b63d26f517"): {(35128, 35142)},
+}
+
+REVIEW_MATCHES = INT12_MATCHES | INT11_MATCHES | {
     ("apps/web/src/app.js", "4e9869035ff563924b8241c170e83363cc4fcc56"): {(1158, 1185)},
     ("apps/web/tests/unit.test.mjs", "8e8109acee1f00b3ba2d4c21d3173748307a6cbb"): {(4272, 4302), (15694, 15712), (34018, 34032)},
     ("services/api/batch_queue.py", "2335da29ef3d97896cf213afa90d6711362cdd3c"): {(13541, 13568)},
