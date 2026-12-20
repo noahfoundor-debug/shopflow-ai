@@ -1,0 +1,11 @@
+﻿# ShopFlow 私有同步
+
+在仓库根目录使用 Python 3.11、Git 和已登录 github.com 的 gh。将参数替换为总工独立提供的完整验收 SHA。
+
+    python -B tools/private_sync/sync.py <验收SHA> --apply
+
+去掉 --apply 仅预检。离线测试运行 python -B tools/private_sync/test_sync.py。
+
+脚本核对 main、私有仓库身份和写权限、origin 双向地址及远端祖先关系，检查待推提交消息和每个提交的完整树。首次可新增 origin。仅将核准对象非强制推到 main，复读远端 SHA 和私有状态并设置跟踪。可另用 git ls-remote origin refs/heads/main、git rev-parse refs/heads/main 和 git rev-parse 'main@{u}' 对照三处 SHA，用 gh repo view noahfoundor-debug/shopflow-ai --json isPrivate 核对私有状态。
+
+非零退出时先复核远端，推送可能已成功。禁止强推。扫描是启发式检查，仍需人工审查。仅放行已审查的项目 CSV 版本，变更需复审并更新对象清单。
