@@ -119,17 +119,53 @@ def build_job(conn, cfg, snap):
         slots = {}
         for b in snap["bindings"]:
             photo = db.get_photo_by_sha(conn, store, b["assetHash"])
+            require(photo and photo["tenant"] == snap["tenant"], 409, "STALE_CONFIRMATION")
+            require((photo["expires_ms"] is None or photo["expires_ms"] > db.now_ms()) and
+                    not conn.execute("SELECT 1 FROM revoked_assets WHERE shop_id=? AND asset_hash=?",
+                                     (store, b["assetHash"])).fetchone(), 403, "REVOKED")
+            check_file(cfg.data_dir, photo["storage_path"], b["assetHash"])
             slots[b["slot"]] = dict(confirmed=True, assetHash=b["assetHash"],
                 crop=workflow.normalize_crop(b["crop"]), caption=captions[b["slot"]],
                 path=str(cfg.data_dir / photo["storage_path"]))
         require(sorted(slots) == sorted(names) and len(slots) == len(snap["bindings"]),
                 409, "STALE_CONFIRMATION")
-        job = dict(template=version, slots=slots, title=title, audio=audio)
-        require(job_digest(job) == profile["preview_digest"] == snap["paramsHash"],
-                409, "STALE_CONFIRMATION")
-        return job
+        return dict(template=version, slots=slots, title=title, audio=audio,
+                    snapshotHash=workflow.hash_snapshot(snap), templateHash=db.digest_json(template))
     except (ValueError, TypeError, KeyError, OverflowError):
         raise Rejected(409, "STALE_CONFIRMATION")
+
+
+def public_hash(fields):
+    # FE04 buildParams + canonicalJson. Preserve binding order and crop text.
+    return db.digest_json({k: fields[k] for k in
+        ("originalId", "originalVersion", "sourceHash", "templateVersion", "bindings")})
+
+
+def renderable(conn, snap):
+    return (snap["confirmable"] and snap["templateVersion"] in
+            ("hotpot-classic@1", "hotpot-signature@1") and
+            sorted(b["slot"] for b in snap["bindings"]) == sorted(snap["requiredSlots"]) and
+            conn.execute("SELECT 1 FROM synthetic_profiles WHERE shop_id=? AND template=?",
+                         (snap["store"], snap["templateVersion"])).fetchone())
+
+
+def pin_preview(conn, cfg, snap, session):
+    if renderable(conn, snap):
+        job = build_job(conn, cfg, snap)
+        conn.execute("INSERT INTO render_previews VALUES(?,?,?)",
+                     (session, workflow.hash_snapshot(snap), job_digest(job)))
+
+
+def confirmed_job(conn, cfg, snap, event_hash):
+    pin = conn.execute("""SELECT p.digest FROM render_previews p
+        JOIN preview_sessions s USING(session_hash,snapshot_hash)
+        JOIN playback_events e USING(session_hash,snapshot_hash)
+        WHERE e.event_hash=? AND p.snapshot_hash=?""",
+        (event_hash, workflow.hash_snapshot(snap))).fetchone()
+    require(pin, 409, "STALE_CONFIRMATION")
+    job = build_job(conn, cfg, snap)
+    require(job_digest(job) == pin["digest"], 409, "STALE_CONFIRMATION")
+    return job
 
 
 RETRYABLE = {"TIMEOUT", "WORKER_LOST", "RENDER_ERROR"}
@@ -145,7 +181,7 @@ def recheck(conn, cfg, row):
                     cf, row["snapshot_hash"])
     pinned = conn.execute("SELECT * FROM render_inputs WHERE lineId=?", (row["lineId"],)).fetchone()
     require(pinned, 409, "STALE_CONFIRMATION")
-    job = build_job(conn, cfg, snap)
+    job = confirmed_job(conn, cfg, snap, cf["event_hash"])
     require(job and db.canonical_json(job) == pinned["job"] and
             job_digest(job) == pinned["digest"], 409, "STALE_CONFIRMATION")
     snap["render"] = (json.loads(pinned["job"]), pinned["digest"])
@@ -183,7 +219,7 @@ def enqueue(conn, cfg, scope, items):
         require(snap["templateVersion"] in ("hotpot-classic@1", "hotpot-signature@1")
                 and sorted(b["slot"] for b in snap["bindings"]) == sorted(snap["requiredSlots"]),
                 422, "UNSUPPORTED_RENDER_INPUT")
-        job = build_job(conn, cfg, snap)
+        job = confirmed_job(conn, cfg, snap, cf["event_hash"])
         conn.execute("INSERT INTO render_inputs VALUES(?,?,?)",
                          (lid, db.canonical_json(job), job_digest(job)))
         lines.append(dict(item=item, revision=rev, lineId=lid, attempt=attempt, state="queued", reason="NONE"))

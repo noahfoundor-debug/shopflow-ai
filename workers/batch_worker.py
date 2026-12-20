@@ -5,7 +5,10 @@ import hashlib
 import json
 import subprocess
 import sys
-import tempfile
+import re
+import shutil
+import stat
+from contextlib import contextmanager
 import threading
 import time
 from pathlib import Path
@@ -23,6 +26,74 @@ def finish(conn, attempt, reason, artifact=None):
                  ("checking" if artifact else "failed", reason, artifact, attempt))
 
 
+def staging_path(cfg, attempt, owner):
+    if not all(re.fullmatch("[0-9a-f]{32}", part) for part in (attempt, owner)):
+        raise ValueError("invalid staging identity")
+    root = cfg.data_dir.resolve() / ".render-staging"
+    root.mkdir(exist_ok=True)
+    path = root / f"{attempt}-{owner}"
+    for entry in (root, path):
+        if entry.is_symlink() or entry.resolve() != entry:
+            raise ValueError("redirected staging path")
+        if entry.exists() and getattr(entry.lstat(), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+            raise ValueError("reparse point")
+    return path
+
+
+def referenced(conn, cfg, path):
+    # Published artifacts are SQLite BLOBs. Never unlink a registered input.
+    def inside(name):
+        return (cfg.data_dir / name).resolve().is_relative_to(path)
+
+    if cfg.preview_dir.resolve().is_relative_to(path):
+        return True
+    if any(inside(row[0]) for row in conn.execute("SELECT storage_path FROM photos")):
+        return True
+    for row in conn.execute("SELECT audio FROM synthetic_profiles"):
+        if inside(json.loads(row[0])["path"]):
+            return True
+    for row in conn.execute("SELECT DISTINCT job FROM render_inputs"):
+        job = json.loads(row[0])
+        if inside(job["audio"]["path"]) or any(inside(s["path"]) for s in job["slots"].values()):
+            return True
+    return False
+
+
+def reclaim(cfg):
+    # Registry entries are committed with claims. Never enumerate the data root.
+    with queue_db.transaction(cfg) as conn:
+        stale = conn.execute("""SELECT s.* FROM staging_leases s JOIN attempts a USING(attempt)
+            WHERE s.cleaned_ms IS NULL AND NOT (a.state='running' AND a.lease_owner=s.owner
+            AND a.lease_expires_at>?)""", (db.now_ms(),)).fetchall()
+        for row in stale:
+            try:
+                path = staging_path(cfg, row["attempt"], row["owner"])
+                if path.exists():
+                    if referenced(conn, cfg, path):
+                        continue
+                    shutil.rmtree(path)
+            except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+                conn.execute("UPDATE staging_leases SET error=? WHERE owner=?",
+                             (type(exc).__name__, row["owner"]))
+            else:
+                conn.execute("UPDATE staging_leases SET cleaned_ms=? WHERE owner=?",
+                             (db.now_ms(), row["owner"]))
+
+
+@contextmanager
+def private_directory(cfg, attempt, owner):
+    with queue_db.transaction(cfg) as conn:
+        if not conn.execute("""SELECT 1 FROM attempts WHERE attempt=? AND lease_owner=?
+                AND state='running' AND lease_expires_at>?""", (attempt, owner, db.now_ms())).fetchone():
+            raise TimeoutError("lease expired")
+        path = staging_path(cfg, attempt, owner)
+        path.mkdir()
+    try:
+        yield path
+    finally:
+        shutil.rmtree(path)
+
+
 def claim(cfg):
     with queue_db.transaction(cfg) as conn:
         row = conn.execute(queue_db.CURRENT + """
@@ -38,6 +109,7 @@ def claim(cfg):
         owner = queue_db.uid()
         conn.execute("""UPDATE attempts SET state='running',lease_owner=?,lease_expires_at=?
                         WHERE attempt=?""", (owner, db.now_ms()+cfg.lease_ms, row["attempt"]))
+        conn.execute("INSERT INTO staging_leases(owner,attempt) VALUES(?,?)", (owner, row["attempt"]))
         return row["attempt"], owner, snapshot
 
 
@@ -71,6 +143,7 @@ def render_candidate(cfg, snapshot, target):
 
 
 def run_once(cfg, renderer=None):
+    reclaim(cfg)
     job = claim(cfg)
     if not job:
         return job is False
@@ -87,7 +160,7 @@ def run_once(cfg, renderer=None):
             reason = "STALE_CONFIRMATION"
         elif renderer or synthetic:
             try:
-                with tempfile.TemporaryDirectory(dir=cfg.data_dir, prefix=f"{attempt}-{owner}-") as staging:
+                with private_directory(cfg, attempt, owner) as staging:
                     target = Path(staging) / "output.mp4"
                     if renderer:
                         renderer(snapshot, attempt, target)
@@ -98,8 +171,8 @@ def run_once(cfg, renderer=None):
                     data = target.read_bytes()
                     if record and hashlib.sha256(data).hexdigest() != record["sha256"]:
                         raise ValueError("output changed")
-                    artifact = data
-                    reason = "NONE"
+                artifact = data
+                reason = "NONE"
             except queue_db.Rejected as exc:
                 reason = exc.reason
             except (TimeoutError, subprocess.TimeoutExpired):
@@ -121,6 +194,10 @@ def run_once(cfg, renderer=None):
                     reason, artifact = err.reason, None
                 if row["lease_expires_at"] <= db.now_ms():
                     return True
+                if reason != "NONE":
+                    artifact = None
+                    if record:
+                        record.update(ok=False, sha256=None, error=record.get("error") or reason)
                 if record:
                     conn.execute("INSERT INTO render_results VALUES(?,?,?)",
                                  (attempt, record["sha256"] if artifact else None, db.canonical_json(record)))

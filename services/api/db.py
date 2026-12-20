@@ -8,7 +8,7 @@ import json
 import sqlite3
 import time
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 DEFAULT_TENANT = "local"
 SUPPORTED_CATEGORIES = ("hotpot",)
 CATEGORY_LABELS = {"hotpot": "火锅"}
@@ -70,6 +70,14 @@ CREATE INDEX IF NOT EXISTS pending_jobs ON attempts(state,lease_expires_at);
 CREATE TABLE IF NOT EXISTS synthetic_profiles (
     shop_id TEXT REFERENCES shops(id), template TEXT, captions TEXT NOT NULL,
     audio TEXT NOT NULL, preview_hash TEXT NOT NULL, preview_digest TEXT NOT NULL, PRIMARY KEY(shop_id,template)
+);
+CREATE TABLE IF NOT EXISTS render_previews (
+    session_hash TEXT PRIMARY KEY REFERENCES preview_sessions(session_hash),
+    snapshot_hash TEXT NOT NULL UNIQUE, digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS staging_leases (
+    owner TEXT PRIMARY KEY, attempt TEXT NOT NULL REFERENCES attempts(attempt),
+    cleaned_ms INTEGER, error TEXT
 );
 CREATE TABLE IF NOT EXISTS render_inputs (
     lineId TEXT PRIMARY KEY REFERENCES batch_items(lineId), job TEXT NOT NULL, digest TEXT NOT NULL

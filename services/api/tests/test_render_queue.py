@@ -14,6 +14,18 @@ from batch_fixture import BatchFixture, api, db, worker
 import render
 
 
+class PublicHash(unittest.TestCase):
+    def test_fe04(self):
+        bindings = api.bindings_for(dict(pot="b"*64, dish="c"*64, storefront="d"*64))
+        bindings[0]["crop"] = "0.100000,0.200000,0.500000,0.400000"
+        fields = dict(originalId="hotpot-classic", originalVersion=1, sourceHash="a"*64,
+                      templateVersion="hotpot-classic@1", bindings=bindings)
+        expected = "5eb0f830965d5940c5c72a95dc5ebc13e6f517c727e3f2e37273915547a307b9"
+        self.assertEqual(worker.queue_db.public_hash(fields), expected)
+        bindings[0]["crop"] = "0.1,0.2,0.5,0.4"
+        self.assertNotEqual(worker.queue_db.public_hash(fields), expected)
+
+
 class RenderQueue(BatchFixture):
     def seed(self, version):
         template = version.split("@")[0]
@@ -24,6 +36,8 @@ class RenderQueue(BatchFixture):
         self.authorize(self.shop)
         item = self.confirm(template, template, bindings=bindings, params_hash=digest)
         self.bindings, self.digest = bindings, digest
+        self.post("batch", dict(tenant=self.shop["tenant"], store=store, items=[item],
+                                renderDigest=digest), 422)
         self.body = dict(tenant=self.shop["tenant"], store=store, items=[item])
 
     def submit(self):
@@ -67,6 +81,12 @@ class RenderQueue(BatchFixture):
                           "POST /v1/status", json.dumps(self.query), flush=True)
 
             self.delivery(line, demo)
+        if demo:
+            # Register both available synthetic soundtracks explicitly for both stores.
+            with closing(db.connect(self.cfg.db_path)) as conn:
+                conn.execute("""INSERT OR IGNORE INTO synthetic_profiles
+                    SELECT s.id,p.template,p.captions,p.audio,p.preview_hash,p.preview_digest
+                    FROM shops s CROSS JOIN synthetic_profiles p JOIN reviewers r ON r.shop_id=s.id""")
 
     def delivery(self, line, demo):
         scope = dict(tenant=self.body["tenant"], store=self.body["store"])
@@ -144,7 +164,40 @@ class RenderQueue(BatchFixture):
             self.post("deliver", request, 403, key="issue")
             self.assertFalse(get(path, self.auth).json()["canDownload"])
 
+    def test_public_dual(self):
+        self.seed("hotpot-classic@1")
+        first = self.shop, self.hashes, self.auth, self.body
+        self.seed("hotpot-signature@1")
+        self.shop, self.hashes, self.auth, self.body = first
+        with closing(db.connect(self.cfg.db_path)) as conn:
+            conn.execute("""INSERT INTO synthetic_profiles
+                SELECT ?,template,captions,audio,preview_hash,preview_digest FROM synthetic_profiles
+                WHERE template='hotpot-signature@1'""", (self.shop["id"],))
+        bindings = api.bindings_for(self.hashes, render.TEMPLATES["hotpot-signature@1"],
+                                    "0.2,0.1,0.7,0.8")
+        public = dict(originalId="video:hotpot-signature", originalVersion=1,
+                      sourceHash=self.fixtures["hotpot-signature"]["sha256"],
+                      templateVersion="hotpot-signature@1", bindings=bindings)
+        bindings[0]["crop"] = "0.100000,0.200000,0.500000,0.400000"
+        for crop in ("0.1,0.2,0.5,0.4", "0,0,1,1"):
+            changed = [dict(bindings[0], crop=crop), *bindings[1:]]
+            _, invalid = self._preview(self.shop, self.hashes, "second", crop, "hotpot-signature",
+                                       bindings=changed, params_hash=db.digest_json(public))
+            self.assertEqual(invalid.status, 409)
+        self.body["items"].append(self.confirm("second", "hotpot-signature",
+            bindings=bindings, params_hash=db.digest_json(public)))
+        self.submit()
+        self.run_worker()
+        self.run_worker()
+        lines = self.post("status", self.query).json()["lines"]
+        self.assertEqual([r["state"] for r in lines], ["checking", "checking"])
+        with closing(db.connect(self.cfg.db_path)) as conn:
+            job = json.loads(conn.execute("SELECT job FROM render_inputs WHERE lineId=?",
+                                         (lines[1]["lineId"],)).fetchone()[0])
+            self.assertEqual(job["slots"]["pot"]["crop"], "0.2,0.1,0.7,0.8")
+
     def test_real(self):
+        self.fixtures = dict(self.fixtures)
         self.movies()
         extra = api.bindings_for(self.hashes, (*render.TEMPLATES["hotpot-signature@1"], "person"))
         unsupported = self.confirm("extra", "hotpot-signature", bindings=extra)
@@ -162,6 +215,65 @@ class RenderQueue(BatchFixture):
                                                (status["attempt"],)).fetchone()[0])
                 self.assertFalse(list(cfg.data_dir.glob(status["attempt"]+"-*")))
 
+            store = self.shop["id"]
+            for sql in ("UPDATE shops SET name='changed' WHERE id=?",
+                        "UPDATE synthetic_profiles SET captions='{}' WHERE shop_id=?",
+                        "UPDATE synthetic_profiles SET audio='{}' WHERE shop_id=?"):
+                saved = conn.execute("SELECT name FROM shops WHERE id=?", (store,)).fetchone()[0]
+                profile = conn.execute("SELECT * FROM synthetic_profiles WHERE shop_id=?", (store,)).fetchone()
+                conn.execute(sql, (store,))
+                self.post("batch", self.body, 409)
+                conn.execute("UPDATE shops SET name=? WHERE id=?", (saved, store))
+                conn.execute("INSERT OR REPLACE INTO synthetic_profiles VALUES(?,?,?,?,?,?)", tuple(profile))
+            pin = conn.execute("""SELECT p.* FROM render_previews p JOIN preview_sessions s
+                                USING(session_hash) WHERE s.shop_id=? AND s.item='hotpot-signature'""",
+                               (store,)).fetchone()
+            conn.execute("DELETE FROM render_previews WHERE session_hash=?", (pin["session_hash"],))
+            self.post("batch", self.body, 409)
+            conn.execute("INSERT INTO render_previews VALUES(?,?,?)", tuple(pin))
+            line = self.submit()
+            original = worker.shutil.rmtree
+            def deny(path, *args, **kwargs):
+                if worker.Path(path).name.startswith(line["attempt"]+"-"):
+                    raise PermissionError("locked staging")
+                return original(path, *args, **kwargs)
+            with patch.object(worker.shutil, "rmtree", side_effect=deny):
+                worker.run_once(cfg)
+                worker.reclaim(cfg)
+            self.assertEqual(self.status()["reason"], "RENDER_ERROR")
+            self.assertEqual(self.status()["state"], "failed")
+            self.assertEqual(tuple(conn.execute("""SELECT artifact,outputHash FROM attempts
+                JOIN render_results USING(attempt) WHERE attempt=?""", (line["attempt"],)).fetchone()),
+                (None, None))
+            request = dict(tenant=self.body["tenant"], store=store, attempt=line["attempt"])
+            self.post("deliver", request, 409)
+            old = conn.execute("SELECT owner,error FROM staging_leases WHERE attempt=?",
+                               (line["attempt"],)).fetchone()
+            self.assertEqual(old["error"], "PermissionError")
+            folder = worker.staging_path(cfg, line["attempt"], old["owner"])
+            self.assertTrue(folder.exists())
+            other = folder.parent / "unregistered"
+            other.mkdir()
+            self.post("retry", dict(self.query, lineId=line["lineId"], attempt=line["attempt"]))
+            active, owner, _ = worker.claim(cfg)
+            live = worker.staging_path(cfg, active, owner)
+            live.mkdir()
+            cfg.lease_ms = 1000
+            registered = conn.execute("SELECT id,storage_path FROM photos LIMIT 1").fetchone()
+            conn.execute("UPDATE photos SET storage_path=? WHERE id=?",
+                         (str(folder/"protected.png"), registered["id"]))
+            worker.reclaim(cfg)
+            self.assertTrue(folder.exists())
+            conn.execute("UPDATE photos SET storage_path=? WHERE id=?",
+                         (registered["storage_path"], registered["id"]))
+            worker.reclaim(cfg)
+            worker.reclaim(cfg)
+            self.assertTrue(live.exists() and other.exists() and not folder.exists())
+            self.assertTrue((cfg.data_dir / "hotpot-classic@1.mp4").exists())
+            conn.execute("UPDATE attempts SET lease_expires_at=1 WHERE attempt=?", (active,))
+            self.run_worker()
+            self.assertFalse(live.exists())
+            self.assertEqual(self.status()["state"], "checking")
             line = self.submit()
             conn.execute("UPDATE render_inputs SET digest='' WHERE lineId=?", (line["lineId"],))
             failed("STALE_CONFIRMATION")

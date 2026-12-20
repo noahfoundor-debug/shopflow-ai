@@ -167,7 +167,9 @@ class BatchTests(BatchFixture):
         finally:
             conn.execute("ALTER TABLE unavailable RENAME TO batches")
         self.post("batch", body, key="transient")
-        self._preview(self.shop, self.hashes, "a", "change", expected_revision=1, params_hash="p2")
+        _, changed = self._preview(self.shop, self.hashes, "a", "change", expected_revision=1,
+                                   bindings=self.classic[0], params_hash=self.classic[1])
+        self.assertEqual(changed.status, 200)
         self.assertEqual(self.post("batch", body, 409, "same").json()["code"], "STALE_CONFIRMATION")
         self.post("batch", body, 409)
         worker.run_once(cfg, render)
