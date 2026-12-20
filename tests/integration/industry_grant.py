@@ -19,7 +19,7 @@ with sqlite3.connect(f.cfg.db_path.as_uri()+"?mode=ro", uri=True) as conn:
     f.hashes = dict(conn.execute("SELECT slot,sha256 FROM photos WHERE shop_id=?", (row["id"],)))
     assert all(case["files"][k]["sha256"] == v for k,v in f.hashes.items())
 f.fixtures = {}
-versions = [v for v,t in db.RENDER_CONFIG.items() if row["category"] in t["applicable_categories"]
+versions = [v for v,t in db.RENDER_CONFIG.items() if db.matches_category(t,row["category"])
             and set(db.RENDER_SLOTS[v]) <= f.hashes.keys()]
 for v in versions:
     if f.fixtures:

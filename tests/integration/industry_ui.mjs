@@ -10,7 +10,9 @@ export async function probe({js,wait,file,events,python,tmp,send,url,batchReques
   await send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:tmp});
   await send('Emulation.setFocusEmulationEnabled',{enabled:true});
   const usable=new Set(), delivered=new Set();
-  for(const c of cases){
+  const corrected=new Set();
+  const profiles=JSON.parse(readFileSync(new URL('../../contracts/openapi.local.json',import.meta.url)))['x-render-profiles'];
+  for(const c of [...cases.slice(2),...cases.slice(0,2)]){
     let stage='create';
     try{
       if(await js('!shopSummary.hidden')) await js('resetShopButton.click()');
@@ -22,15 +24,24 @@ export async function probe({js,wait,file,events,python,tmp,send,url,batchReques
       await wait('!shopSummary.hidden || !shopError.hidden');
       console.log(c.case,await js('[shopError.innerText,shopSummary.hidden,slotHint.innerText,Array.from(photoCategory.options,o=>o.value)]'));
       assert(await js('!shopSummary.hidden'));
+      stage='template declarations';
+      await wait('!shopError.hidden || (!recommendRefresh.disabled && !!templateGrid.querySelector("[data-template-key]"))');
+      assert(await js('shopError.hidden'),await js('shopError.innerText'));
       stage='guide';
       copy(c,await js('[slotHint,sellingHint,rightsText,reviewHint].map(e=>e.innerText).join(" ")'));
       await sleep(500);
       console.log(c.case,await js('[recommendStatus.innerText,Array.from(templateGrid.children,e=>e.dataset.templateKey),genericDemo.hidden]'));
       copy(c,await js('templateGrid.innerText'));
       stage='upload';
-      for(const slot of await js('Array.from(photoCategory.options,o=>o.value)')){
+      const applicable=Object.values(profiles).filter(p=>p.applicableCategories.includes(c.selection.tagId));
+      const specific=applicable.filter(p=>p.category!=='generic');
+      const chosen=specific.length?specific:applicable;
+      assert(chosen.length);
+      const options=await js('Array.from(photoCategory.options,o=>o.value)');
+      for(const slot of new Set(chosen.flatMap(p=>p.requiredSlots))){
+        assert(options.includes(slot),'missing upload slot '+slot);
         const f=c.files[slot];
-        if(!f) continue;
+        assert(f,'fixture missing '+slot);
         await js(`photoCategory.value=${JSON.stringify(slot)};if(!rightsConfirm.checked)rightsConfirm.click()`);
         await file('#photoFile',f.name);
         await wait('!uploadSubmit.disabled');
@@ -43,7 +54,9 @@ export async function probe({js,wait,file,events,python,tmp,send,url,batchReques
       execFileSync(python,['-B',fileURLToPath(new URL('./industry_grant.py',import.meta.url)),tmp,String(cases.indexOf(c))],{stdio:'inherit'});
       const versions=JSON.parse(readFileSync(join(tmp,'versions.json')));
       console.log(c.case,versions);
-      if(Object.keys(versions).length){
+      assert.equal(Object.keys(versions).length,chosen.length);
+      if(!specific.length) assert.deepEqual(versions['local-tour@1'],['storefront','interior','feature']);
+      {
         await js('recommendRefresh.click()');
         await sleep(1000);
         for(const [version,slots] of Object.entries(versions)){
@@ -65,7 +78,7 @@ export async function probe({js,wait,file,events,python,tmp,send,url,batchReques
         stage='batch';
         await wait('!submitBatch.disabled');
         await js('submitBatch.click()');
-        await wait('lines.children.length===2');
+        await wait('lines.children.length==='+chosen.length);
         const req=batchRequests.filter(r=>r.request.url.endsWith('/v1/batch')).at(-1);
         const batch=JSON.parse((await send('Network.getResponseBody',{requestId:req.requestId})).body);
         stage='render';
@@ -74,7 +87,7 @@ export async function probe({js,wait,file,events,python,tmp,send,url,batchReques
             '--data-dir',join(tmp,'db'),'--preview-dir',join(tmp,'preview'),'--synthetic','--once'],{timeout:100000});
         }
         stage='review';
-        await (await import('./full.mjs')).reviewPair({js,wait,tmp,send,url,events},batch);
+        await (await import('./full.mjs')).reviewBatch({js,wait,tmp,send,url,events},batch);
         stage='decode';
         execFileSync(python,['-B',fileURLToPath(new URL('./industry_decode.py',import.meta.url)),
           tmp,...batch.lines.map(l=>l.attempt)],{stdio:'inherit'});
@@ -82,9 +95,16 @@ export async function probe({js,wait,file,events,python,tmp,send,url,batchReques
       }
       stage='correct';
       await js('correctCategory.click()');
-      console.log(c.case,await js('document.body.innerText.includes("真实接口尚未开放")'));
+      const next=cases[(cases.indexOf(c)+1)%cases.length];
+      await wait('shopSummary.hidden');
+      await js(`industrySearch.value=${JSON.stringify(next.tag)};industrySearch.dispatchEvent(new Event('input'))`);
+      await js('shopSubmit.click()');
+      await wait('!shopSummary.hidden');
+      execFileSync(python,['-B',fileURLToPath(new URL('./industry_edit.py',import.meta.url)),
+        tmp,String(cases.indexOf(c)),String(cases.indexOf(next))],{stdio:'inherit'});
+      corrected.add(c.case);
     }catch(e){ console.log(c.case,stage,e.message); }
   }
-  console.log({usable:[...usable],delivered:[...delivered],passed:delivered.size});
-  return 2;
+  console.log({usable:[...usable],delivered:[...delivered],passed:delivered.size,corrected:corrected.size});
+  return corrected.size===cases.length?0:1;
 }

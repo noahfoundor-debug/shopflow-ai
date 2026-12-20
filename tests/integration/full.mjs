@@ -37,7 +37,7 @@ export async function finish({js,wait,tmp,send,url,events,playedHeaders},batch){
   assert.equal(batch.lines.length,2);
   assert(batch.lines.every(l=>l.state==='queued'));
   await arrived(tmp,'rendered');
-  const {panel,click,btn,open}=await reviewPair({js,wait,tmp,send,url,events},batch);
+  const {panel,click,btn,open}=await reviewBatch({js,wait,tmp,send,url,events},batch);
   const pot=createHash('sha256').update(readFileSync(join(tmp,'photos','pot.png'))).digest('hex');
   assert(await js(`(${panel}.querySelector("select").value="${pot}",${panel}.querySelector("select").value!=="")`));
   await click('撤销素材授权');
@@ -53,7 +53,7 @@ export async function finish({js,wait,tmp,send,url,events,playedHeaders},batch){
   console.log('PASS revoke');
 }
 
-export async function reviewPair({js,wait,tmp,send,url,events},batch){
+export async function reviewBatch({js,wait,tmp,send,url,events},batch){
   const panel='document.querySelector("section.panel.f5")';
   const btn=name=>`[...${panel}.querySelectorAll("button")].find(b=>b.textContent==="${name}")`;
   async function click(name){
@@ -65,9 +65,9 @@ export async function reviewPair({js,wait,tmp,send,url,events},batch){
   async function restore(){
     await send('Page.navigate',{url});
     await sleep(900);
-    await wait('lines.children.length===2 && !refreshBatch.disabled');
+    await wait('lines.children.length==='+batch.lines.length+' && !refreshBatch.disabled');
     await js('refreshBatch.click()');
-    await wait('!refreshBatch.disabled && lines.children.length===2');
+    await wait('!refreshBatch.disabled && lines.children.length==='+batch.lines.length);
   }
   async function open(i){
     await js(`lines.children[${i}].querySelector("button:last-child").click()`);
@@ -75,9 +75,9 @@ export async function reviewPair({js,wait,tmp,send,url,events},batch){
   }
   await send('Page.reload',{ignoreCache:true});
   await sleep(2400);
-  await wait('lines.children.length===2 && !refreshBatch.disabled');
+  await wait('lines.children.length==='+batch.lines.length+' && !refreshBatch.disabled');
   const links=[];
-  for(let i=0;i<2;i++){
+  for(let i=0;i<batch.lines.length;i++){
     await open(i);
     await click('复制审片链接');
     await wait(panel+'.innerText.includes("链接已复制")');

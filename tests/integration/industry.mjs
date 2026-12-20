@@ -2,8 +2,6 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 
-
-
 const read = path => JSON.parse(readFileSync(path,'utf8'));
 function copy(c,text){
   assert.equal(typeof text,'string');

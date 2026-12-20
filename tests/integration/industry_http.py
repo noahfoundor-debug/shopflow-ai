@@ -54,7 +54,7 @@ def check(client):
         assert "profile" not in result and result["category"] == category
         assert result["tagId"] == identity["legacy"].get(category,category)
         rows = call(client,detail+"/templates",store=store)["templates"]
-        expected = {v for v,p in profiles.items() if category in p["applicableCategories"]}
+        expected = {v for v,p in profiles.items() if result["tagId"] in p["applicableCategories"]}
         for t in rows:
             v = t["template_version"]
             if v not in profiles:
