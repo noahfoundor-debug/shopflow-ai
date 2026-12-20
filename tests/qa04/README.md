@@ -12,7 +12,7 @@
 
 可选 batchCases 为按模板版本索引的对象，每项含 confirmed（仅 item、revision、confirmation），正例另含 seconds、portrait=true、person=false。必须包括 hotpot-classic@1（15 秒）、hotpot-signature@1（20 秒）、hotpot-promo@1 和 hotpot-person@1。仅前两种无人物竖版允许建批，其余只预览。配置须来自独立真实确认记录，元数据检查不能替代成片解码。此选项会实际建批。模板拒绝暂按 422 INVALID 或 409 CONFLICT 检查。
 
-四个 POST 均带 tenant、store 和 Idempotency-Key。review 绑定 attempt 和 outputHash，deliver 返回 ticket、expiresMs 和 outputHash。download 同一路径按 Accept 使用不同键，JSON 清单严格限定 deliveryId、attempt、outputHash。GET result 八字段必备，issues 为非空字符串组成的数组，可为空数组。完整矩阵包含尚未自动化的场景。
+四个 POST 均带 tenant、store 和 Idempotency-Key。review 绑定 attempt 和 outputHash，deliver 返回 ticket、expiresMs 和 outputHash。download 同一路径按 Accept 使用不同键，JSON 清单严格限定 deliveryId、attempt、outputHash。GET result 八字段必备，issues 为非空字符串组成的数组，可为空数组。完整矩阵由 --b8 入口执行。
 
 ## 公开摘要隔离实测
 
@@ -45,8 +45,8 @@
 
 ## latest.txt 实测判定
 
-服务 PID 50856，端口 58004，已退出。未授权 403 REVOKED，授权后公开双条目建批 200，无机器码。混用令牌 403 DENIED，过期拒绝后重签取件 200，撤销后新键和原键均 403 REVOKED。依赖安装、模型下载、付费 API、GPU 租用均为 0。
+服务 PID 24168，端口 65089，已退出。未授权 403 REVOKED，授权后公开双条目建批 200，无机器码。混用令牌 403 DENIED，过期拒绝后重签取件 200，撤销后新键和原键均 403 REVOKED。依赖安装、模型下载、付费 API、GPU 租用均为 0。
 
 通过：双审交付、混店隔离、撤销旧链、文件篡改、清单校验、两条 MP4 全解码、已交付行不可取消、相邻失败重试、授权和版本复核。QA03 两项均通过，取消和重试前后取件摘要一致。
 
-待验：拒审拦截（两种拒审均阻断签票，自动拒审的 canDownload 未单独断言）、鉴权和幂等（缺匿名重放 review、deliver、revoke）、复核预览（缺预览凭证冒充下载票）。上述新增断言未重跑，原日志仅证明已有检查。未观察到失败。
+其余三项通过，合计 12/12，入口退出码 0。自动拒审时 canDownload 为假，匿名同键重放 review、deliver、revoke 均返回 401 LOGIN，预览凭证冒充下载票返回 403 DENIED。
