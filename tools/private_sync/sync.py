@@ -255,7 +255,14 @@ INT12_MATCHES = {
     ("tests/qa06/live_http.py", "c1f89f0ebde41a05548055a7295958b63d26f517"): {(35128, 35142)},
 }
 
-REVIEW_MATCHES = INT12_MATCHES | INT11_MATCHES | {
+REGRESSION_MATCHES = {
+    ("apps/web/src/app.js", "a45c91edcae191a539fe044ca8521337b81f4d0a"): {(1424, 1451), (69875, 69889), (69987, 70012)},
+    ("apps/web/src/slots.js", "d5282e4a54e79d395ef74ab27a5fede5e1d86da8"): {(113204, 113215)},
+    ("apps/web/tests/unit.test.mjs", "21f29fbda4ebe06189810c0e0a52430a25978ea6"): {(37638, 37650), (4272, 4302), (39063, 39077), (37849, 37862), (34018, 34032), (15694, 15712), (38282, 38296)},
+    ("tests/qa06/live_http.py", "1f9a954a94682d50af1e265bdecd54728a411ef8"): {(36188, 36202)},
+}
+
+REVIEW_MATCHES = REGRESSION_MATCHES | INT12_MATCHES | INT11_MATCHES | {
     ("apps/web/src/app.js", "4e9869035ff563924b8241c170e83363cc4fcc56"): {(1158, 1185)},
     ("apps/web/tests/unit.test.mjs", "8e8109acee1f00b3ba2d4c21d3173748307a6cbb"): {(4272, 4302), (15694, 15712), (34018, 34032)},
     ("services/api/batch_queue.py", "2335da29ef3d97896cf213afa90d6711362cdd3c"): {(13541, 13568)},

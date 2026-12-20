@@ -72,7 +72,7 @@ class Tests(unittest.TestCase):
     def test_batch_review_is_exact(self):
         for pairs, count in ((sync.BATCH_IMAGES, 2), (sync.BATCH_LEDGERS, 4),
                              (sync.BATCH_TOKEN_FIXTURES, 24),
-                             (sync.REVIEW_LEDGERS, 4), (sync.REVIEW_MATCHES, 64),
+                             (sync.REVIEW_LEDGERS, 4), (sync.REVIEW_MATCHES, 68),
                              (sync.INT12_ATTRIBUTES, 1),
                              (sync.INT11_TESTS, 1), (sync.INT11_MATCHES, 33)):
             self.assertEqual(len(pairs), count)
@@ -93,6 +93,15 @@ class Tests(unittest.TestCase):
         for pair, spans in sync.INT12_MATCHES.items():
             data = sync.run("git", "cat-file", "blob", pair[1])
             self.assertEqual({m.span() for m in sync.PATTERN.finditer(data.decode())}, spans)
+
+    def test_regression_matches_are_exact(self):
+        self.assertEqual(len(sync.REGRESSION_MATCHES), 4)
+        for (path, oid), spans in sync.REGRESSION_MATCHES.items():
+            with self.subTest(path=path, oid=oid):
+                data = sync.run("git", "cat-file", "blob", oid)
+                self.assertEqual({m.span() for m in sync.PATTERN.finditer(data.decode())}, spans)
+                self.assertEqual(sync.inspect(data + b" ", path), "sensitive pattern")
+                self.assertEqual(sync.inspect(data, "other/" + path), "sensitive pattern")
 
     def test_exact_images(self):
         self.assertEqual(len(sync.IMAGES), 21)
