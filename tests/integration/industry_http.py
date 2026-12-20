@@ -35,6 +35,17 @@ def call(client, route, data=None, store=None, expected=200):
 
 
 def check(client):
+    listed = client.request("GET", "/api/templates")
+    assert listed.status == 200
+    declared = set()
+    for row in listed.json()["templates"]:
+        version = f'{row["template_id"]}@{row["version"]}'
+        assert version == row["template_version"]
+        declared.add(version)
+    preview_only = declared - profiles.keys()
+    assert preview_only == {"hotpot-person@1", "hotpot-promo@1"}
+    assert declared >= profiles.keys()
+    print("Declared",len(declared),"preview only",sorted(preview_only),"render profiles",len(profiles))
     shops = "/api/shops"
     detail = shops+"/{id}"
     milk = identity["tags"]["奶茶店"]["id"]
@@ -72,6 +83,8 @@ def check(client):
     assert seen == profiles.keys() and len(seen)==11
     assert call(client,detail,dict(profile=dict(channel="unsupported")),store)["profile"] == dict(channel="unsupported")
     assert not call(client,detail+"/recommend",store=store)["recommendations"]
+    call(client,detail,dict(profile={}),store)
+    assert call(client,detail+"/recommend",store=store)["recommendations"]
     print("PASS shop create/read/update, profile negatives, templates and recommendations",len(seen))
 
 
