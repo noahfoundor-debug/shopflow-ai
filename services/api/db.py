@@ -538,10 +538,22 @@ def preview_name(template_id, store):
     return template_id + ".mp4"
 
 
+def matches_category(spec, category):
+    if not active(category):
+        return False
+    identity = LEGACY.get(category, category)
+    return any(LEGACY.get(value, value) == identity for value in spec["applicable_categories"])
+
+
+def legacy_job(spec, category):
+    # Only historical owner jobs may omit the shop category from their digest.
+    return category == spec["category"] and INDUSTRIES[category].get("legacy_jobs", False)
+
+
 def applicable(template, category):
     spec = CATALOG.get(template["template_version"])
-    return (active(category) and spec is not None and spec["category"] == template["category"]
-            and category in spec["applicable_categories"])
+    return (spec is not None and spec["category"] == template["category"]
+            and matches_category(spec, category))
 
 
 RENDER_SLOTS = {v: t["material_requirements"]["required_slots"] for v,t in RENDER_CONFIG.items()}
@@ -731,7 +743,7 @@ def candidates(conn, shop, photos, templates):
         if not any(p["format"] in t["material_requirements"]["accepted_formats"] for p in photos) and photos:
             continue
         selected.append(dict(t, priority=(settings.get("goal", "visit") != rules["goal"],
-                                          t["category"] != shop["category"], rules["cost"])))
+                                          LEGACY.get(t["category"], t["category"]) != LEGACY.get(shop["category"], shop["category"]), rules["cost"])))
     return photos, selected
 
 

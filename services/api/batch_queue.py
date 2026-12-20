@@ -130,7 +130,7 @@ def build_job(conn, cfg, snap):
         policy = db.INDUSTRIES[category]
         slots = {}
         for b in snap["bindings"]:
-            if policy.get("approved_scenes"):
+            if policy.get("approved_scenes") or template["category"] == "generic":
                 require(conn.execute("SELECT 1 FROM approved_scenes WHERE shop_id=? AND slot=? AND asset_hash=?",
                                      (store, b["slot"], b["assetHash"])).fetchone(), 403, "REVOKED")
             photo = db.get_photo_by_sha(conn, store, b["assetHash"])
@@ -144,7 +144,7 @@ def build_job(conn, cfg, snap):
                 path=str(cfg.data_dir / photo["storage_path"]))
         require(sorted(slots) == sorted(names) and len(slots) == len(snap["bindings"]),
                 409, "STALE_CONFIRMATION")
-        return dict(**({} if policy.get("legacy_jobs") else {"category": category}),
+        return dict(**({} if db.legacy_job(db.RENDER_CONFIG[version], category) else {"category": category}),
                     template=version, slots=slots, title=title, audio=audio,
                     snapshotHash=workflow.hash_snapshot(snap), templateHash=db.digest_json(template))
     except (ValueError, TypeError, KeyError, OverflowError):

@@ -437,7 +437,7 @@ class DbUnitTests(unittest.TestCase):
                 self.assertEqual(len(ids), len(set(ids)))
                 for t in templates:
                     self.assertTrue(t["name"])
-                    self.assertEqual(t["category"], "hotpot")
+                    self.assertTrue(db.applicable(t, "hotpot"))
                     self.assertGreaterEqual(len(t["slots"]), 1)
                     self.assertGreater(t["duration_ms"], 0)
                     self.assertTrue(t["material_requirements"])
@@ -848,7 +848,7 @@ class MainApiTests(unittest.TestCase):
         filtered = self.client.request("GET", "/api/templates?category=hotpot").json()
         self.assertGreaterEqual(filtered["count"], 3)
         for t in filtered["templates"]:
-            self.assertEqual(t["category"], "hotpot")
+            self.assertTrue(db.applicable(t, "hotpot"))
             self.assertTrue(t["name"])
             self.assertGreater(t["duration_ms"], 0)
             self.assertGreaterEqual(len(t["slots"]), 1)
@@ -1531,7 +1531,7 @@ class VideoPreviewTests(unittest.TestCase):
         self.assertEqual(data["video_status"], "available")
         self.assertNotIn(token, r.body.decode("utf-8"))
         matches = {m["template_id"]: m for m in data["matches"]}
-        self.assertEqual(set(matches), set(self.fixtures))
+        self.assertEqual(set(matches), set(self.fixtures) | ({"local-tour"} if db.IDENTITY else set()))
         for template_id, fixture in self.fixtures.items():
             m = matches[template_id]
             self.assertTrue(m["has_video"], template_id)

@@ -30,7 +30,7 @@ class RenderQueue(BatchFixture):
     def seed(self, version, category=None):
         template = version.split("@")[0]
         category = category or db.RENDER_CONFIG[version]["category"]
-        if category != "hotpot":
+        if not db.legacy_job(db.RENDER_CONFIG[version], category):
             self.shop = api.create_shop(self.client, name="清泉"+db.CATEGORY_LABELS[category], category=category).json()
             self.hashes = {}
             for i, slot in enumerate(render.TEMPLATES[version]):
@@ -92,8 +92,9 @@ class RenderQueue(BatchFixture):
         category = self.shop["category"]
         rec = self.post("recommend", dict(tenant=self.shop["tenant"], store=store,
                         photos=list(self.hashes.values()), industry=category)).json()
-        self.assertEqual({m["templateVersion"] for m in rec["matches"]},
-                         {v for v,t in db.CATALOG.items() if category in t["applicable_categories"]})
+        self.recommended = [m["templateVersion"] for m in rec["matches"]]
+        self.assertEqual(set(self.recommended),
+                         {v for v,t in db.CATALOG.items() if db.matches_category(t, category)})
         self.authorize(self.shop)
         item = self.confirm(template, template, bindings=bindings, params_hash=digest)
         self.bindings, self.digest = bindings, digest
@@ -263,7 +264,7 @@ class RenderQueue(BatchFixture):
                     matches = response.json()["matches"]
                     self.assertTrue(matches)
                     self.assertEqual({m["templateVersion"] for m in matches},
-                        {t["template_id"]+"@1" for t in db.TEMPLATES if category in t["applicable_categories"]})
+                        {t["template_id"]+"@1" for t in db.TEMPLATES if db.matches_category(t, category)})
             req, response = self._preview(self.shop, self.hashes, "missing", "partial",
                 version.split("@")[0], bindings=self.bindings[:-1])
             self.assertFalse(response.json()["confirmable"])
