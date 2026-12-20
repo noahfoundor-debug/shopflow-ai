@@ -12,7 +12,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageOps
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services" / "api"))
-from db import INDUSTRIES, RENDER_CONFIG, RENDER_SLOTS
+from db import INDUSTRIES, RENDER_CONFIG, RENDER_SLOTS, matches_category
 
 TEMPLATES = {v: tuple(names) for v, names in RENDER_SLOTS.items()}
 
@@ -100,8 +100,11 @@ def render(job: dict, expected_sha256: str, output, *, timeout=90,
         require(job["template"] in TEMPLATES, "unsupported template")
         spec = RENDER_CONFIG[job["template"]]
         category = spec["category"]
-        require(job.get("category") in spec["applicable_categories"] or
-                ("category" not in job and INDUSTRIES.get(category, {}).get("legacy_jobs")),
+        if "category" not in job and INDUSTRIES.get(category, {}).get("legacy_jobs"):
+            actual = category
+        else:
+            actual = job.get("category")
+        require(isinstance(actual, str) and matches_category(spec, actual),
                 "template category mismatch")
         names = TEMPLATES[job["template"]]
         duration = record["seconds"] = len(names)*5

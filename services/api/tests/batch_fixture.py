@@ -44,7 +44,7 @@ class BatchFixture(unittest.TestCase):
         spec = db.RENDER_CONFIG[version]
         category = self.shop["category"]
         policy = db.INDUSTRIES[category]
-        captions = {s["slot"]: s["slot"] if policy.get("legacy_jobs") else s["label"] for s in spec["slots"]}
+        captions = {s["slot"]: s["slot"] if db.legacy_job(spec, category) else s["label"] for s in spec["slots"]}
         slots = {}
         with closing(db.connect(self.cfg.db_path)) as conn:
             self.assertFalse(conn.execute("SELECT * FROM authorization WHERE shop_id=?", (store,)).fetchone())
@@ -53,9 +53,9 @@ class BatchFixture(unittest.TestCase):
                 slots[b["slot"]] = dict(confirmed=True, caption=captions[b["slot"]], crop=b["crop"],
                     assetHash=b["assetHash"], path=str(self.cfg.data_dir/photo["storage_path"]))
             job = dict(template=version, slots=slots, title=self.shop["name"], audio=audio)
-            if not policy.get("legacy_jobs"):
+            if not db.legacy_job(spec, category):
                 job["category"] = category
-            if policy.get("approved_scenes"):
+            if policy.get("approved_scenes") or spec["category"] == "generic":
                 conn.executemany("INSERT INTO approved_scenes VALUES(?,?,?)",
                                  [(store,b["slot"],b["assetHash"]) for b in bindings])
             digest = render.digest(job)
