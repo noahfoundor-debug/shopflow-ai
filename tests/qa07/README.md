@@ -16,6 +16,12 @@ python -B tests/qa07/run.py
 
 文本证据和视频内容分开记录。本机没有 ffmpeg 时，视频内容保持待验，不下载、不安装。依赖安装、模型下载、付费接口、GPU 和外部平台都是 0。视频和凭证不提交进库。
 
+五行业真实 HTTP 验收不改写撤权引用，也不在 a9d3f2f 上跑。下面的命令只归档 27f053de288e9b668f5b9e3e4a120804182f96d5，执行该提交已有的 services/api/tests/be07_acceptance.py。父提交必须是 a4f5d93a44d2dbe3e37cea04a3ea1b3691ba2d87。
+
+```text
+python -B tests/qa07/industries_live.py
+```
+
 总工正在复核真实视频导入和无预填标签入口。本验收不替代那项复核。
 
 退出 1 表示断言失败，2 表示仍有待验。
