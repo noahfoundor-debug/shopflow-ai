@@ -1,0 +1,103 @@
+﻿GROUP 1
+pid 7572 port 57152
+/health 200 {'has_video': False, 'max_upload_bytes': 20971520, 'preview_dir_configured': True, 'service': 'shopflow-api', 'static_root': 'apps/web (whitelist)', 'status': 'ok', 'time': 1797745615950, 'version': '0.2.0-be02.3', 'video_status': 'not_available'}
+batch 403 None   DENIED    []
+batch 200 None    845724d1591043747505a8f6b986d72b   [('0643c4d282e893c8a3ef9ad6c16e5b94', '042e018809724bc3ae0fa727dd4c0b75', 'queued', 'NONE'), ('c890282391dfbc2774e4bf6f8f4386c2', 'f22dae807ddd6ac3a2cce09cdeabe4f9', 'queued', 'NONE')]
+batch 422 None   INVALID    []
+batch 403 None   DENIED    []
+batch 403 None   DENIED    []
+pid 7572 exited 1
+跨店隔离 通过
+GROUP 2
+pid 36984 port 58455
+/health 200 {'has_video': False, 'max_upload_bytes': 20971520, 'preview_dir_configured': True, 'service': 'shopflow-api', 'static_root': 'apps/web (whitelist)', 'status': 'ok', 'time': 1797745619999, 'version': '0.2.0-be02.3', 'video_status': 'not_available'}
+batch 200 622d1ae4d36443348475eab7c3518938    335c818069ac706783204f2e3be33ee8   [('90095b33e16c2b51b2d7e0c799dce939', '64ef575fa2e6a605ed061f9e77443f0b', 'queued', 'NONE'), ('4438e77d51f304463ef24951c1fe17d1', '33f3ae36fbffe9aeee0640d87fe586a1', 'queued', 'NONE')]
+batch 200 622d1ae4d36443348475eab7c3518938    335c818069ac706783204f2e3be33ee8   [('90095b33e16c2b51b2d7e0c799dce939', '64ef575fa2e6a605ed061f9e77443f0b', 'queued', 'NONE'), ('4438e77d51f304463ef24951c1fe17d1', '33f3ae36fbffe9aeee0640d87fe586a1', 'queued', 'NONE')]
+batch 200 61db1e6839ad4f2998f85ea43785fa86    bbe9dba1526f14bd4f180356974a6a5d   [('00100ae3f54d18fe9ddf160835c4cf8b', '03d1cceed7474cd894bdce2550dcbcfe', 'queued', 'NONE'), ('25c25443218d702e2c7b78080d483af2', 'c1689cef107d93f1bb0708d7e2514650', 'queued', 'NONE')]
+batch 200 61db1e6839ad4f2998f85ea43785fa86    bbe9dba1526f14bd4f180356974a6a5d   [('00100ae3f54d18fe9ddf160835c4cf8b', '03d1cceed7474cd894bdce2550dcbcfe', 'queued', 'NONE'), ('25c25443218d702e2c7b78080d483af2', 'c1689cef107d93f1bb0708d7e2514650', 'queued', 'NONE')]
+batch 409 622d1ae4d36443348475eab7c3518938   CONFLICT    []
+batch 200 ec086d57e15041c28090105cc1727d16    60ecaeb8caa27ca57ad6a73bfe574e41   [('ccfbb2abb8bd9b93817987a806367279', '3d59c3edd27ec04d0513bc722914e54e', 'queued', 'NONE'), ('2672acc3858a3df3e0e8e28c48e5c6c8', '36a9fc415931b39af8a632fa1e924027', 'queued', 'NONE')]
+batch 409 ec086d57e15041c28090105cc1727d16   CONFLICT    []
+batch 200 114b98cff7074b3ca68cd251f5dd599c    f57b5c261242a4f51a60acd9eaaee1b4   [('58955e59854cf2d159affef96563a14f', 'fea74e34e84274e33744832f94adba25', 'queued', 'NONE'), ('4bb8e808bb551a620e21e5b8c67c61c2', '4d729575f327b9fa909f84bb7aac67f1', 'queued', 'NONE')]
+batch 401 114b98cff7074b3ca68cd251f5dd599c   LOGIN    []
+batch 403 114b98cff7074b3ca68cd251f5dd599c   DENIED    []
+batch 401 114b98cff7074b3ca68cd251f5dd599c   LOGIN    []
+batch 403 114b98cff7074b3ca68cd251f5dd599c   DENIED    []
+batch 409 114b98cff7074b3ca68cd251f5dd599c   CONFLICT    []
+batch 200 114b98cff7074b3ca68cd251f5dd599c    f57b5c261242a4f51a60acd9eaaee1b4   [('58955e59854cf2d159affef96563a14f', 'fea74e34e84274e33744832f94adba25', 'queued', 'NONE'), ('4bb8e808bb551a620e21e5b8c67c61c2', '4d729575f327b9fa909f84bb7aac67f1', 'queued', 'NONE')]
+pid 36984 exited 1
+重复与并发 通过
+GROUP 3
+pid 50116 port 58493
+/health 200 {'has_video': False, 'max_upload_bytes': 20971520, 'preview_dir_configured': True, 'service': 'shopflow-api', 'static_root': 'apps/web (whitelist)', 'status': 'ok', 'time': 1797745622008, 'version': '0.2.0-be02.3', 'video_status': 'not_available'}
+batch 200 first    244e8e95a9a16e2c7f1fa92f5dd271f6   [('e3338ef2df09f37f452c9d7b82b20143', '370983533074bb7647c20460cdc5e147', 'queued', 'NONE'), ('5a2715d389418f718db80577f9fe2bb9', '0c0aa3e65971c08aef10c66cc67840f8', 'queued', 'NONE')]
+status 200 poll 244e8e95a9a16e2c7f1fa92f5dd271f6      [('e3338ef2df09f37f452c9d7b82b20143', '370983533074bb7647c20460cdc5e147', 'queued', 'NONE'), ('5a2715d389418f718db80577f9fe2bb9', '0c0aa3e65971c08aef10c66cc67840f8', 'queued', 'NONE')]
+status 200 poll 244e8e95a9a16e2c7f1fa92f5dd271f6      [('e3338ef2df09f37f452c9d7b82b20143', '370983533074bb7647c20460cdc5e147', 'failed', 'TIMEOUT'), ('5a2715d389418f718db80577f9fe2bb9', '0c0aa3e65971c08aef10c66cc67840f8', 'queued', 'NONE')]
+batch 200 first    244e8e95a9a16e2c7f1fa92f5dd271f6   [('e3338ef2df09f37f452c9d7b82b20143', '370983533074bb7647c20460cdc5e147', 'queued', 'NONE'), ('5a2715d389418f718db80577f9fe2bb9', '0c0aa3e65971c08aef10c66cc67840f8', 'queued', 'NONE')]
+status 409 poll changed  CONFLICT    []
+status 200 e11206fdcd974dea860ccfae72e47aab 244e8e95a9a16e2c7f1fa92f5dd271f6      [('e3338ef2df09f37f452c9d7b82b20143', '370983533074bb7647c20460cdc5e147', 'failed', 'TIMEOUT'), ('5a2715d389418f718db80577f9fe2bb9', '0c0aa3e65971c08aef10c66cc67840f8', 'checking', 'NONE')]
+retry 409 None 244e8e95a9a16e2c7f1fa92f5dd271f6 0c0aa3e65971c08aef10c66cc67840f8 CONFLICT    []
+status 200 e11206fdcd974dea860ccfae72e47aab 244e8e95a9a16e2c7f1fa92f5dd271f6      [('e3338ef2df09f37f452c9d7b82b20143', '370983533074bb7647c20460cdc5e147', 'failed', 'TIMEOUT'), ('5a2715d389418f718db80577f9fe2bb9', '0c0aa3e65971c08aef10c66cc67840f8', 'checking', 'NONE')]
+retry 200 0f571bb3b9ad49b4ac162f235ae06266 244e8e95a9a16e2c7f1fa92f5dd271f6 370983533074bb7647c20460cdc5e147   queued 8bdf51715a218ffe11f6be6501e27ff0 []
+retry 200 0f571bb3b9ad49b4ac162f235ae06266 244e8e95a9a16e2c7f1fa92f5dd271f6 370983533074bb7647c20460cdc5e147   queued 8bdf51715a218ffe11f6be6501e27ff0 []
+retry 409 None 244e8e95a9a16e2c7f1fa92f5dd271f6 370983533074bb7647c20460cdc5e147 CONFLICT    []
+status 200 e11206fdcd974dea860ccfae72e47aab 244e8e95a9a16e2c7f1fa92f5dd271f6      [('e3338ef2df09f37f452c9d7b82b20143', '8bdf51715a218ffe11f6be6501e27ff0', 'queued', 'NONE'), ('5a2715d389418f718db80577f9fe2bb9', '0c0aa3e65971c08aef10c66cc67840f8', 'checking', 'NONE')]
+status 200 e11206fdcd974dea860ccfae72e47aab 244e8e95a9a16e2c7f1fa92f5dd271f6      [('e3338ef2df09f37f452c9d7b82b20143', '8bdf51715a218ffe11f6be6501e27ff0', 'queued', 'NONE'), ('5a2715d389418f718db80577f9fe2bb9', '0c0aa3e65971c08aef10c66cc67840f8', 'checking', 'NONE')]
+pid 50116 exited 1
+部分失败重试 待联调 checking protected, delivered unavailable
+GROUP 4
+pid 47420 port 58530
+/health 200 {'has_video': False, 'max_upload_bytes': 20971520, 'preview_dir_configured': True, 'service': 'shopflow-api', 'static_root': 'apps/web (whitelist)', 'status': 'ok', 'time': 1797745624345, 'version': '0.2.0-be02.3', 'video_status': 'not_available'}
+batch 403 None   REVOKED    []
+batch 200 first    ab61a4aa4c245514a915d67a8c743262   [('cac8a07c9f709c5b6ff2ff26c34471e3', '74af732ac05739bef62c12abcb34d2be', 'queued', 'NONE'), ('945af99c74c54abd2b953154ed4cb45c', 'e56e7bfc4d6b6714955144b278d56d15', 'queued', 'NONE')]
+status 200 poll ab61a4aa4c245514a915d67a8c743262      [('cac8a07c9f709c5b6ff2ff26c34471e3', '74af732ac05739bef62c12abcb34d2be', 'queued', 'NONE'), ('945af99c74c54abd2b953154ed4cb45c', 'e56e7bfc4d6b6714955144b278d56d15', 'queued', 'NONE')]
+expired
+batch 403 first   REVOKED    []
+batch 403 None   REVOKED    []
+status 200 poll ab61a4aa4c245514a915d67a8c743262      [('cac8a07c9f709c5b6ff2ff26c34471e3', '74af732ac05739bef62c12abcb34d2be', 'queued', 'NONE'), ('945af99c74c54abd2b953154ed4cb45c', 'e56e7bfc4d6b6714955144b278d56d15', 'queued', 'NONE')]
+download 403 None ab61a4aa4c245514a915d67a8c743262  DENIED    []
+revoked
+batch 403 first   REVOKED    []
+batch 403 None   REVOKED    []
+status 200 poll ab61a4aa4c245514a915d67a8c743262      [('cac8a07c9f709c5b6ff2ff26c34471e3', '74af732ac05739bef62c12abcb34d2be', 'queued', 'NONE'), ('945af99c74c54abd2b953154ed4cb45c', 'e56e7bfc4d6b6714955144b278d56d15', 'queued', 'NONE')]
+download 403 None ab61a4aa4c245514a915d67a8c743262  DENIED    []
+batch 409 first   STALE_CONFIRMATION    []
+batch 409 None   STALE_CONFIRMATION    []
+pid 47420 exited 1
+撤权与过期确认 通过
+GROUP 5
+pid 41476 port 65425
+/health 200 {'has_video': False, 'max_upload_bytes': 20971520, 'preview_dir_configured': True, 'service': 'shopflow-api', 'static_root': 'apps/web (whitelist)', 'status': 'ok', 'time': 1797745626322, 'version': '0.2.0-be02.3', 'video_status': 'not_available'}
+batch 200 first    ba9c15411658b39a34227682e438392b   [('094e0fb6f089e3b98bd2347203313136', '9ddb650d2d5b28e8f4f2b5985ee1b1c3', 'queued', 'NONE'), ('3c7a864d2b37b03fa5ddf49048cad6fb', '08faa3ac1989edfb4045b13f1a83ece0', 'queued', 'NONE')]
+status 200 poll ba9c15411658b39a34227682e438392b      [('094e0fb6f089e3b98bd2347203313136', '9ddb650d2d5b28e8f4f2b5985ee1b1c3', 'queued', 'NONE'), ('3c7a864d2b37b03fa5ddf49048cad6fb', '08faa3ac1989edfb4045b13f1a83ece0', 'queued', 'NONE')]
+status 200 poll ba9c15411658b39a34227682e438392b      [('094e0fb6f089e3b98bd2347203313136', '9ddb650d2d5b28e8f4f2b5985ee1b1c3', 'failed', 'TIMEOUT'), ('3c7a864d2b37b03fa5ddf49048cad6fb', '08faa3ac1989edfb4045b13f1a83ece0', 'queued', 'NONE')]
+batch 200 first    ba9c15411658b39a34227682e438392b   [('094e0fb6f089e3b98bd2347203313136', '9ddb650d2d5b28e8f4f2b5985ee1b1c3', 'queued', 'NONE'), ('3c7a864d2b37b03fa5ddf49048cad6fb', '08faa3ac1989edfb4045b13f1a83ece0', 'queued', 'NONE')]
+status 409 poll changed  CONFLICT    []
+status 200 None ba9c15411658b39a34227682e438392b      [('094e0fb6f089e3b98bd2347203313136', '9ddb650d2d5b28e8f4f2b5985ee1b1c3', 'failed', 'TIMEOUT'), ('3c7a864d2b37b03fa5ddf49048cad6fb', '08faa3ac1989edfb4045b13f1a83ece0', 'queued', 'NONE')]
+pid 41476 exited 1
+pid 23284 port 65458
+/health 200 {'has_video': False, 'max_upload_bytes': 20971520, 'preview_dir_configured': True, 'service': 'shopflow-api', 'static_root': 'apps/web (whitelist)', 'status': 'ok', 'time': 1797745628163, 'version': '0.2.0-be02.3', 'video_status': 'not_available'}
+status 200 None ba9c15411658b39a34227682e438392b      [('094e0fb6f089e3b98bd2347203313136', '9ddb650d2d5b28e8f4f2b5985ee1b1c3', 'failed', 'TIMEOUT'), ('3c7a864d2b37b03fa5ddf49048cad6fb', '08faa3ac1989edfb4045b13f1a83ece0', 'queued', 'NONE')]
+batch 200 first    ba9c15411658b39a34227682e438392b   [('094e0fb6f089e3b98bd2347203313136', '9ddb650d2d5b28e8f4f2b5985ee1b1c3', 'queued', 'NONE'), ('3c7a864d2b37b03fa5ddf49048cad6fb', '08faa3ac1989edfb4045b13f1a83ece0', 'queued', 'NONE')]
+pid 23284 exited 1
+重启恢复 通过
+GROUP 6
+pid 14520 port 65464
+/health 200 {'has_video': False, 'max_upload_bytes': 20971520, 'preview_dir_configured': True, 'service': 'shopflow-api', 'static_root': 'apps/web (whitelist)', 'status': 'ok', 'time': 1797745628486, 'version': '0.2.0-be02.3', 'video_status': 'not_available'}
+batch 200 first    5e1af43c12af1f573ec3c6986889ee4d   [('9658e6b932bc14c9f733fd4961fc1c14', 'f0704d426fdebcd0201fc42a785044f7', 'queued', 'NONE'), ('912c370a5d5ef970ecd878a72718a7a5', 'eb8e7b1ac02c51e618758682fab4d24d', 'queued', 'NONE'), ('f6ce753a9cfb6bb9260023852dab82a9', '437c21d1de3aa59e71ebf10532ace143', 'queued', 'NONE'), ('457878a155b25747cda5bcdc103e0675', '427ea8f70b707bfc4a7269acc5ce5df3', 'queued', 'NONE')]
+status 200 poll 5e1af43c12af1f573ec3c6986889ee4d      [('9658e6b932bc14c9f733fd4961fc1c14', 'f0704d426fdebcd0201fc42a785044f7', 'queued', 'NONE'), ('912c370a5d5ef970ecd878a72718a7a5', 'eb8e7b1ac02c51e618758682fab4d24d', 'queued', 'NONE'), ('f6ce753a9cfb6bb9260023852dab82a9', '437c21d1de3aa59e71ebf10532ace143', 'queued', 'NONE'), ('457878a155b25747cda5bcdc103e0675', '427ea8f70b707bfc4a7269acc5ce5df3', 'queued', 'NONE')]
+status 200 poll 5e1af43c12af1f573ec3c6986889ee4d      [('9658e6b932bc14c9f733fd4961fc1c14', 'f0704d426fdebcd0201fc42a785044f7', 'failed', 'TIMEOUT'), ('912c370a5d5ef970ecd878a72718a7a5', 'eb8e7b1ac02c51e618758682fab4d24d', 'queued', 'NONE'), ('f6ce753a9cfb6bb9260023852dab82a9', '437c21d1de3aa59e71ebf10532ace143', 'queued', 'NONE'), ('457878a155b25747cda5bcdc103e0675', '427ea8f70b707bfc4a7269acc5ce5df3', 'queued', 'NONE')]
+batch 200 first    5e1af43c12af1f573ec3c6986889ee4d   [('9658e6b932bc14c9f733fd4961fc1c14', 'f0704d426fdebcd0201fc42a785044f7', 'queued', 'NONE'), ('912c370a5d5ef970ecd878a72718a7a5', 'eb8e7b1ac02c51e618758682fab4d24d', 'queued', 'NONE'), ('f6ce753a9cfb6bb9260023852dab82a9', '437c21d1de3aa59e71ebf10532ace143', 'queued', 'NONE'), ('457878a155b25747cda5bcdc103e0675', '427ea8f70b707bfc4a7269acc5ce5df3', 'queued', 'NONE')]
+status 409 poll changed  CONFLICT    []
+status 200 29040eb6717243e5881bfe2d2225af56 5e1af43c12af1f573ec3c6986889ee4d      [('9658e6b932bc14c9f733fd4961fc1c14', 'f0704d426fdebcd0201fc42a785044f7', 'failed', 'TIMEOUT'), ('912c370a5d5ef970ecd878a72718a7a5', 'eb8e7b1ac02c51e618758682fab4d24d', 'checking', 'NONE'), ('f6ce753a9cfb6bb9260023852dab82a9', '437c21d1de3aa59e71ebf10532ace143', 'running', 'NONE'), ('457878a155b25747cda5bcdc103e0675', '427ea8f70b707bfc4a7269acc5ce5df3', 'queued', 'NONE')]
+cancel 409 572e56dba1af41b8bfc628d53c9e585a  f0704d426fdebcd0201fc42a785044f7 CONFLICT    []
+status 200 29040eb6717243e5881bfe2d2225af56 5e1af43c12af1f573ec3c6986889ee4d      [('9658e6b932bc14c9f733fd4961fc1c14', 'f0704d426fdebcd0201fc42a785044f7', 'failed', 'TIMEOUT'), ('912c370a5d5ef970ecd878a72718a7a5', 'eb8e7b1ac02c51e618758682fab4d24d', 'checking', 'NONE'), ('f6ce753a9cfb6bb9260023852dab82a9', '437c21d1de3aa59e71ebf10532ace143', 'running', 'NONE'), ('457878a155b25747cda5bcdc103e0675', '427ea8f70b707bfc4a7269acc5ce5df3', 'queued', 'NONE')]
+cancel 409 90f8035d580f481bb4989bf5790f5a4d  eb8e7b1ac02c51e618758682fab4d24d CONFLICT    []
+status 200 29040eb6717243e5881bfe2d2225af56 5e1af43c12af1f573ec3c6986889ee4d      [('9658e6b932bc14c9f733fd4961fc1c14', 'f0704d426fdebcd0201fc42a785044f7', 'failed', 'TIMEOUT'), ('912c370a5d5ef970ecd878a72718a7a5', 'eb8e7b1ac02c51e618758682fab4d24d', 'checking', 'NONE'), ('f6ce753a9cfb6bb9260023852dab82a9', '437c21d1de3aa59e71ebf10532ace143', 'running', 'NONE'), ('457878a155b25747cda5bcdc103e0675', '427ea8f70b707bfc4a7269acc5ce5df3', 'queued', 'NONE')]
+cancel 409 46aaddabff7d421ab2f2c0cac5ef409e  437c21d1de3aa59e71ebf10532ace143 CONFLICT    []
+status 200 29040eb6717243e5881bfe2d2225af56 5e1af43c12af1f573ec3c6986889ee4d      [('9658e6b932bc14c9f733fd4961fc1c14', 'f0704d426fdebcd0201fc42a785044f7', 'failed', 'TIMEOUT'), ('912c370a5d5ef970ecd878a72718a7a5', 'eb8e7b1ac02c51e618758682fab4d24d', 'checking', 'NONE'), ('f6ce753a9cfb6bb9260023852dab82a9', '437c21d1de3aa59e71ebf10532ace143', 'running', 'NONE'), ('457878a155b25747cda5bcdc103e0675', '427ea8f70b707bfc4a7269acc5ce5df3', 'queued', 'NONE')]
+cancel 200 21a8d07e1de34f9ba16c60b03313673b  427ea8f70b707bfc4a7269acc5ce5df3   cancelled  []
+status 200 29040eb6717243e5881bfe2d2225af56 5e1af43c12af1f573ec3c6986889ee4d      [('9658e6b932bc14c9f733fd4961fc1c14', 'f0704d426fdebcd0201fc42a785044f7', 'failed', 'TIMEOUT'), ('912c370a5d5ef970ecd878a72718a7a5', 'eb8e7b1ac02c51e618758682fab4d24d', 'checking', 'NONE'), ('f6ce753a9cfb6bb9260023852dab82a9', '437c21d1de3aa59e71ebf10532ace143', 'running', 'NONE'), ('457878a155b25747cda5bcdc103e0675', '427ea8f70b707bfc4a7269acc5ce5df3', 'cancelled', 'CANCELLED')]
+cancel 200 21a8d07e1de34f9ba16c60b03313673b  427ea8f70b707bfc4a7269acc5ce5df3   cancelled  []
+pid 14520 exited 1
+排队取消 待联调 取消状态样本不全
