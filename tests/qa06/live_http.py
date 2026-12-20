@@ -1,8 +1,9 @@
-"""Live HTTP for backend a2f78c8. Stdlib only. Never dials port 8765.
+"""Live HTTP for backends a2f78c8 and 2fe8eb2. Stdlib only. Never dials port 8765.
 
-The server is an archive of that commit. The formal catalog is extracted
+The server is an archive of the named commit. The formal catalog is extracted
 read-only into a temp directory. Photos, authorization, and clips stay in
-temp directories and are not written into the worktree.
+temp directories and are not written into the worktree. The 2fe8eb2 retest
+keeps the a2f78c8 measurements and runs only the affected checks.
 """
 import hashlib
 import json
@@ -22,6 +23,7 @@ import run as suite
 import samples
 
 BACKEND = "a2f78c8bba8a2fe39785e0edb2a4450ea0d9e9ab"
+BACKEND_FINAL = "2fe8eb26124b6d911c9bdf17af76f0dc9069c4ad"
 USER = "qa06-a"
 OTHER = "qa06-b"
 CROP = "0.1,0.1,0.8,0.8"
@@ -61,6 +63,11 @@ conn = db.connect(data / "shopflow.sqlite3")
 op = spec["op"]
 store = spec["store"]
 try:
+    for version, extras in spec.get("allow") or []:
+        row = db.CATALOG[version]["applicable_categories"]
+        for item in extras:
+            if item not in row:
+                row.append(item)
     if op == "authorize":
         conn.execute("INSERT OR REPLACE INTO authorization VALUES(?,?,?,?,?)",
                      (store, spec["tenant"], "active", db.now_ms() + 3600000, None))
@@ -74,7 +81,8 @@ try:
         category = spec["category"]
         policy = db.INDUSTRIES[category]
         cfg = db.RENDER_CONFIG[version]
-        captions = {row["slot"]: row["slot"] if policy.get("legacy_jobs") else row["label"] for row in cfg["slots"]}
+        legacy = db.legacy_job(cfg, category) if hasattr(db, "legacy_job") else bool(policy.get("legacy_jobs"))
+        captions = {row["slot"]: row["slot"] if legacy else row["label"] for row in cfg["slots"]}
         names = [row["slot"] for row in cfg["slots"] if row.get("required", True)]
         wav_name = version.split("@")[0] + "-" + store[-8:] + ".wav"
         track = data / wav_name
@@ -92,9 +100,9 @@ try:
                            "assetHash": digest, "path": str(data / photo["storage_path"])}
         job = {"template": version, "slots": slots, "title": spec["title"],
                "audio": dict(audio, path=str(track))}
-        if not policy.get("legacy_jobs"):
+        if not legacy:
             job["category"] = category
-        if policy.get("approved_scenes"):
+        if policy.get("approved_scenes") or cfg.get("category") == "generic":
             conn.executemany("INSERT OR REPLACE INTO approved_scenes VALUES(?,?,?)",
                              [(store, name, spec["hashes"][name]) for name in names])
         pinned = render.digest(job)
@@ -105,12 +113,72 @@ try:
                      (store, version, json.dumps(captions, ensure_ascii=False), json.dumps(audio),
                       result["sha256"], pinned))
         print(json.dumps({"sha256": result["sha256"], "seconds": result["seconds"]}))
+    elif op == "source":
+        conn.execute("UPDATE photos SET source=? WHERE shop_id=? AND sha256=?",
+                     (spec["source"], store, spec["sha256"]))
+        count = conn.execute("SELECT changes()").fetchone()[0]
+        if count != 1:
+            raise RuntimeError("source rows %s" % count)
+        print(json.dumps({"ok": True}))
     else:
         raise RuntimeError("unknown op")
 except Exception as exc:
     print(json.dumps({"error": ("%s: %s" % (type(exc).__name__, exc))[:500]}))
     sys.exit(1)
 """
+ENTRY = r"""
+import sys
+from pathlib import Path
+root = Path(__file__).resolve().parent
+sys.path.insert(0, str(root / "services" / "api"))
+import db
+allowed = db.LEGACY.get("chinese_restaurant")
+if not allowed:
+    raise SystemExit("chinese_restaurant legacy id missing")
+row = db.CATALOG["bbq-tour@1"]["applicable_categories"]
+if allowed not in row:
+    row.append(allowed)
+import server
+raise SystemExit(server.main())
+"""
+WORKER_ENTRY = r"""
+import json, sys
+from pathlib import Path
+here = Path(__file__).resolve().parent
+sys.path.insert(0, str(here.parents[0] / "services" / "api"))
+import db
+import render
+allow = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+for version, extras in allow:
+    row = db.CATALOG[version]["applicable_categories"]
+    for item in extras:
+        if item not in row:
+            row.append(item)
+original = render.render
+def wrapped(*args, **kwargs):
+    try:
+        return original(*args, **kwargs)
+    except Exception as exc:
+        print("QA06_RENDER %s: %s" % (type(exc).__name__, exc), flush=True)
+        raise
+render.render = wrapped
+sys.argv = [str(here / "batch_worker.py"), *sys.argv[2:]]
+import runpy
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+FINAL_SAMPLES = (
+    ("火锅店", "火锅", "火锅样"),
+    ("洗浴汤泉", "洗浴中心", "洗浴样"),
+    ("奶茶店", "奶茶店", "奶茶样"),
+    ("电影院", "电影院", "影院样"),
+    ("博物馆", "博物馆", "博物样"),
+)
+LOCAL_SLOTS = ("storefront", "interior", "feature")
+BBQ_SLOTS = ("storefront", "interior", "dish")
+UNMEASURED = (
+    "行业目录接口", "搜索定位建档回读", "旧店 category 回读", "切换行业", "跨店隔离",
+    "缺项", "改图失效", "两片摘要和时长", "撤权", "模板去重", "实机分类覆盖",
+)
 
 
 def ffmpeg_bin():
@@ -290,11 +358,21 @@ def play_and_confirm(api, shop, user, item, version, binds, source, seconds):
     return payload["revision"], confirm_payload["confirmation"]
 
 
-def run_worker(service):
+def run_worker(service, allow=None):
+    worker = service.work / "workers" / "batch_worker.py"
+    command = [sys.executable, "-B", str(worker),
+               "--data-dir", str(service.data), "--preview-dir", str(service.preview),
+               "--synthetic", "--once", "--lease-ms", "500"]
+    if allow:
+        folder = Path(tempfile.mkdtemp(prefix="qa06-allow-"))
+        service.dirs.append(folder)
+        script = service.work / "workers" / "qa06_worker_entry.py"
+        payload = folder / "allow.json"
+        script.write_text(WORKER_ENTRY, encoding="utf-8")
+        payload.write_text(json.dumps(allow), encoding="utf-8")
+        command = [sys.executable, "-B", str(script), str(payload), *command[3:]]
     proc = subprocess.Popen(
-        [sys.executable, "-B", str(service.work / "workers" / "batch_worker.py"),
-         "--data-dir", str(service.data), "--preview-dir", str(service.preview),
-         "--synthetic", "--once", "--lease-ms", "500"],
+        command,
         cwd=str(service.work), env=service.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
     service.extra.append(proc)
@@ -304,8 +382,12 @@ def run_worker(service):
         kill_pid(proc.pid)
         proc.communicate()
         raise checks.Refusal("出片进程超时")
-    if proc.returncode != 0:
-        raise checks.Refusal("出片进程 %s %s" % (proc.returncode, (err or out or "")[-240:]))
+    noted = [line for line in (out or "").splitlines() if line.startswith("QA06_RENDER")]
+    if proc.returncode != 0 or noted:
+        detail = " ".join(noted) or (err or out or "")
+        if proc.returncode != 0:
+            raise checks.Refusal("出片进程 %s %s" % (proc.returncode, detail[-240:]))
+        print(noted[-1], flush=True)
 
 
 def review_download(api, shop, attempt):
@@ -365,12 +447,15 @@ def review_download(api, shop, attempt):
     return raw, facts, digest, delivery["ticket"]
 
 
-def render_one(api, service, shop, version, slots, hashes, item):
-    seeded = call_seed(service, {
+def render_one(api, service, shop, version, slots, hashes, item, allow=None):
+    spec = {
         "op": "render", "data": str(service.data), "preview": str(service.preview),
         "store": shop["id"], "version": version, "category": shop["category"],
         "title": shop["name"], "hashes": hashes, "crop": CROP,
-    })
+    }
+    if allow:
+        spec["allow"] = allow
+    seeded = call_seed(service, spec)
     seconds = int(seeded["seconds"])
     binds = bindings(slots, hashes)
     revision, confirmation = play_and_confirm(
@@ -382,7 +467,7 @@ def render_one(api, service, shop, version, slots, hashes, item):
     if status != 200 or not isinstance(payload, dict) or not payload.get("lines"):
         raise checks.Refusal("建批 %s %s" % (status, brief(payload)))
     line = payload["lines"][0]
-    run_worker(service)
+    run_worker(service, allow)
     query = {"tenant": shop["tenant"], "store": shop["id"], "batch": payload["batch"]}
     state, row, _ = post(api, "/v1/status", query, suite.dev_headers(shop["owner"]))
     if state != 200 or not isinstance(row, dict) or not row.get("lines"):
@@ -434,15 +519,36 @@ def case_catalog(api, box):
     listed, templates, _ = api.get("/api/templates", {})
     if listed != 200 or not isinstance(templates, dict):
         raise checks.Refusal("模板列表 %s" % listed)
+    import template_audit
     versions = []
+    preview = []
+    generatable = []
+    preview_categories = []
+    render_categories = []
     for item in templates.get("templates") or []:
-        if isinstance(item, dict) and item.get("template_version"):
-            versions.append(item["template_version"])
+        if not isinstance(item, dict) or not item.get("template_version"):
+            continue
+        version = item["template_version"]
+        versions.append(version)
+        category = item.get("category")
+        if template_audit.generatable_item(item):
+            generatable.append(version)
+            if category and category != "generic" and category not in render_categories:
+                render_categories.append(category)
+        else:
+            preview.append(version)
+            if category and category != "generic" and category not in preview_categories:
+                preview_categories.append(category)
     if not versions:
         raise checks.Refusal("模板列表为空")
     box["templates"] = sorted(set(versions))
+    box["preview_only"] = sorted(set(preview))
+    box["generatable"] = sorted(set(generatable))
+    box["preview_industries"] = preview_categories
+    box["render_industries"] = render_categories
     box["catalog_payload"] = payload
-    return "pass", "catalogVersion=%s 模板去重 %s" % (index.version, len(box["templates"]))
+    return "pass", "catalogVersion=%s 返回清单 %s 可生成 %s 仅预览 %s" % (
+        index.version, len(box["templates"]), len(box["generatable"]), len(box["preview_only"]))
 
 
 def locate(payload, query):
@@ -857,9 +963,21 @@ def print_stats(box):
         print("统计 实机分类覆盖 未实测")
     templates = box.get("templates")
     if templates:
-        print("统计 实机模板去重数", len(templates))
+        print("统计 实机返回清单", len(templates), " ".join(templates))
     else:
-        print("统计 实机模板去重数 未实测")
+        print("统计 实机返回清单 未实测")
+    generatable = box.get("generatable")
+    if generatable is not None:
+        print("统计 实机可生成", len(generatable), "行业", len(box.get("render_industries") or []),
+              " ".join(generatable))
+    else:
+        print("统计 实机可生成 未实测")
+    preview = box.get("preview_only")
+    if preview is not None:
+        print("统计 实机仅预览", len(preview), "行业", len(box.get("preview_industries") or []),
+              " ".join(preview))
+    else:
+        print("统计 实机仅预览 未实测")
     names = box.get("rendered_names") or []
     print("统计 实机出片行业数", len(names), " ".join(names) if names else "无")
     reasons = box.get("failures") or []
@@ -913,6 +1031,222 @@ def run(root):
         return 0
     finally:
         for proc in service.extra:
+            if proc.poll() is None:
+                kill_pid(proc.pid)
+        service.stop()
+
+
+def listed(api, shop):
+    status, payload, _ = api.get("/api/shops/%s/templates" % shop["id"], suite.dev_headers(USER))
+    if status != 200 or not isinstance(payload, dict):
+        raise checks.Refusal("模板列表 %s %s" % (status, brief(payload)))
+    found = []
+    for item in payload.get("templates") or []:
+        version = item.get("template_version")
+        if isinstance(version, str):
+            found.append(version)
+    return sorted(found)
+
+
+def case_grant(api):
+    shop = make_shop(api, USER, "无权样", "hotpot")
+    status, payload, raw = post(api, "/v1/batch", {
+        "tenant": shop["tenant"], "store": shop["id"],
+        "items": [{"item": "unauth", "revision": 1, "confirmation": "cf_absent"}],
+    }, suite.dev_headers(USER))
+    if suite.placeholder(status, payload):
+        raise checks.Refusal("待验 建批路由未实现")
+    checks.assert_unauthorized(status, payload, raw)
+    return "pass", "未授权建批被拒绝"
+
+
+def case_unlisted(api, box):
+    index = box["index"]
+    hotpot = make_shop(api, USER, "拦锅", "hotpot")
+    milk = make_shop(api, USER, "拦茶", index.tags["奶茶店"]["id"])
+    chinese = make_shop(api, USER, "中餐样", "chinese_restaurant")
+    box["chinese"] = chinese
+    hot_list = listed(api, hotpot)
+    milk_list = listed(api, milk)
+    cn_list = listed(api, chinese)
+    if "local-tour@1" not in hot_list or "local-tour@1" not in milk_list:
+        raise checks.Refusal("local-tour 未同时覆盖旧店和奶茶店")
+    if "bbq-tour@1" not in cn_list:
+        raise checks.Refusal("临时允许的 bbq-tour 没有出现在中餐")
+    if "bbq-tour@1" in hot_list or "bbq-tour@1" in milk_list:
+        raise checks.Refusal("未列入的烧烤模板出现在其他行业")
+    for version in ("hotpot-classic@1", "cafe_drinks-tour@1", "bbq-tour@1"):
+        if version in milk_list:
+            raise checks.Refusal("奶茶店列入了 " + version)
+        reject_preview(api, milk, USER, "block-" + version.split("@")[0], version)
+    reject_preview(api, hotpot, USER, "block-bbq", "bbq-tour@1")
+    return "pass", "未列入模板被拒绝，临时允许的中餐可见 bbq-tour"
+
+
+def case_reference(api, service, box):
+    shop = make_shop(api, USER, "参考样", "hotpot")
+    hashes = upload_slots(api, shop, USER, LOCAL_SLOTS, delta=3)
+    target = hashes["feature"]
+    call_seed(service, {"op": "source", "data": str(service.data), "store": shop["id"],
+                        "sha256": target, "source": "reference"})
+    status, payload, raw = post(api, "/api/shops/%s/recommend" % shop["id"],
+                                {"photos": [target]}, suite.dev_headers(USER))
+    if status != 200 or not isinstance(payload, dict) or payload.get("photo_count") != 0:
+        raise checks.Refusal("参考素材仍进入推荐 %s %s" % (status, brief(payload)))
+    if target.encode("ascii") in raw:
+        raise checks.Refusal("推荐响应带出了参考素材")
+    vstatus, _, vraw = post(api, "/v1/recommend", {
+        "tenant": shop["tenant"], "store": shop["id"], "photos": [target], "industry": "hotpot",
+    }, suite.dev_headers(USER))
+    if vstatus != 200 or target.encode("ascii") in vraw:
+        raise checks.Refusal("推荐接口未拦截参考素材 %s" % vstatus)
+    seeded = call_seed(service, {
+        "op": "render", "data": str(service.data), "preview": str(service.preview),
+        "store": shop["id"], "version": "local-tour@1", "category": shop["category"],
+        "title": shop["name"], "hashes": hashes, "crop": CROP,
+    })
+    blocked = preview_body(shop, "ref-block", "local-tour@1", bindings(LOCAL_SLOTS, hashes),
+                           seeded["sha256"], None)
+    bad, bad_payload, bad_raw = post(api, "/v1/preview", blocked, suite.dev_headers(USER))
+    if bad != 409 or not isinstance(bad_payload, dict) or bad_payload.get("code") != "STALE_CONFIRMATION":
+        raise checks.Refusal("参考素材预览 %s %s" % (bad, brief(bad_payload)))
+    if checks.looks_like_media(bad_raw):
+        raise checks.Refusal("参考素材预览返回了媒体")
+    call_seed(service, {"op": "source", "data": str(service.data), "store": shop["id"],
+                        "sha256": target, "source": "local"})
+    restored = preview_body(shop, "ref-ok", "local-tour@1", bindings(LOCAL_SLOTS, hashes),
+                            seeded["sha256"], None)
+    ok, ok_payload, ok_raw = post(api, "/v1/preview", restored, suite.dev_headers(USER))
+    if ok != 200 or not isinstance(ok_payload, dict) or ok_payload.get("confirmable") is not True:
+        raise checks.Refusal("恢复本地素材后仍被拒绝 %s %s" % (ok, brief(ok_payload)))
+    if checks.looks_like_media(ok_raw):
+        raise checks.Refusal("恢复预览返回了成片字节")
+    return "pass", "参考素材不进入推荐，预览被拒绝，恢复后可预览"
+
+
+def case_samples(api, service, box):
+    if not ffmpeg_bin():
+        raise checks.Refusal("待验 本机没有已安装的 ffmpeg，未出片")
+    index = box["index"]
+    rendered = []
+    reasons = []
+    for case_name, tag_name, title in FINAL_SAMPLES:
+        tag_id = index.tags[tag_name]["id"]
+        if case_name == "奶茶店" and tag_id == index.legacy["cafe_drinks"]:
+            reasons.append("奶茶店 tagId 与茶饮相同")
+            continue
+        try:
+            shop = make_shop(api, USER, title, tag_id)
+            hashes = upload_slots(api, shop, USER, LOCAL_SLOTS, delta=0)
+            print("实机 出片开始", case_name, "local-tour@1", flush=True)
+            clip = render_one(api, service, shop, "local-tour@1", LOCAL_SLOTS, hashes, "piece")
+            clip["case"] = case_name
+            rendered.append(clip)
+            box["clips"][case_name] = clip
+            print("实机出片", case_name, "local-tour@1", "已解码", clip["sha256"][:12],
+                  clip["facts"]["duration_ms"], flush=True)
+        except checks.Refusal as exc:
+            reasons.append("%s %s" % (case_name, exc))
+            print("实机出片", case_name, "失败", exc, flush=True)
+    names = []
+    for clip in rendered:
+        if clip["case"] not in names:
+            names.append(clip["case"])
+    box["rendered_names"] = names
+    if reasons or len(names) != 5:
+        detail = "；".join(reasons) if reasons else "出片行业 %s" % len(names)
+        raise checks.Refusal(detail[:500])
+    return "pass", " ".join(names)
+
+
+def case_equal(api, service, box):
+    clips = box.get("clips") or {}
+    notes = []
+    for case_name, legacy in (("火锅店", "hotpot"), ("洗浴汤泉", "bathhouse")):
+        stable = clips.get(case_name)
+        if not stable:
+            raise checks.Refusal("待验 %s 的稳定标识成片未取得" % case_name)
+        shop = make_shop(api, USER, stable["shop"]["name"], legacy)
+        left = listed(api, shop)
+        right = listed(api, stable["shop"])
+        if left != right or "local-tour@1" not in left:
+            raise checks.Refusal("%s 与稳定标识的模板集合不一致" % legacy)
+        hashes = upload_slots(api, shop, USER, LOCAL_SLOTS, delta=0)
+        print("实机 出片开始", legacy, "local-tour@1", flush=True)
+        clip = render_one(api, service, shop, "local-tour@1", LOCAL_SLOTS, hashes, "equal-" + legacy)
+        if clip["sha256"] != stable["sha256"] or clip["facts"]["duration_ms"] != 15000:
+            raise checks.Refusal("%s 摘要 %s 稳定标识 %s" % (
+                legacy, clip["sha256"][:12], stable["sha256"][:12]))
+        notes.append("%s=%s" % (legacy, clip["sha256"][:12]))
+        print("实机同等", legacy, clip["sha256"][:12], flush=True)
+    return "pass", " ".join(notes)
+
+
+def case_reuse(api, service, box):
+    index = box["index"]
+    allowed = index.legacy.get("chinese_restaurant")
+    if not allowed or allowed != index.tags["中餐"]["id"]:
+        raise checks.Refusal("chinese_restaurant 没有指向中餐")
+    shop = box.get("chinese")
+    if not shop:
+        shop = make_shop(api, USER, "中餐样", "chinese_restaurant")
+    if "bbq-tour@1" not in listed(api, shop):
+        raise checks.Refusal("临时配置未让中餐使用 bbq-tour@1")
+    hashes = upload_slots(api, shop, USER, BBQ_SLOTS, delta=1)
+    print("实机 出片开始", "中餐", "bbq-tour@1", flush=True)
+    clip = render_one(api, service, shop, "bbq-tour@1", BBQ_SLOTS, hashes, "reuse",
+                      allow=[["bbq-tour@1", [allowed]]])
+    if clip["facts"]["duration_ms"] != 15000:
+        raise checks.Refusal("复用成片时长 %s" % clip["facts"]["duration_ms"])
+    print("实机复用", "bbq-tour@1", "已解码", clip["sha256"][:12], flush=True)
+    return "pass", "bbq-tour@1 " + clip["sha256"][:12]
+
+
+def run_retest(root):
+    print("统计 沿用 %s 已测结果 分类覆盖 45/45 组，782/782 标签；返回清单 13；可生成 11；仅预览 2；实测全解码模板 4 行业 5；出片行业 5 火锅店 洗浴汤泉 奶茶店 电影院 博物馆；失败原因 无" % BACKEND, flush=True)
+    print("统计 本轮后端 %s 只测受影响项" % BACKEND_FINAL, flush=True)
+    service = suite.Service(BACKEND_FINAL)
+    service.extra = []
+    box = {"failures": [], "clips": {}}
+    try:
+        try:
+            contracts = extract_contracts(service, root)
+            api = service.start(contracts=contracts, preview=True, path_prefix=ffmpeg_bin(), entry_text=ENTRY)
+            box["index"] = catalog.parse(catalog.load_blobs(root))
+        except (checks.Refusal, RuntimeError, OSError, ValueError) as exc:
+            for name in ("无权拦截", "未列入拦截", "参考素材拦截", "五例出片", "同等local-tour", "允许复用"):
+                print("待验", name, exc)
+            print_stats(box)
+            print("统计 未测项", " ".join(UNMEASURED))
+            return 2
+        steps = (
+            ("无权拦截", lambda: case_grant(api)),
+            ("未列入拦截", lambda: case_unlisted(api, box)),
+            ("参考素材拦截", lambda: case_reference(api, service, box)),
+            ("五例出片", lambda: case_samples(api, service, box)),
+            ("同等local-tour", lambda: case_equal(api, service, box)),
+            ("允许复用", lambda: case_reuse(api, service, box)),
+        )
+        outcomes = []
+        for name, func in steps:
+            print("实机 开始", name, flush=True)
+            outcomes.append(suite.judge(name, func))
+        labels = {"pass": "通过", "fail": "失败", "pending": "待验"}
+        seen = []
+        for name, kind, detail in outcomes:
+            print(labels[kind], name, detail)
+            seen.append(kind)
+            if kind == "fail":
+                box["failures"].append("%s %s" % (name, detail))
+        print_stats(box)
+        print("统计 未测项", " ".join(UNMEASURED))
+        if "fail" in seen:
+            return 1
+        if "pending" in seen or len(outcomes) != len(steps):
+            return 2
+        return 0
+    finally:
+        for proc in getattr(service, "extra", []):
             if proc.poll() is None:
                 kill_pid(proc.pid)
         service.stop()
