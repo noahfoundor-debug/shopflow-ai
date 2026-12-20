@@ -35,6 +35,7 @@ if str(API_DIR) not in sys.path:
 import batch_queue
 import delivery
 import db  # noqa: E402
+import intake  # noqa: E402
 import media  # noqa: E402
 import mp4  # noqa: E402
 import recommend  # noqa: E402
@@ -45,6 +46,8 @@ SERVICE_NAME = "shopflow-api"
 SERVICE_VERSION = "0.2.0-be02.3"
 DEFAULT_DATA_DIR = str(Path(tempfile.gettempdir()) / "shopflow-ai-api-data")
 DEFAULT_MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+DEFAULT_MAX_VIDEO_BYTES = 100 * 1024 * 1024
+DEFAULT_INTAKE_CONFIDENCE_THRESHOLD = 0.8
 MULTIPART_OVERHEAD = 256 * 1024
 DRAIN_CAP = 64 * 1024 * 1024
 JSON_BODY_LIMIT = 2 * 1024 * 1024
@@ -108,7 +111,9 @@ class ApiError(Exception):
 class Config:
     def __init__(self, data_dir, db_path, web_root, max_upload_bytes, access_log=False,
                  preview_dir=None, playback_ttl_ms=DEFAULT_PLAYBACK_TTL_MS,
-                 media_ttl_ms=DEFAULT_MEDIA_TTL_MS, session_ttl_ms=DEFAULT_SESSION_TTL_MS):
+                 media_ttl_ms=DEFAULT_MEDIA_TTL_MS, session_ttl_ms=DEFAULT_SESSION_TTL_MS,
+                 intake_media_dir=None, max_video_bytes=DEFAULT_MAX_VIDEO_BYTES,
+                 intake_confidence_threshold=DEFAULT_INTAKE_CONFIDENCE_THRESHOLD):
         self.data_dir = data_dir
         self.db_path = db_path
         self.web_root = web_root
@@ -118,6 +123,9 @@ class Config:
         self.playback_ttl_ms = int(playback_ttl_ms)
         self.media_ttl_ms = int(media_ttl_ms)
         self.session_ttl_ms = int(session_ttl_ms)
+        self.intake_media_dir = intake_media_dir
+        self.max_video_bytes = int(max_video_bytes)
+        self.intake_confidence_threshold = float(intake_confidence_threshold)
 
 
 class ShopFlowHTTPServer(ThreadingHTTPServer):
@@ -190,6 +198,20 @@ class Handler(BaseHTTPRequestHandler):
         self._send_raw(status, body_text, "application/json; charset=utf-8", headers)
 
     def _send_error(self, err):
+        if getattr(self, "_intake", False):
+            allowed = {"INVALID_REQUEST", "UNAUTHENTICATED", "FORBIDDEN", "NOT_FOUND",
+                       "CONFLICT", "UNSUPPORTED_MEDIA", "INVALID_LABELS"}
+            by_status = {400: "INVALID_REQUEST", 401: "UNAUTHENTICATED",
+                         403: "FORBIDDEN", 404: "NOT_FOUND", 409: "CONFLICT",
+                         415: "UNSUPPORTED_MEDIA", 422: "INVALID_LABELS"}
+            code = err.code if err.code in allowed else by_status.get(
+                err.status, "INVALID_REQUEST")
+            try:
+                self._send_json(err.status, {"error": code},
+                                getattr(err, "headers", None))
+            except Exception:
+                self.close_connection = True
+            return
         if getattr(self, "_contract", False):
             code = {
                 400: "INVALID", 401: "LOGIN", 403: "DENIED", 404: "NOT_FOUND",
@@ -444,6 +466,7 @@ class Handler(BaseHTTPRequestHandler):
     def _dispatch(self, method):
         self.trace = "tr_" + secrets.token_hex(8)
         self._contract = False
+        self._intake = False
         self._method = method
         self._head_only = method == "HEAD"
         self._query = {}
@@ -482,11 +505,17 @@ class Handler(BaseHTTPRequestHandler):
                 if isinstance(value, bytes):
                     return self._send_raw(200, value, "video/mp4", {"Cache-Control": "no-store"})
                 return self._send_json(200, value)
+            if path in ("/api/video-sources", "/api/video-uploads") or path == "/api/videos" \
+                    or path.startswith("/api/videos/"):
+                self._intake = True
+                return self._route_intake(method, path)
             if path.startswith("/api/"):
                 return self._route_api(method, path)
             if path.startswith("/v1/"):
                 return self._route_v1(method, path)
             raise ApiError(404, "NOT_FOUND", "route not found")
+        except intake.Failure as err:
+            self._send_error(ApiError(err.status, err.code))
         except ApiError as err:
             self._send_error(err)
         except media.MediaError as err:
@@ -559,6 +588,13 @@ class Handler(BaseHTTPRequestHandler):
                 "GET|HEAD /v1/playback/media/{token} (Range supported; repeatable)",
                 "POST /v1/confirm",
                 "GET /web/<whitelisted path> (read-only apps/web)",
+                "GET /api/video-sources",
+                "POST /api/video-uploads",
+                "POST /api/videos",
+                "GET /api/videos/{videoId}",
+                "POST /api/videos/{videoId}/corrections",
+                "POST /api/videos/{videoId}/reviews",
+                "POST /api/videos/match",
             ],
             "has_video": False,
             "video_status": "not_available",
@@ -666,6 +702,187 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
             return self._handle_get_shop(match.group(1))
         raise ApiError(404, "NOT_FOUND", "API route not found")
+
+    # ------------------------------------------------------------------
+    # Intake contract routes (BE07 / contracts/openapi.intake.json)
+    # ------------------------------------------------------------------
+    def _intake_identity(self):
+        user = self.headers.get("X-Dev-User")
+        user = user.strip() if user else ""
+        tenant_raw = self.headers.get("X-Dev-Tenant")
+        if not tenant_raw or not tenant_raw.strip():
+            raise ApiError(401, "UNAUTHENTICATED")
+        tenant = tenant_raw.strip()
+        auth = self.headers.get("Authorization")
+        bearer_user = None
+        if auth:
+            parts = auth.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].lower() == "bearer":
+                token = parts[1].strip()
+                if token.lower().startswith("dev:"):
+                    bearer_user = token[4:].strip()
+                    if not bearer_user:
+                        raise ApiError(401, "UNAUTHENTICATED")
+            elif len(parts) == 1 and parts[0].lower() == "bearer":
+                raise ApiError(401, "UNAUTHENTICATED")
+        if bearer_user:
+            if user and user != bearer_user:
+                raise ApiError(401, "UNAUTHENTICATED")
+            user = bearer_user
+        if not user:
+            raise ApiError(401, "UNAUTHENTICATED")
+        if not USER_RE.fullmatch(user):
+            raise ApiError(401, "UNAUTHENTICATED")
+        if not TENANT_RE.fullmatch(tenant):
+            raise ApiError(400, "INVALID_REQUEST")
+        return tenant, user
+
+    def _intake_idem_key(self):
+        raw = self.headers.get("Idempotency-Key")
+        if raw is None:
+            return None
+        key = raw.strip()
+        if not key:
+            raise ApiError(400, "INVALID_REQUEST")
+        if len(key) > 200 or any(ord(ch) < 32 or ord(ch) == 127 for ch in key):
+            raise ApiError(400, "INVALID_REQUEST")
+        return key
+
+    def _route_intake(self, method, path):
+        if path == "/api/video-sources":
+            if method != "GET":
+                self._drain_request_body()
+                raise ApiError(405, "METHOD_NOT_ALLOWED")
+            return self._handle_intake_sources()
+        if path == "/api/video-uploads":
+            if method != "POST":
+                self._drain_request_body()
+                raise ApiError(405, "METHOD_NOT_ALLOWED")
+            return self._handle_intake_upload()
+        if path == "/api/videos":
+            if method != "POST":
+                self._drain_request_body()
+                raise ApiError(405, "METHOD_NOT_ALLOWED")
+            return self._handle_intake_video()
+        if path == "/api/videos/match":
+            if method != "POST":
+                self._drain_request_body()
+                raise ApiError(405, "METHOD_NOT_ALLOWED")
+            return self._handle_intake_match()
+        match = re.fullmatch(r"/api/videos/([^/]+)", path)
+        if match:
+            if method != "GET":
+                self._drain_request_body()
+                raise ApiError(405, "METHOD_NOT_ALLOWED")
+            return self._handle_intake_get_video(match.group(1))
+        match = re.fullmatch(r"/api/videos/([^/]+)/(corrections|reviews)", path)
+        if match:
+            if method != "POST":
+                self._drain_request_body()
+                raise ApiError(405, "METHOD_NOT_ALLOWED")
+            if match.group(2) == "corrections":
+                return self._handle_intake_correction(match.group(1))
+            return self._handle_intake_review(match.group(1))
+        raise ApiError(404, "NOT_FOUND")
+
+    def _handle_intake_sources(self):
+        tenant, actor = self._intake_identity()
+        cfg = self._config()
+        conn = db.connect(cfg.db_path)
+        try:
+            intake.require_role(conn, tenant, actor, {"operator"})
+            status, body_text = intake.list_sources(conn, cfg, tenant)
+        finally:
+            conn.close()
+        self._send_raw_json(status, body_text, {"Cache-Control": "no-store"})
+
+    def _handle_intake_upload(self):
+        tenant, actor = self._intake_identity()
+        cfg = self._config()
+        conn = db.connect(cfg.db_path)
+        try:
+            intake.require_role(conn, tenant, actor, {"operator"})
+            ctype = (self.headers.get("Content-Type") or "").strip()
+            if not ctype.lower().startswith("multipart/form-data"):
+                self._drain_request_body()
+                raise ApiError(415, "UNSUPPORTED_MEDIA")
+            limit = cfg.max_video_bytes + MULTIPART_OVERHEAD
+            try:
+                body = self._read_body(limit)
+            except ApiError as err:
+                if err.status == 413:
+                    raise ApiError(415, "UNSUPPORTED_MEDIA")
+                raise
+            try:
+                fields, files = media.parse_multipart(body, ctype)
+            except media.MediaError:
+                raise ApiError(400, "INVALID_REQUEST")
+            if set(fields) != {"grantId", "usage"} or set(files) != {"file"}:
+                raise ApiError(400, "INVALID_REQUEST")
+            raw = files["file"].get("data", b"")
+            status, body_text = intake.upload_video(conn, cfg, tenant, actor, fields, raw)
+        finally:
+            conn.close()
+        self._send_raw_json(status, body_text, {"Cache-Control": "no-store"})
+
+    def _handle_intake_video(self):
+        tenant, actor = self._intake_identity()
+        cfg = self._config()
+        conn = db.connect(cfg.db_path)
+        try:
+            intake.require_role(conn, tenant, actor, {"operator"})
+            body = self._read_json(max_bytes=JSON_BODY_LIMIT)
+            status, body_text = intake.intake_video(conn, cfg, tenant, actor, body)
+        finally:
+            conn.close()
+        self._send_raw_json(status, body_text, {"Cache-Control": "no-store"})
+
+    def _handle_intake_get_video(self, video_id):
+        tenant, actor = self._intake_identity()
+        cfg = self._config()
+        conn = db.connect(cfg.db_path)
+        try:
+            status, body_text = intake.get_video(conn, cfg, tenant, actor, video_id)
+        finally:
+            conn.close()
+        self._send_raw_json(status, body_text, {"Cache-Control": "no-store"})
+
+    def _handle_intake_correction(self, video_id):
+        tenant, actor = self._intake_identity()
+        cfg = self._config()
+        conn = db.connect(cfg.db_path)
+        try:
+            intake.require_role(conn, tenant, actor, {"operator"})
+            key = self._intake_idem_key()
+            body = self._read_json(max_bytes=JSON_BODY_LIMIT)
+            status, body_text = intake.correct_video(conn, cfg, tenant, actor, video_id, body, key)
+        finally:
+            conn.close()
+        self._send_raw_json(status, body_text, {"Cache-Control": "no-store"})
+
+    def _handle_intake_review(self, video_id):
+        tenant, actor = self._intake_identity()
+        cfg = self._config()
+        conn = db.connect(cfg.db_path)
+        try:
+            intake.require_role(conn, tenant, actor, {"reviewer"})
+            key = self._intake_idem_key()
+            body = self._read_json(max_bytes=JSON_BODY_LIMIT)
+            status, body_text = intake.review_video(conn, cfg, tenant, actor, video_id, body, key)
+        finally:
+            conn.close()
+        self._send_raw_json(status, body_text, {"Cache-Control": "no-store"})
+
+    def _handle_intake_match(self):
+        tenant, actor = self._intake_identity()
+        cfg = self._config()
+        conn = db.connect(cfg.db_path)
+        try:
+            body = self._read_json(max_bytes=JSON_BODY_LIMIT)
+            status, body_text = intake.match_request(conn, cfg, tenant, actor, body)
+        finally:
+            conn.close()
+        self._send_raw_json(status, body_text, {"Cache-Control": "no-store"})
 
     # ------------------------------------------------------------------
     # /api handlers
@@ -2521,6 +2738,16 @@ def _env_int(name, default):
         return default
 
 
+def _env_float(name, default):
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw.strip())
+    except Exception:
+        return default
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         description=(
@@ -2560,6 +2787,19 @@ def build_parser():
                         default=_env_int("SHOPFLOW_SESSION_TTL_MS", DEFAULT_SESSION_TTL_MS),
                         help="preview playback session lifetime in ms (default: 1800000 = 30 minutes; "
                              "env SHOPFLOW_SESSION_TTL_MS)")
+    parser.add_argument("--intake-media-dir",
+                        default=os.environ.get("SHOPFLOW_INTAKE_MEDIA_DIR") or "",
+                        help="controlled local root for staged intake videos (default: <data-dir>/intake-media; "
+                             "env SHOPFLOW_INTAKE_MEDIA_DIR)")
+    parser.add_argument("--max-video-bytes", type=int,
+                        default=_env_int("SHOPFLOW_MAX_VIDEO_BYTES", DEFAULT_MAX_VIDEO_BYTES),
+                        help="maximum intake video size in bytes (default: 104857600 = 100 MiB; "
+                             "env SHOPFLOW_MAX_VIDEO_BYTES)")
+    parser.add_argument("--intake-confidence-threshold", type=float,
+                        default=_env_float("SHOPFLOW_INTAKE_CONFIDENCE_THRESHOLD",
+                                           DEFAULT_INTAKE_CONFIDENCE_THRESHOLD),
+                        help="auto-label low-confidence threshold (default 0.8; "
+                             "env SHOPFLOW_INTAKE_CONFIDENCE_THRESHOLD)")
     return parser
 
 
@@ -2575,6 +2815,13 @@ def main(argv=None):
     for name in ("playback_ttl_ms", "media_ttl_ms", "session_ttl_ms"):
         if getattr(args, name) < 1:
             parser.error("--%s must be >= 1" % name.replace("_", "-"))
+    if args.max_video_bytes < 1:
+        parser.error("--max-video-bytes must be >= 1")
+    if not (0 <= args.intake_confidence_threshold <= 1):
+        parser.error("--intake-confidence-threshold must be between 0 and 1")
+    intake_media_dir = None
+    if args.intake_media_dir and args.intake_media_dir.strip():
+        intake_media_dir = Path(args.intake_media_dir).expanduser().resolve()
     try:
         data_dir = Path(args.data_dir).expanduser().resolve()
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -2603,6 +2850,9 @@ def main(argv=None):
         playback_ttl_ms=args.playback_ttl_ms,
         media_ttl_ms=args.media_ttl_ms,
         session_ttl_ms=args.session_ttl_ms,
+        intake_media_dir=intake_media_dir,
+        max_video_bytes=args.max_video_bytes,
+        intake_confidence_threshold=args.intake_confidence_threshold,
     )
     try:
         httpd = ShopFlowHTTPServer((args.host, args.port), Handler)
