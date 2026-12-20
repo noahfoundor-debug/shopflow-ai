@@ -52,7 +52,7 @@ class Local:
         previous = self.port
         self.proc = subprocess.Popen(
             [sys.executable, "-B", str(self.server), "--host", "127.0.0.1",
-             "--port", "0", "--data-dir", self.directory],
+             "--port", "0", "--data-dir", self.directory, "--preview-dir", self.preview],
             cwd=self.root, stdout=subprocess.PIPE)
         q = Queue()
         stream = self.proc.stdout
@@ -84,6 +84,8 @@ class Local:
 
     def post(self, name, body, key=None, identity=None):
         code, raw = self.http("/v1/" + name, body, key, identity)
+        evidence = json.loads(raw) if raw.startswith(b"{") else {}
+        print(name, code, key, body.get("batch", ""), body.get("attempt", ""), evidence.get("code", ""), evidence.get("batch", ""), evidence.get("state", ""), evidence.get("attempt", ""), [(x["lineId"], x["attempt"], x["state"], x.get("reason")) for x in evidence.get("lines", [])])
         message = raw.decode("utf8", "replace").lower()
         if code in (404, 405, 501) or any(x in message for x in
                                          ("not_implemented", "not implemented", "未实现")):
@@ -166,10 +168,10 @@ def replay(api, items, other=None):
     error(loser, 409, "CONFLICT")
 
 
-def retry(api, batch):
+def retry(api, batch, protected="delivered"):
     read_key = uuid4().hex
     before = status(api, batch, read_key)
-    good = [x for x in before.values() if x["state"] == "delivered"]
+    good = [x for x in before.values() if x["state"] == protected]
     bad = [x for x in before.values() if x["state"] == "failed"]
     if not good or not any(x["reason"] == "TIMEOUT" for x in bad):
         raise Pending("缺少部分失败批次")
@@ -349,5 +351,121 @@ def main(fixtures=None):
     return 1 if failed else 2 if pending else 0
 
 
+
+BACKEND = "9a3d6d7bec865753b81658ca018e4877838c70f0"
+CONTRACT = "27fa150c70109b9acb29947b55c5a4c555d2685b"
+
+
+def exercise(n, f, api, shop, body, worker):
+    import shutil
+    items = body["items"]
+    outsider = {"Authorization": "Bearer dev:bob"}
+    if n == 0:
+        _, response = f._preview(shop, f.hashes, "draft", "draft")
+        other, other_body, other_auth = f.prepare("B")
+        foreign = f.confirm("foreign-" + uuid4().hex)
+        error(api.post("batch", body, identity=other_auth), 403, "DENIED")
+        # A distinct local item has a preview, but no confirmation.
+
+        check(response.status == 200, "draft")
+        isolation(api, items, foreign, dict(items[0], item="draft"),
+                  [other["id"].encode(), foreign["confirmation"].encode()])
+        return
+    if n == 1:
+        other = dict(body, items=items[:1])
+        replay(api, items, other)
+        keyed(api, "batch", body, other, outsider)
+        return
+    if n == 3:
+        ordinary_store(api, body)
+        f.authorize(shop)
+    batch = submit(api, body, "first")
+    query = dict(SCOPE, batch=batch["batch"])
+    status(api, batch, "poll")
+    if n == 3:
+        for state in ("expired", "revoked"):
+            print(state)
+            f.authorize(shop, state)
+            for key in ("first", None):
+                error(api.post("batch", body, key), 403, "REVOKED")
+            rows = status(api, batch, "poll")
+            for row in rows.values():
+                check(set(row) == {"item", "revision", "lineId", "state", "reason", "attempt"}, "redaction")
+            http, raw = api.post("download", query)
+            check(http == 403 and set(json.loads(raw)) == {"code", "trace", "retryable"}, "download")
+        f.authorize(shop)
+        f.stale(shop, "a")
+        error(api.post("batch", body, "first"), 409, "STALE_CONFIRMATION")
+        (f.cfg.preview_dir / "hotpot-classic.mp4").write_bytes(b"changed")
+        error(api.post("batch", dict(body, items=items[1:])), 409, "STALE_CONFIRMATION")
+        return
+    check(f.timeout_once(), "timeout fixture")
+    latest = status(api, batch, "poll")
+    check(next(iter(latest.values()))["reason"] == "TIMEOUT", "stale poll")
+    same(batch, submit(api, body, "first"))
+    error(api.post("status", dict(query, batch="changed"), "poll"), 409, "CONFLICT")
+    if n == 4:
+        recovery(api, batch)
+        same(batch, submit(api, body, "first"))
+        return
+
+    def render(snapshot, attempt, target):
+        shutil.copyfile(f.cfg.preview_dir / "hotpot-classic.mp4", target)
+
+    check(worker.run_once(f.cfg, render), "render")
+    if n == 2:
+        retry(api, batch, "checking")
+        raise Pending("checking protected, delivered unavailable")
+    check(worker.claim(f.cfg), "claim")
+    cancel(api, batch)
+
+
+def live(root):
+    from contextlib import contextmanager
+    sys.path.insert(0, str(root / "services/api/tests"))
+    import batch_fixture as bf
+
+    @contextmanager
+    def group(n):
+        with TemporaryDirectory(dir=root) as directory:
+            print("GROUP", n + 1)
+            f = bf.BatchFixture()
+            f.tmpdir = directory
+            f.preview_dir = str(Path(directory) / "preview")
+            Path(f.preview_dir).mkdir()
+            f.fixtures = bf.api.realmedia.generate_template_fixtures(
+                f.preview_dir, {"hotpot-classic": 0.5})
+            api = Local(directory, root, {})
+            api.preview = f.preview_dir
+            try:
+                api.start()
+                f.client = bf.api.HttpClient(api.port)
+                f.shop, f.hashes = f._shop("A")
+                api.identity = f.auth = {"X-Shop-Token": f.shop["shop_token"]}
+                if n != 3:
+                    f.authorize(f.shop)
+                scope = dict(tenant=f.shop["tenant"], store=f.shop["id"])
+                names = "abcd" if n == 5 else "ab"
+                body = dict(scope, items=[f.confirm(x) for x in names])
+                shop = f.shop
+                yield scope, lambda: exercise(n, f, api, shop, body, bf.worker)
+            finally:
+                api.stop()
+
+    return main({label: lambda n=n: group(n) for n, label in enumerate(GROUPS)})
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    from tempfile import TemporaryDirectory
+    from zipfile import ZipFile
+    sys.dont_write_bytecode = True
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        for sha in (BACKEND, CONTRACT):
+            check(subprocess.check_output(["git", "cat-file", "-t", sha], cwd=ROOT).strip()
+                  == b"commit", sha)
+        archive = root / "source.zip"
+        subprocess.run(["git", "archive", "--format=zip", "-o", archive, BACKEND], cwd=ROOT, check=True)
+        with ZipFile(archive) as source:
+            source.extractall(root)
+        sys.exit(live(root))
