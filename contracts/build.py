@@ -91,10 +91,22 @@ for name,data in [("task",task),("openapi",api)]:
 
 # Phase one tests iterate POST-only paths. Extend the serialized baseline separately.
 local = json.loads((root/"openapi.json").read_bytes())
+# Renderable subset only. Other historical recommendation templates remain valid.
+profiles = local["x-render-profiles"] = {}
+for template_id, slots in (
+    ("hotpot-classic", ["pot", "dish", "storefront"]),
+    ("hotpot-signature", ["storefront", "interior", "pot", "dish"]),
+    ("bathhouse-tour", ["storefront", "interior", "lounge"]),
+    ("bathhouse-relax", ["storefront", "interior", "amenity", "lounge"]),
+):
+    profiles[template_id + "@1"] = dict(
+        category=template_id.split("-")[0], originalId="video:" + template_id,
+        originalVersion=1, requiredSlots=slots, duration_ms=5000 * len(slots),
+        aspect_ratio="9:16", requiresPerson=False)
 shop = dict(name="测试门店", category="hotpot")
 def shop_content(value):
     body = content(value)
-    body["application/json"]["schema"]["properties"]["category"]["enum"] = ["hotpot"]
+    body["application/json"]["schema"]["properties"]["category"]["enum"] = ["hotpot", "bathhouse"]
     return body
 
 responses = dict(local["paths"]["/v1/upload"]["post"]["responses"])

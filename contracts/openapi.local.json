@@ -6274,7 +6274,8 @@
                       "type": "string",
                       "minLength": 1,
                       "enum": [
-                        "hotpot"
+                        "hotpot",
+                        "bathhouse"
                       ]
                     },
                     "id": {
@@ -6374,7 +6375,8 @@
                     "type": "string",
                     "minLength": 1,
                     "enum": [
-                      "hotpot"
+                      "hotpot",
+                      "bathhouse"
                     ]
                   }
                 }
@@ -6437,7 +6439,8 @@
                       "type": "string",
                       "minLength": 1,
                       "enum": [
-                        "hotpot"
+                        "hotpot",
+                        "bathhouse"
                       ]
                     },
                     "id": {
@@ -7366,6 +7369,62 @@
         ],
         "description": "Authenticate before lookup. Recheck store, grant, current snapshot/version and file digest on every artifact access including replay. No default commercial grant. Read fresh metadata. Tenant comes from identity. Only authorized reviewers receive a short-lived same-origin authenticated previewUrl. Return null for unavailable hash, URL or ID. Redact revoked results and disable download. Issues are machine codes."
       }
+    }
+  },
+  "x-render-profiles": {
+    "hotpot-classic@1": {
+      "category": "hotpot",
+      "originalId": "video:hotpot-classic",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "pot",
+        "dish",
+        "storefront"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "hotpot-signature@1": {
+      "category": "hotpot",
+      "originalId": "video:hotpot-signature",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "pot",
+        "dish"
+      ],
+      "duration_ms": 20000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "bathhouse-tour@1": {
+      "category": "bathhouse",
+      "originalId": "video:bathhouse-tour",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "lounge"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "bathhouse-relax@1": {
+      "category": "bathhouse",
+      "originalId": "video:bathhouse-relax",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "amenity",
+        "lounge"
+      ],
+      "duration_ms": 20000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
     }
   }
 }
