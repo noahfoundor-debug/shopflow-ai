@@ -1,4 +1,4 @@
-﻿"""INT11 synthetic scenes and exact selections. No service for self-test."""
+"""INT11 synthetic scenes and exact selections. No service for self-test."""
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -24,9 +24,9 @@ def prepare(tmp):
         if tag == "奶茶店":
             assert selection["tagId"] != index.legacy["cafe_drinks"] == index.tags["茶饮"]["id"]
         files = {}
-        for slot in samples.SCENES:
+        for slot in [*samples.SCENES, "feature"]:
             name = f"scene-{i}-{slot}"
-            raw = samples.empty_scene_png(slot, i * 31)
+            raw = samples.empty_scene_png("amenity", i * 31 + 1) if slot == "feature" else samples.empty_scene_png(slot, i * 31)
             assert samples.png_size(raw) == samples.PORTRAIT
             digest = sha256(raw).hexdigest()
             assert digest not in hashes

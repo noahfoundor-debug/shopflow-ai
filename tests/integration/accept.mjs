@@ -90,7 +90,7 @@ await send('Page.navigate',{url});
 if(mode==='industry'){
   try {
     await wait('document.readyState==="complete" && location.href==='+JSON.stringify(url));
-    process.exitCode=await (await import('./industry.mjs')).run({js,wait,file,tmp,send,url,events,python});
+    process.exitCode=await (await import('./industry.mjs')).run({js,wait,file,tmp,send,url,events,python,batchRequests});
   } finally {
     ws.close();
   }

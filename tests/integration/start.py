@@ -50,6 +50,10 @@ def launch(tmp):
     cmd = [sys.executable, "-B", str(entry), "--host", "127.0.0.1", "--port", str(args.port),
            "--data-dir", str(data)]
     env = {k:v for k,v in os.environ.items() if not k.startswith("SHOPFLOW_")}
+    if args.industry:
+        (tmp/"preview").mkdir()
+        cmd.extend(["--preview-dir", str(tmp/"preview")])
+        env["SHOPFLOW_CONTRACTS"] = str(root/"contracts")
     if args.video:
         from media import generate
         folder = tmp/"preview"

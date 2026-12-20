@@ -1,8 +1,8 @@
-﻿import assert from 'node:assert/strict';
-import {existsSync,readFileSync} from 'node:fs';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
-import {execFileSync} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
+
+
 
 const read = path => JSON.parse(readFileSync(path,'utf8'));
 function copy(c,text){
@@ -32,69 +32,12 @@ function manifest(m,attempt){
 }
 export async function run(ctx){
   const {cases,identity,catalog}=read(join(ctx.tmp,'cases.json'));
-  const versions=new Set(), passed=new Set();
-  let stage='catalog', current='all', coverage='pending', measured=false;
-  try {
-    const res=await ctx.js(`fetch('/api/industry-catalog',{headers:{'X-Dev-User':'employee','X-Dev-Tenant':'local'}})
-      .then(async r=>({status:r.status,data:r.ok?await r.json():null}))`);
-    if(res.status===404 || res.status===405) return 2;
-    assert.equal(res.status,200);
-    assert.deepEqual(res.data,{catalog,identity,catalogVersion:identity.version});
-    coverage=[Object.keys(identity.groups).length,Object.keys(identity.tags).length];
-    stage='UI and local renderer adapter';
-    const adapter=new URL('./industry_ui.mjs',import.meta.url);
-    if(!existsSync(adapter)) return 2;
-    const ui=await (await import(adapter)).open(ctx);
-    for(const [i,c] of cases.entries()){
-      current=c.case;
-      stage='create';
-      const shop=await ui.create(c.name,c.group,c.tag);
-      assert.deepEqual(shop.selection,c.selection);
-      assert.equal(shop.name,c.name);
-      copy(c,shop.text);
-      stage='authorization and recommendation';
-      const rows=await ui.recommend();
-      const choice=candidates(c,rows);
-      for(const r of rows) versions.add(r.templateVersion);
-      measured=true;
-      stage='upload';
-      const hashes=[];
-      for(const slot of choice.slots){
-        if(!slot.required) continue;
-        const f=c.files[slot.id];
-        assert(f,'unsupported fixture '+slot.id);
-        const uploaded=await ui.upload(slot.id,f.name);
-        assert.equal(uploaded.sha256,f.sha256);
-        hashes.push(f.sha256);
-      }
-      stage='preview and confirmation';
-      const preview=await ui.preview(choice.templateVersion);
-      copy(c,preview.text);
-      assert(preview.played && preview.confirmation && preview.templateVersion===choice.templateVersion);
-      stage='render and review';
-      const result=await ui.renderAndReview(preview.confirmation);
-      assert.equal(result.review,'approved');
-      copy(c,result.text);
-      stage='download and decode';
-      const files=await ui.download(result.attempt);
-      const m=read(files.manifest);
-      manifest(m,result.attempt);
-      execFileSync(ctx.python,['-B','-c',
-        'import sys,pathlib; from result_flow import movie; p=pathlib.Path(sys.argv[1]); movie(p,p.read_bytes(),sys.argv[2],float(sys.argv[3]))',
-        files.movie,m.outputHash,String(choice.durationMs/1000)],
-        {cwd:fileURLToPath(new URL('.',import.meta.url)),stdio:'inherit'});
-      stage='switch';
-      const next=cases[(i+1)%cases.length];
-      switched(hashes,await ui.switchIndustry(next.group,next.tag,preview.confirmation),next);
-      passed.add(c.selection.tagId);
-      console.log('PASS',current,choice.templateVersion);
-    }
-    stage='complete';
-    return 0;
-  } finally {
-    console.log(JSON.stringify({coverage,usableTemplates:measured?versions.size:null,
-      passed:passed.size,current,stage,samples:cases.map(c=>c.case)}));
-  }
+  const res=await ctx.js(`fetch('/api/industry-catalog',{headers:{'X-Dev-User':'employee','X-Dev-Tenant':'local'}})
+    .then(async r=>({status:r.status,data:r.ok?await r.json():null}))`);
+  assert.equal(res.status,200);
+  assert.deepEqual(res.data,{catalog,identity,catalogVersion:identity.version});
+  console.log('Live groups/tags',Object.keys(identity.groups).length,Object.keys(identity.tags).length);
+  return (await import('./industry_ui.mjs')).probe(ctx,cases,identity,copy);
 }
 if(import.meta.main){
   const {cases}=read(join(process.argv[2],'cases.json'));

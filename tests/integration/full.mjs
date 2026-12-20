@@ -37,6 +37,23 @@ export async function finish({js,wait,tmp,send,url,events,playedHeaders},batch){
   assert.equal(batch.lines.length,2);
   assert(batch.lines.every(l=>l.state==='queued'));
   await arrived(tmp,'rendered');
+  const {panel,click,btn,open}=await reviewPair({js,wait,tmp,send,url,events},batch);
+  const pot=createHash('sha256').update(readFileSync(join(tmp,'photos','pot.png'))).digest('hex');
+  assert(await js(`(${panel}.querySelector("select").value="${pot}",${panel}.querySelector("select").value!=="")`));
+  await click('撤销素材授权');
+  await wait(panel+'.innerText.includes("授权已撤销")');
+  assert(events.some(([p,s])=>p==='/v1/revoke' && s===200));
+  for(let i=0;i<2;i++){
+    await open(i);
+    await wait(panel+'.innerText.includes("授权已撤销")');
+    for(const label of ['下载 MP4','下载 JSON 清单']){
+      await wait(btn(label)+'?.disabled===true');
+    }
+  }
+  console.log('PASS revoke');
+}
+
+export async function reviewPair({js,wait,tmp,send,url,events},batch){
   const panel='document.querySelector("section.panel.f5")';
   const btn=name=>`[...${panel}.querySelectorAll("button")].find(b=>b.textContent==="${name}")`;
   async function click(name){
@@ -98,17 +115,5 @@ export async function finish({js,wait,tmp,send,url,events,playedHeaders},batch){
     }
     console.log('PASS owner downloads',i);
   }
-  const pot=createHash('sha256').update(readFileSync(join(tmp,'photos','pot.png'))).digest('hex');
-  assert(await js(`(${panel}.querySelector("select").value="${pot}",${panel}.querySelector("select").value!=="")`));
-  await click('撤销素材授权');
-  await wait(panel+'.innerText.includes("授权已撤销")');
-  assert(events.some(([p,s])=>p==='/v1/revoke' && s===200));
-  for(let i=0;i<2;i++){
-    await open(i);
-    await wait(panel+'.innerText.includes("授权已撤销")');
-    for(const label of ['下载 MP4','下载 JSON 清单']){
-      await wait(btn(label)+'?.disabled===true');
-    }
-  }
-  console.log('PASS revoke');
+  return {panel,click,btn,open};
 }
