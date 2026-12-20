@@ -17,8 +17,10 @@ const ws = new WebSocket(tabs.find(t=>t.type==='page').webSocketDebuggerUrl);
 await new Promise(resolve=>ws.onopen=resolve);
 let seq=0;
 const pending=new Map(), events=[];
+const intake=mode==='intake' ? (await import('./intake_evidence.mjs')).collector(origin,send) : null;
 ws.onmessage=({data})=>{
   const {id,result,error,method,params}=JSON.parse(data);
+  if(intake && method?.startsWith('Network.')) intake.observe(method,params);
   if(method==='Network.requestWillBeSent' && process.argv[6]==='full' &&
      params.documentURL.includes('attempt=') && params.type==='Fetch'){
     const headers=new Headers(params.request.headers);
@@ -90,7 +92,7 @@ await send('Page.navigate',{url});
 if(mode==='intake'){
   try {
     await wait('document.readyState==="complete" && location.href==='+JSON.stringify(url));
-    process.exitCode=await (await import('./intake_browser.mjs')).run({js,wait,tmp,send,events,output});
+    process.exitCode=await (await import('./intake_browser.mjs')).run({js,wait,tmp,send,events,output,intake});
   } finally {
     ws.close();
   }
