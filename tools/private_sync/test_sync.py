@@ -69,8 +69,20 @@ class Tests(unittest.TestCase):
                 self.assertEqual(sync.inspect(data + b" ", path), reason)
                 self.assertEqual(sync.inspect(data, "other/" + path), reason)
 
+    def test_batch_review_is_exact(self):
+        for pairs, count in ((sync.BATCH_IMAGES, 2), (sync.BATCH_LEDGERS, 4),
+                             (sync.BATCH_TOKEN_FIXTURES, 24)):
+            self.assertEqual(len(pairs), count)
+            for path, oid in pairs:
+                with self.subTest(path=path, oid=oid):
+                    data = sync.run("git", "cat-file", "blob", oid)
+                    self.assertIsNone(sync.inspect(data, path))
+                    changed = data[:-1] + bytes([data[-1] ^ 1])
+                    self.assertTrue(sync.inspect(changed, path))
+                    self.assertTrue(sync.inspect(data, "other/" + path))
+
     def test_exact_images(self):
-        self.assertEqual(len(sync.IMAGES), 19)
+        self.assertEqual(len(sync.IMAGES), 21)
         name = "tests/a.png"
         data = b"\x89PNG"
         oid = sync.hashlib.sha1(b"blob 4\0" + data).hexdigest()

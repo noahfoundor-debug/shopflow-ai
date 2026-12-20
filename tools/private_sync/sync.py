@@ -81,7 +81,12 @@ PATTERN = re.compile(r"""(?ix)
 RISK = re.compile(r"(?i)(?:^|/)(?:\.env|\.ssh|\.aws|id_rsa|\.gitmodules|\.github/workflows|ops/(usage|progress)\.csv)|credential|secret|merchant|customer|私钥|商家素材")
 
 
-IMAGES = {
+BATCH_IMAGES = {
+    ("apps/web/tests/f5-preview.png", "3e3329b12a58ca01b6ae7e838cd4c3d8f4995c86"),
+    ("apps/web/tests/f5-review.png", "f54efd425b39b6c5a54bdc641b5885a982ee9327"),
+}
+
+IMAGES = BATCH_IMAGES | {
     ("apps/web/tests/fixtures/storefront.png", "002a9de78b031720584a2a535cf105ed6ba4dcd9"),
     ("apps/web/tests/screenshots/02-studio-video-timeline-slots.png", "0e840a0aee38537c2c35feb583f9187c7fa52783"),
     ("apps/web/tests/fixtures/logo.png", "0eba7052dd28518a514795287dc6aa945f0ba761"),
@@ -103,7 +108,14 @@ IMAGES = {
     ("apps/web/tests/fixtures/signboard.png", "f533f01573c9730a06fe730f7c6bf3d54af18cb0"),
 }
 
-LEDGERS = {
+BATCH_LEDGERS = {
+    ("ops/progress.csv", "9fecfb60a92ed7efea5d53fc2f4d6adf3f428931"),
+    ("ops/progress.csv", "cd6368ca0bdcebdc1c934a6c357a3102b2808882"),
+    ("ops/usage.csv", "0e8b79f819caa3145738fe84e62f57bf0e6e7925"),
+    ("ops/usage.csv", "9345de84ff06d83eddc8311379e499e28743a92c"),
+}
+
+LEDGERS = BATCH_LEDGERS | {
     # b15ad50: reviewed integration snapshot.
     ("ops/progress.csv", "b89be6de6e118e954d9b8ca36870ecf7e071efbe"),
     ("ops/progress.csv", "180625b78e61161ab10d59f21d10a731dd5b3105"),
@@ -118,7 +130,34 @@ LEDGERS = {
     ("ops/example.csv", "ee45a97720d9b1dedaebd4cccbb529050c33a22f"),
 }
 
-TOKEN_FIXTURES = {
+BATCH_TOKEN_FIXTURES = {
+    ("apps/web/src/app.js", "5ae90a9fa583cd739414b0a08939c5f8e4db356e"),
+    ("apps/web/src/app.js", "d9e72cbafa52f085941fb2b6683554785fb91414"),
+    ("apps/web/src/mock.js", "34e7fef771070ee0138eb9651999dd0cb459d3ac"),
+    ("apps/web/src/mock.js", "a36179d0e4ac0cb6d90b3e70d3f9f1828b309a54"),
+    ("apps/web/tests/unit.test.mjs", "8c510e79c7fc19ae714c1670540ffee4b52bb344"),
+    ("apps/web/tests/unit.test.mjs", "9a8020c165f0246d4442730630b52be8dbcfd86a"),
+    ("contracts/build.py", "32831d8df73077a2032c7f66a9d700ff342ceb0d"),
+    ("contracts/build.py", "5f894a62411de976c716527c9e6c051cf87cdcb7"),
+    ("contracts/build.py", "8dabc853d520c6990f575270bdc6662d95c09e47"),
+    ("contracts/openapi.local.json", "5c5235ddcfc0896be3b638fdea14b68300017c62"),
+    ("contracts/openapi.local.json", "aee1d07c051fab42ae0d765fd3c40e841e76a577"),
+    ("contracts/openapi.local.json", "e02c78b90e8693f0683ac49ce9cb9764709ab24d"),
+    ("services/api/batch_queue.py", "088bbf0d077d1fb2ddb979a6842f8dce7bca555d"),
+    ("services/api/batch_queue.py", "3a8f037c16168c2a858bdf18bd654120071dff3c"),
+    ("services/api/batch_queue.py", "f2fd014191ea50611b12f9b5c3918af9b9adcacb"),
+    ("services/api/server.py", "ded7cf4a9d191830d7851e193c31631ae937e17c"),
+    ("services/api/server.py", "f7e6055701cd7a4912f78217a1e47ee574665de9"),
+    ("services/api/tests/batch_fixture.py", "1b2729b77fbeaad90703d4a8092cca9b8cd74d20"),
+    ("services/api/tests/batch_fixture.py", "3192acaa6e034ca232ba1851d69a4aa0345822aa"),
+    ("services/api/tests/batch_fixture.py", "769854047f1ab137c6efa79a98a9829793538e7a"),
+    ("services/api/tests/test_batch.py", "350420a39f2a8a04fbe9bda99045612f269829ea"),
+    ("services/api/tests/test_batch.py", "548fab46311f621cfb59f8e6f66235ceb1e22153"),
+    ("services/api/tests/test_render_queue.py", "42d6a06ac065185f49561345c3e89a045ddacf31"),
+    ("tests/qa03/run.py", "716c641e23d918ae0cf5bc9ea2668820ffe7ec99"),
+}
+
+TOKEN_FIXTURES = BATCH_TOKEN_FIXTURES | {
     # b15ad50: reviewed integration snapshot.
     ("apps/web/src/app.js", "9816b7c2a411c7623787c7b9d1dffef893e7f7d3"),
     ("apps/web/src/store.js", "456b6b3138643265a921289a5008bf77a018a4c5"),
