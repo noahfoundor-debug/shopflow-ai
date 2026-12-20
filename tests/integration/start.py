@@ -14,6 +14,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument("--port", type=int, default=0)
 parser.add_argument("--data-dir", type=Path)
 parser.add_argument("--accept", action="store_true")
+parser.add_argument("--video", action="store_true")
 args = parser.parse_args()
 if args.accept and (args.port or args.data_dir):
     parser.error("Acceptance requires an isolated port and temporary data")
@@ -37,6 +38,12 @@ def launch(tmp):
     cmd = [sys.executable, "-B", str(entry), "--host", "127.0.0.1", "--port", str(args.port),
            "--data-dir", str(data)]
     env = {k:v for k,v in os.environ.items() if not k.startswith("SHOPFLOW_")}
+    if args.video:
+        from media import generate
+        folder = tmp/"preview"
+        folder.mkdir()
+        generate(folder/"hotpot-classic.mp4", 15)
+        cmd.extend(["--preview-dir", str(folder)])
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, cwd=root, env=env) as child:
         try:
             line = child.stdout.readline().strip()
@@ -56,6 +63,8 @@ def launch(tmp):
                     time.sleep(.5)
                 raise RuntimeError("Server exited")
             from photos import photos
+            from gates import pot_png
+            (tmp/"pot.png").write_bytes(pot_png())
             from PIL import Image, ImageOps
             for role, raw in photos():
                 (tmp/(role+".png")).write_bytes(raw)
@@ -69,17 +78,19 @@ def launch(tmp):
                                    "--user-data-dir="+str(tmp/"profile"), "about:blank"]) as browser:
                 try:
                     result = subprocess.run(["node", str(Path(__file__).with_name("accept.mjs")), url,
-                                             str(tmp), evidence], timeout=90)
+                                             str(tmp), evidence, "video" if args.video else "photo"], timeout=120)
                     if result.returncode:
                         raise SystemExit(result.returncode)
                     import sqlite3
                     with sqlite3.connect((data/"shopflow.sqlite3").as_uri()+"?mode=ro",uri=True) as conn:
                         rows = conn.execute("SELECT shop_id,slot,sha256 FROM photos").fetchall()
+                        if conn.execute("SELECT tenant,owner FROM shops").fetchall() != [("local","employee")]:
+                            raise SystemExit("FAIL default tenant or owner")
                     conn.close()
                     from hashlib import sha256
                     expected = {(slot,sha256((tmp/(role+".png")).read_bytes()).hexdigest())
                                 for role,slot in [("dish","dish"),("extra","dish"),
-                                                  ("sign","signature"),("store","storefront")]}
+                                                  ("sign","signature"),("store","storefront"),("pot","pot")]}
                     if len({r[0] for r in rows}) != 1 or {(r[1],r[2]) for r in rows} != expected:
                         raise SystemExit("FAIL stored browser categories or digests")
                     print("PASS browser photo storage")

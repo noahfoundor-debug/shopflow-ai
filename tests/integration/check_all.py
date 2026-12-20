@@ -7,7 +7,8 @@ failed = []
 for name, script, flags in [
     ("HTTP photo", "smoke.py", ["--workflow","photo"]),
     ("HTTP native video", "smoke.py", ["--workflow","video"]),
-    ("workbench", "start.py", ["--accept"]),
+    ("workbench photo", "start.py", ["--accept"]),
+    ("workbench video", "start.py", ["--accept","--video"]),
 ]:
     print("RUN",name,flush=True)
     try:

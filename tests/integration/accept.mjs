@@ -4,7 +4,9 @@ import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 
-const [url, tmp, output] = process.argv.slice(2);
+const [url, tmp, output, mode] = process.argv.slice(2);
+const origin = new URL(url).origin;
+const playedHeaders=[];
 const active = join(tmp,'profile','DevToolsActivePort');
 for(let i=0; i<100 && !existsSync(active); i++) await sleep(100);
 const port = Number(readFileSync(active,'utf8').split('\n')[0]);
@@ -15,12 +17,16 @@ let seq=0;
 const pending=new Map(), events=[];
 ws.onmessage=({data})=>{
   const {id,result,error,method,params}=JSON.parse(data);
+  if(method==='Network.requestWillBeSent' && params.request.url===origin+'/v1/playback'){
+    playedHeaders.push(Object.entries(params.request.headers).find(([k])=>k.toLowerCase()==='x-played-ranges')?.[1]);
+  }
   if(id) {
     const {resolve,reject}=pending.get(id);
     pending.delete(id);
     error ? reject(Error(error.message)) : resolve(result);
   }
-  if(method==='Network.responseReceived' && params.response.url.startsWith(new URL(url).origin+'/')){
+  if(method==='Network.responseReceived' && params.response.url.startsWith(origin+'/')){
+    assert(!Object.keys(params.response.headers).some(k=>k.toLowerCase()==='x-shopflow-mock'));
     const {status,url:address}=params.response;
     const path=new URL(address).pathname;
     if(!path.startsWith('/web/') || /\.(js|css)$/.test(path)) {
@@ -63,8 +69,8 @@ await send('Network.enable');
 await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
 await send('Page.navigate',{url});
 await wait('document.readyState==="complete" && document.querySelector("#photoCategory")!==null');
-assert(await js('fetch("/health").then(r=>r.json()).then(h=>h.service==="shopflow-api" && h.status==="ok" && h.has_video===false)'));
-const expected=['styles.css',...['app','api','contract','placeholder','sha256','slots','store'].map(n=>'src/'+n+'.js')];
+assert(await js('fetch("/health").then(r=>r.json()).then(h=>h.service==="shopflow-api" && h.status==="ok")'));
+const expected=['styles.css',...['app','api','contract','mock','placeholder','sha256','slots','store'].map(n=>'src/'+n+'.js')];
 const failed=expected.filter(name=>!events.some(([p,s,m])=>p==='/web/'+name && s===200 &&
   (name.endsWith('.css')?m==='text/css':/^(text|application)\/javascript$/.test(m))));
 if(failed.length){
@@ -74,19 +80,18 @@ if(failed.length){
   process.exit(2);
 }
 await wait('photoCategory.options.length>0');
+assert(await js('settingDevUser.value==="employee" && settingTenant.value==="local" && !settingToken.value'));
 await js('shopName.value="合成验收火锅店";shopSubmit.click()');
 await wait('!shopSubmit.disabled');
-if(events.some(([p,s])=>p==='/api/shops' && s===401)){
-  await js('settingsPanel.open=true;settingTenant.value="local";settingToken.value="dev:tester";settingsForm.requestSubmit();settingsPanel.open=false;shopSubmit.click()');
-}
 await wait('!shopSummary.hidden && shopSummary.innerText.includes("合成验收")');
+assert(events.some(([p,s])=>p==='/api/shops' && s===201));
 const id=await js('shopSummary.querySelector("code").textContent');
 await send('Page.reload',{ignoreCache:true});
 await sleep(700);
 await wait('document.querySelector("#shopSummary code")?.textContent==='+JSON.stringify(id));
 assert(events.some(([p,s])=>p==='/api/shops/'+id && s===200));
 await shot('01-reload','#shopSection');
-for(const [name,category] of [['sign','signboard'],['dish','dish'],['store','storefront']]){
+for(const [name,category] of [['sign','signature'],['dish','dish'],['store','storefront']]){
   await js(`photoCategory.value='${category}'; if(!rightsConfirm.checked) rightsConfirm.click()`);
   await file('#photoFile',name);
   await wait('!uploadSubmit.disabled');
@@ -94,14 +99,24 @@ for(const [name,category] of [['sign','signboard'],['dish','dish'],['store','sto
   await wait(`photoList.innerText.includes('${name}.png')`);
   await sleep(500);
 }
-await wait('templateGrid.querySelectorAll("button").length===4');
+await wait('templateGrid.querySelectorAll("[data-template-key]").length===4');
 await shot('02-photos','#photoList');
 await shot('03-recommend','#templateGrid');
 assert(await js('templateGrid.innerText.includes("缺")'));
-await js('templateGrid.querySelector("button").click()');
+const classic='[data-template-key="hotpot-classic@1"]';
+const promo='[data-template-key="hotpot-promo@1"]';
+async function choose(selector){
+  await js(`document.querySelector('${selector} button').click()`);
+  await wait(`document.querySelector('${selector}').classList.contains("is-selected")`);
+}
+await choose(classic);
 await wait('document.querySelector("input[data-slot=dish]")!==null');
 await shot('04-studio','#studioSection');
-assert(await js('confirmButton.disabled && /暂无视频|未提供|无视频/.test(videoState.innerText)'));
+assert(await js('confirmButton.disabled && document.querySelector("#slot-card-pot.is-missing")!==null'));
+await js('if(!rightsConfirm.checked)rightsConfirm.click()');
+await file('input[data-slot=pot]','pot');
+await wait('photoList.innerText.includes("pot.png") && !document.querySelector("#slot-card-pot.is-missing") && missingSummary.innerText.includes("满足")');
+if(mode==='photo') assert(await js('confirmButton.disabled && /暂无视频|未提供|无视频/.test(missingSummary.innerText)'));
 await js('if(!rightsConfirm.checked)rightsConfirm.click()');
 await file('input[data-slot=dish]','extra');
 await wait('photoList.innerText.includes("extra.png")');
@@ -119,8 +134,42 @@ await sleep(650);
 await shot('05-replace','#studioSection');
 assert(await js(select+'.selectedOptions[0].text.includes("dish.png")'));
 assert(await js('confirmButton.disabled'));
-assert(events.filter(([p,s])=>(p==='/api/shops/'+id+'/photos'||p==='/v1/upload') && [200,201].includes(s)).length===4);
-assert(events.some(([p,s])=>p==='/v1/recommend' && s===200));
-console.log('PASS browser photo workflow only');
+const base='/api/shops/'+id;
+assert.equal(events.filter(([p,s])=>p===base+'/photos' && s===201).length,5);
+const before=events.length;
+await send('Page.reload',{ignoreCache:true});
+await sleep(800);
+await wait('document.querySelectorAll("#photoList .photo-item").length===5 && templateGrid.querySelectorAll("[data-template-key]").length===4');
+for(const path of [base,base+'/photos',base+'/recommend']){
+  assert(events.slice(before).some(([p,s])=>p===path && s===200),path);
+}
+await choose(classic);
+await wait(select+'.selectedOptions[0].text.includes("dish.png")');
+if(mode==='video'){
+  await wait('!originalVideo.hidden && originalVideo.readyState>=1 && originalVideo.duration===15');
+  await js('originalVideo.muted=true;originalVideo.currentTime=14;originalVideo.play()');
+  await wait('originalVideo.ended');
+  await sleep(500);
+  assert.equal(playedHeaders.length,0,'seek to end requested playback');
+  assert(await js('confirmButton.disabled'));
+  await js('originalVideo.currentTime=0;originalVideo.play()');
+  await sleep(14500);
+  await wait('originalVideo.ended && !confirmButton.disabled');
+  const ranges=await js('Array.from({length:originalVideo.played.length},(_,i)=>[Math.round(originalVideo.played.start(i)*1000),Math.round(originalVideo.played.end(i)*1000)])');
+  assert.equal(playedHeaders.length,1);
+  assert.deepEqual(JSON.parse(playedHeaders[0]),ranges);
+  assert(ranges.length===1 && ranges[0][0]<=100 && ranges[0][1]>=14900);
+  await js('confirmButton.click()');
+  await sleep(700);
+  assert(events.some(([p,s])=>p==='/v1/confirm' && s===200));
+}else{
+  assert(await js('confirmButton.disabled && missingSummary.innerText.includes("暂无视频")'));
+  assert(!events.some(([p])=>['/v1/playback','/v1/confirm'].includes(p)));
+}
+console.log('PASS workbench',mode,'uploads, repair, replace, reload and confirmation gate');
+await choose(promo);
+await wait('document.querySelector("#slot-card-menu")!==null');
+assert(await js(`document.querySelector('${classic}.is-selected')!==null && document.querySelector('${promo}.is-selected')!==null`),
+       'FAIL second template replaced the first, simultaneous selection not demonstrated');
 ws.close();
 

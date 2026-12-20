@@ -6,6 +6,16 @@ from PIL import Image, ImageDraw
 from playback import verify
 
 
+def pot_png():
+    image = Image.new("RGB", (1080, 1440), "#f0dcc1")
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((60,240,1020,1200), "#a32811", "#333333", 42)
+    draw.arc((190,300,880,1140), 90, 270, "gold", 35)
+    buf = BytesIO()
+    image.save(buf, "PNG")
+    return buf.getvalue()
+
+
 def workflow(store, assets, video, port, request, multipart, classic):
     failures = []
 
@@ -18,13 +28,7 @@ def workflow(store, assets, video, port, request, multipart, classic):
             print("FAIL", name, type(error).__name__)
 
     assert classic["missing_slots"] == ["pot"]
-    image = Image.new("RGB", (1080, 1440), "#f0dcc1")
-    draw = ImageDraw.Draw(image)
-    draw.ellipse((60,240,1020,1200), "#a32811", "#333333", 42)
-    draw.arc((190,300,880,1140), 90, 270, "gold", 35)
-    buf = BytesIO()
-    image.save(buf, "PNG")
-    raw = buf.getvalue()
+    raw = pot_png()
     meta = request(f"/api/shops/{store}/photos", *multipart({"slot":"pot"},raw,"pot"), status=201)
     assert meta["slot"] == "pot" and meta["sha256"] == sha256(raw).hexdigest()
     assets["pot"] = meta["sha256"]
