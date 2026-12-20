@@ -1,4 +1,4 @@
-# QA04 交付验收
+﻿# QA04 交付验收
 
 运行 python -B tests/qa04/run.py。只读 45327542af86b8e2fc36281f5400b9a50687840a 的 contracts/openapi.local.json，按 docs/phase2/result.md 核对。退出 1 表示错误，2 表示矩阵仍有待验。空值和清单自检只测试校验器。
 
@@ -13,6 +13,14 @@
 可选 batchCases 为按模板版本索引的对象，每项含 confirmed（仅 item、revision、confirmation），正例另含 seconds、portrait=true、person=false。必须包括 hotpot-classic@1（15 秒）、hotpot-signature@1（20 秒）、hotpot-promo@1 和 hotpot-person@1。仅前两种无人物竖版允许建批，其余只预览。配置须来自独立真实确认记录，元数据检查不能替代成片解码。此选项会实际建批。模板拒绝暂按 422 INVALID 或 409 CONFLICT 检查。
 
 四个 POST 均带 tenant、store 和 Idempotency-Key。review 绑定 attempt 和 outputHash，deliver 返回 ticket、expiresMs 和 outputHash。download 同一路径按 Accept 使用不同键，JSON 清单严格限定 deliveryId、attempt、outputHash。GET result 八字段必备，issues 为非空字符串组成的数组，可为空数组。完整矩阵包含尚未自动化的场景。
+
+## B8 隔离实测
+
+将已有 ffmpeg、ffprobe 放入进程 PATH，在仓库根运行 python -B tests/qa04/run.py --b8。用 git archive 解开 e94ea524912d881b11857b6715760927e3b5d9a9 到临时目录，复用该版临时店、素材、播放确认和授权准备。服务使用 --port 0，独立 worker 实际渲染，测试自行发 HTTP 并断言。退出 1 代表断言失败，2 代表缺前置或占位，0 仅在公开入批和后续实测均通过时返回。
+
+**公开 paramsHash 失败。** 按 B8 工作台 buildParams 和 canonicalJson 计算 SHA256，普通店入批 403 REVOKED，授权后仍返回 409 STALE_CONFIRMATION。后续仅用 B8 synthetic_profiles 的后端特有测试摘要走通，不能代表真实工作台。脱敏记录见 evidence-b8.txt，重复取件依次使用成功键和新键，分别核对 MP4 与 JSON。
+
+十二项沿用下表。两个不同 attempt 都用 classic，均解码至 EOF 共各 360 帧，未覆盖 signature。自动拒绝样本来自 worker 超时后的 result，人工拒绝使用 BLUR。两店使用不同店令牌，独立复核人使用开发身份。已交付禁取消、相邻超时重试共用 QA03 两项，均复读状态并比对成片。临时库仅作测试授权和负向故障注入，缩短预览与票据有效期、使确认失效、破坏真实已交付的 artifact 再还原原字节。未写入 delivered 状态。撤权通过 HTTP 完成。过期检查没有等待自然倒计时。无业务码的 404、405、501 和明确占位判待验。
 
 ## 实测矩阵
 
