@@ -1,9 +1,9 @@
-﻿"""QA03 local HTTP checks. Contract examples are probes, never seeded credentials."""
+﻿"""QA03 local HTTP checks. Requires explicit BE03 fixtures."""
 import json
 import re
 import subprocess
 import sys
-import tempfile
+
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 from pathlib import Path
@@ -12,15 +12,7 @@ from threading import Barrier, Thread
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[2]
-SERVER = ROOT / "services/api/server.py"
-VERSION = re.search(r'^SERVICE_VERSION = "([^"]+)"', SERVER.read_text(encoding="utf8"), re.M)[1]
-PATHS = json.loads((ROOT / "contracts/openapi.json").read_text(encoding="utf8"))["paths"]
-EXAMPLES = {name: PATHS["/v1/" + name]["post"]["requestBody"]["content"]["application/json"]["example"]
-            for name in ("batch", "status", "retry", "cancel")}
-BODY = EXAMPLES["batch"]
-SCOPE = {k: BODY[k] for k in ("tenant", "store")}
-
-
+SCOPE = {}
 class Pending(Exception):
     pass
 
@@ -34,7 +26,11 @@ class Local:
     proc = None
     port = None
 
-    def __init__(self, directory):
+    def __init__(self, directory, archive, identity):
+        self.root = Path(archive)
+        self.server = self.root / "services/api/server.py"
+        self.version = re.search(r'^SERVICE_VERSION = "([^"]+)"', self.server.read_text(encoding="utf8"), re.M)[1]
+        self.identity = identity
         self.directory = directory
 
     def stop(self):
@@ -55,40 +51,39 @@ class Local:
         self.stop()
         previous = self.port
         self.proc = subprocess.Popen(
-            [sys.executable, "-B", str(SERVER), "--host", "127.0.0.1",
+            [sys.executable, "-B", str(self.server), "--host", "127.0.0.1",
              "--port", "0", "--data-dir", self.directory],
-            cwd=ROOT, stdout=subprocess.PIPE)
+            cwd=self.root, stdout=subprocess.PIPE)
         q = Queue()
         stream = self.proc.stdout
         Thread(target=lambda: q.put(stream.readline()), daemon=True).start()
         match = re.fullmatch(rb"LISTENING http://127\.0\.0\.1:(\d+)", q.get(timeout=15).strip())
         check(match, "missing listener")
         self.port = int(match[1])
-        check(self.port and self.port != previous, "invalid or reused port")
+        check(self.port and self.port != 8765 and self.port != previous, "invalid or reused port")
         print("pid", self.proc.pid, "port", self.port)
         code, raw = self.http("/health")
         health = json.loads(raw)
         print("/health", code, health)
         check(code == 200 and health.get("status") == "ok" and
-              health.get("service") == "shopflow-api" and health.get("version") == VERSION,
+              health.get("service") == "shopflow-api" and health.get("version") == self.version,
               "identity mismatch")
 
-    def http(self, path, body=None, key=None):
+    def http(self, path, body=None, key=None, identity=None):
         with_connection = HTTPConnection("127.0.0.1", self.port, timeout=6)
         try:
             if body is None:
                 with_connection.request("GET", path)
             else:
                 with_connection.request("POST", path, json.dumps(body).encode(), {
-                    "Content-Type": "application/json", "X-Dev-User": "local",
-                    "X-Dev-Tenant": body["tenant"], "Idempotency-Key": key or uuid4().hex})
+                    "Content-Type": "application/json", **(self.identity if identity is None else identity), "Idempotency-Key": key or uuid4().hex})
             response = with_connection.getresponse()
             return response.status, response.read()
         finally:
             with_connection.close()
 
-    def post(self, name, body, key=None):
-        code, raw = self.http("/v1/" + name, body, key)
+    def post(self, name, body, key=None, identity=None):
+        code, raw = self.http("/v1/" + name, body, key, identity)
         message = raw.decode("utf8", "replace").lower()
         if code in (404, 405, 501) or any(x in message for x in
                                          ("not_implemented", "not implemented", "未实现")):
@@ -102,14 +97,23 @@ def success(result):
     return json.loads(raw)
 
 
-def submit(api, body=BODY, key=None):
+def submit(api, body, key=None):
     data = success(api.post("batch", body, key))
     check(data["batch"] and data["lines"], "empty batch")
+    lines = data["lines"]
+    check([(x["item"], x["revision"]) for x in lines] ==
+          [(x["item"], x["revision"]) for x in body["items"]], "input order")
+    for field in ("attempt", "lineId"):
+        check(len({x[field] for x in lines}) == len(lines) and all(x[field] for x in lines), field)
+    for line in lines:
+        reason(line)
     return data
 
 
-def status(api, batch):
-    lines = success(api.post("status", dict(SCOPE, batch=batch["batch"])))["lines"]
+def status(api, batch, key=None):
+    lines = success(api.post("status", dict(SCOPE, batch=batch["batch"]), key))["lines"]
+    for row in lines:
+        reason(row)
     result = {line["lineId"]: line for line in lines}
     check(len(result) == len(lines) == len(batch["lines"]), "line count")
     for original in batch["lines"]:
@@ -127,6 +131,7 @@ def reject(api, items, forbidden=()):
 
 
 def isolation(api, items, foreign=None, unconfirmed=None, markers=()):
+    submit(api, dict(SCOPE, items=items))
     reject(api, items + items)
     if not foreign or not unconfirmed or not markers:
         raise Pending("缺少跨店、未确认样本及资源字节")
@@ -150,31 +155,39 @@ def replay(api, items, other=None):
     body = dict(SCOPE, items=items)
     key = uuid4().hex
     first = submit(api, body, key)
-    check(submit(api, body, key)["batch"] == first["batch"], "回放批次变化")
+    same(first, submit(api, body, key))
     a, b = race(api, [body, body])
-    check(success(a)["batch"] == success(b)["batch"], "并发批次变化")
+    same(success(a), success(b))
     if not other:
         raise Pending("缺少另一有效请求体")
-    check(api.post("batch", other, key)[0] == 409, "异体未冲突")
-    check(sorted(r[0] for r in race(api, [body, other])) == [200, 409], "并发冲突")
+    error(api.post("batch", other, key), 409, "CONFLICT")
+    winner, loser = sorted(race(api, [body, other]), key=lambda r: r[0])
+    check(success(winner)["batch"], "并发批次缺失")
+    error(loser, 409, "CONFLICT")
 
 
 def retry(api, batch):
-    before = status(api, batch)
+    read_key = uuid4().hex
+    before = status(api, batch, read_key)
     good = [x for x in before.values() if x["state"] == "delivered"]
     bad = [x for x in before.values() if x["state"] == "failed"]
-    if not good or not bad:
+    if not good or not any(x["reason"] == "TIMEOUT" for x in bad):
         raise Pending("缺少部分失败批次")
     for line in good + bad:
         request = dict(SCOPE, batch=batch["batch"], lineId=line["lineId"], attempt=line["attempt"])
-        response = api.post("retry", request)
-        if line in good:
-            check(response[0] in (403, 409, 422), "成功项可重试")
-        else:
-            data = success(response)
-            check(data["lineId"] == line["lineId"] and data["parent"] == line["attempt"]
-                  and data["attempt"] != line["attempt"], "重试链错误")
-    after = status(api, batch)
+        if line in good or line["reason"] not in RETRYABLE:
+            denied_mutation(api.post("retry", request))
+            check(status(api, batch, read_key)[line["lineId"]] == line, "invalid retry mutated state")
+            continue
+        key = uuid4().hex
+        data = success(api.post("retry", request, key))
+        check(data["lineId"] == line["lineId"] and data["parent"] == line["attempt"]
+              and data["attempt"] != line["attempt"] and data["state"] == "queued", "retry lineage")
+        same(data, success(api.post("retry", request, key)))
+        error(api.post("retry", request), 409, "CONFLICT")
+        current = status(api, batch, read_key)[line["lineId"]]
+        check(current["attempt"] == data["attempt"] and current["state"] == "queued", "stale status")
+    after = status(api, batch, read_key)
     for line in good:
         check(after[line["lineId"]] == line, "成功项变化")
 
@@ -182,10 +195,10 @@ def retry(api, batch):
 def authorization(api, items, revoke=None, expired=None, stale=None):
     if not (revoke and expired and stale):
         raise Pending("缺少撤权、过期及旧版本确认夹具")
-    reject(api, [expired])
-    reject(api, [stale])
+    error(api.post("batch", dict(SCOPE, items=[expired])), 403, "REVOKED")
+    error(api.post("batch", dict(SCOPE, items=[stale])), 409, "STALE_CONFIRMATION")
     revoke()
-    reject(api, items)
+    error(api.post("batch", dict(SCOPE, items=items)), 403, "REVOKED")
 
 
 def recovery(api, batch):
@@ -198,12 +211,16 @@ def recovery(api, batch):
 
 def cancel(api, batch):
     seen = set()
-    for ident, line in status(api, batch).items():
+    read_key = uuid4().hex
+    for ident, line in status(api, batch, read_key).items():
         state = line["state"]
         seen.add(state)
-        response = api.post("cancel", dict(SCOPE, attempt=line["attempt"]))
-        current = status(api, batch)[ident]["state"]
+        body = dict(SCOPE, attempt=line["attempt"])
+        key = uuid4().hex
+        response = api.post("cancel", body, key)
+        current = status(api, batch, read_key)[ident]["state"]
         if state == "queued":
+            same(success(response), success(api.post("cancel", body, key)))
             check(success(response)["state"] == current == "cancelled", "排队取消失败")
         else:
             check(response[0] in (403, 409, 422) and current != "cancelled", "非排队取消")
@@ -211,51 +228,125 @@ def cancel(api, batch):
         raise Pending("取消状态样本不全")
 
 
-def main():
-    groups = {"跨店隔离": isolation, "重复与并发": replay, "部分失败重试": retry,
-              "撤权与过期确认": authorization, "排队取消": cancel, "重启恢复": recovery}
-    results = {}
-    with tempfile.TemporaryDirectory(prefix="qa03-") as directory:
-        api = Local(directory)
+
+RETRYABLE = {"TIMEOUT", "WORKER_LOST", "RENDER_ERROR"}
+
+
+def reason(row):
+    state, code = row["state"], row["reason"]
+    check(state in {"queued", "running", "checking", "delivered", "cancelled",
+                     "blocked", "failed"}, "unknown state")
+    check(isinstance(code, str) and re.fullmatch("[A-Z][A-Z0-9_]*", code), "reason")
+    if state == "cancelled":
+        check(code == "CANCELLED", "cancel reason")
+    elif state in {"failed", "blocked"}:
+        check(code not in {"NONE", "CANCELLED"}, "missing failure reason")
+    else:
+        check(code == "NONE", "unexpected reason")
+
+
+def error(response, expected, code):
+    http, raw = response
+    check(http == expected, f"{expected} {code} expected, got {http}")
+    data = json.loads(raw)
+    check(data["code"] == code and data["retryable"] is False, code)
+
+
+def denied_mutation(response):
+    check(response[0] in (403, 409, 422), "invalid mutation accepted")
+
+
+def same(first, second):
+    def result(data):
+        return {k: v for k, v in data.items() if k != "trace"}
+    check(result(first) == result(second), "write replay changed result")
+
+
+def keyed(api, operation, body, changed, outsider):
+    """Run once per operation with two valid bodies and an unrelated principal."""
+    key = uuid4().hex
+    original = success(api.post(operation, body, key))
+    for request in (body, changed):
+        error(api.post(operation, request, key, {}), 401, "LOGIN")
+        error(api.post(operation, request, key, outsider), 403, "DENIED")
+    error(api.post(operation, changed, key), 409, "CONFLICT")
+    if operation != "status":
+        same(original, success(api.post(operation, body, key)))
+    return key, original
+
+
+def independent(cases):
+    """Different scopes/operations must each execute their own valid request."""
+    key = uuid4().hex
+    for api, operation, body, verify in cases:
+        verify(success(api.post(operation, body, key)))
+
+
+def transient(api, operation, body, inject_once, verify):
+    key = uuid4().hex
+    expected = inject_once()
+    first = api.post(operation, body, key)
+    check(first[0] == expected and expected >= 400, "fault not observed")
+    saved = success(api.post(operation, body, key))
+    verify(saved)
+    same(saved, success(api.post(operation, body, key)))
+
+
+def failed_replay(api, body, finish):
+    key = uuid4().hex
+    original = submit(api, body, key)
+    finish()
+    check(any(x["state"] == "failed" for x in status(api, original).values()), "no failure")
+    same(original, submit(api, body, key))
+
+
+def revoked_progress(api, operation, body, batch, invalidate, stale, download, markers):
+    key = uuid4().hex
+    original = success(api.post(operation, body, key))
+    if operation == "batch":
+        batch = original
+    invalidate()
+    expected = (409, "STALE_CONFIRMATION") if stale else (403, "REVOKED")
+    for token in (key, uuid4().hex):
+        error(api.post(operation, body, token), *expected)
+    response = api.post("status", dict(SCOPE, batch=batch["batch"]))
+    data = success(response)
+    check(set(data) == {"trace", "lines"} and data["lines"], "progress shape")
+    for line in data["lines"]:
+        reason(line)
+        check(set(line) == {"lineId", "attempt", "state", "reason", "item", "revision"},
+              "unexpected progress fields")
+    http, raw = download()
+    check(http in (401, 403, 409), "download not blocked")
+    check(markers and all(m not in response[1] and m not in raw for m in markers),
+          "sensitive progress or download")
+
+
+def ordinary_store(api, body):
+    error(api.post("batch", body), 403, "REVOKED")
+
+
+GROUPS = ("跨店隔离", "重复与并发", "部分失败重试", "撤权与过期确认", "重启恢复", "排队取消")
+
+
+def main(fixtures=None):
+    failed = pending = False
+    for label in GROUPS:
         try:
-            api.start()
-            missing = {}
-            for name, body in EXAMPLES.items():
-                try:
-                    result = api.post(name, body)
-                    print(name, result[0])
-                    if name == "batch":
-                        probe = result
-                except Pending as exc:
-                    print(exc)
-                    missing[name] = str(exc)
-            for label, test in groups.items():
-                try:
-                    needs = ["batch"]
-                    if test in (retry, recovery, cancel):
-                        needs.append("status")
-                    if test in (retry, cancel):
-                        needs.append(test.__name__)
-                    for name in needs:
-                        if name in missing:
-                            raise Pending(missing[name])
-                    if probe[0] in (401, 403, 409, 422):
-                        raise Pending("契约示例无有效确认数据")
-                    batch = success(probe)
-                    test(api, batch if "status" in needs else BODY["items"])
-                    results[label] = "通过"
-                except Pending as exc:
-                    results[label] = "待联调 " + str(exc)
-                except Exception as exc:
-                    results[label] = "失败 " + str(exc)
+            if fixtures is None or label not in fixtures:
+                raise Pending("等待已提交的 BE03 夹具和路由")
+            with fixtures[label]() as (scope, scenario):
+                SCOPE.clear()
+                SCOPE.update(scope)
+                scenario()
+            print(label, "通过")
+        except Pending as exc:
+            print(label, "待联调", exc)
+            pending = True
         except Exception as exc:
-            print("启动或探测异常", repr(exc))
-        finally:
-            api.stop()
-    for label in groups:
-        print(label, results.setdefault(label, "待联调 服务不可用"))
-    return 1 if any(x.startswith("失败") for x in results.values()) else (
-        0 if all(x == "通过" for x in results.values()) else 2)
+            print(label, "失败", repr(exc))
+            failed = True
+    return 1 if failed else 2 if pending else 0
 
 
 if __name__ == "__main__":
