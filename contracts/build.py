@@ -92,8 +92,10 @@ for name,data in [("task",task),("openapi",api)]:
 # Phase one tests iterate POST-only paths. Extend the serialized baseline separately.
 local = json.loads((root/"openapi.json").read_bytes())
 # Renderable subset only. Other historical recommendation templates remain valid.
+identity = json.loads((root/"catalog.identity.json").read_bytes())
 profiles = local["x-render-profiles"] = {}
 for template_id, slots in (
+    ("local-tour", ["storefront", "interior", "feature"]),
     ("hotpot-classic", ["pot", "dish", "storefront"]),
     ("hotpot-signature", ["storefront", "interior", "pot", "dish"]),
     ("bbq-tour", ["storefront", "interior", "dish"]),
@@ -105,11 +107,21 @@ for template_id, slots in (
     ("bathhouse-tour", ["storefront", "interior", "lounge"]),
     ("bathhouse-relax", ["storefront", "interior", "amenity", "lounge"]),
 ):
+    generic = template_id == "local-tour"
+    category = "generic" if generic else template_id.split("-")[0]
+    applicable = ([row["id"] for row in identity["tags"].values()] if generic else
+                  [category, identity["legacy"][category]])
     profiles[template_id + "@1"] = dict(
-        category=template_id.split("-")[0], applicableCategories=[template_id.split("-")[0]],
+        category=category, applicableCategories=applicable, replacement="crop",
+        missingPolicy="preview_only", slots=[
+            dict(slot=name, required=True, startMs=i*5000, endMs=(i+1)*5000)
+            for i,name in enumerate(slots)],
         originalId="video:" + template_id,
         originalVersion=1, requiredSlots=slots, duration_ms=5000 * len(slots),
         aspect_ratio="9:16", requiresPerson=False)
+# The historical recommendation also declares a non-rendered optional overlay.
+profiles["hotpot-signature@1"]["slots"].append(
+    dict(slot="person", required=False, startMs=15000, endMs=18000))
 # Historical profile aliases only. shopEnabled describes the old rollout.
 industries = local["x-industry-catalog"] = {
     "hotpot": dict(label="火锅", group="food_service", shopEnabled=True),
@@ -189,6 +201,9 @@ def shop_content(value):
         **{"x-catalog-ref": "catalog.identity.json#/tags"})
     props = body["application/json"]["schema"]["properties"]
     props.update(groupId=schema("group"), tagId=schema("tag"), catalogVersion=schema(1))
+    props["profile"] = dict(type="object", additionalProperties=False, required=[],
+        properties={k:dict(type="string",maxLength=500)
+                    for k in ("offer","sellingPoints","priceLimits","goal","channel")})
     return body
 
 responses = dict(local["paths"]["/v1/upload"]["post"]["responses"])
@@ -236,6 +251,55 @@ for path, method, status, extra in [
     endpoint["responses"] = {status:dict(description="Success", content=body)}
     for code in ("400","401","403","404","409","422"):
         endpoint["responses"][code] = dict(description="Local API error")
+create = lp["/api/shops"]["post"]
+create["requestBody"]["content"]["application/json"]["schema"]["properties"]["name"]["maxLength"] = 120
+shops = lp["/api/shops/{id}"]
+edit = shop_content(dict(category="hotpot"))
+edit_schema = edit["application/json"]["schema"]
+edit_schema.update(required=[],minProperties=1)
+for field in ("groupId","tagId","catalogVersion"):
+    del edit_schema["properties"][field]
+shops["post"] = dict(operationId="updateShop", parameters=shops["get"]["parameters"],
+    security=dev+[{"session":[]}], requestBody=dict(required=True,content=edit),
+    responses=shops["get"]["responses"],
+    description="Replace profile or change category. Changed category clears omitted profile. "
+                "Keep uploads and invalidate prior confirmations and previews.")
+shops["get"]["security"] = dev+[{"session":[]}]
+for response in (create["responses"]["201"], shops["get"]["responses"]["200"]):
+    item_schema = response["content"]["application/json"]
+    for key in ("groupId","tagId","catalogVersion"):
+        item_schema["schema"]["properties"][key]["readOnly"] = True
+    item_schema["example"].update(tagId=identity["legacy"]["hotpot"],
+        groupId=next(t["groupId"] for t in identity["tags"].values() if t["id"] == identity["legacy"]["hotpot"]),catalogVersion=identity["version"])
+
+def projected(**fields):
+    return dict(type="object", additionalProperties=True, required=list(fields),properties=fields)
+
+def collection(item):
+    return dict(type="array",items=item)
+
+declaration = projected(template_version=schema("v"), category=schema("c"), duration_ms=schema(1),
+    slots=collection(projected(slot=schema("s"),required=schema(True))),
+    material_requirements=projected(required_slots=collection(schema("s"))))
+for route, field, extra in [
+    ("templates","templates",dict(applicableCategories=collection(schema("c")),
+        replacement=schema("crop"),missingPolicy=schema("preview_only"))),
+    ("recommend","recommendations",dict(covered_slots=collection(schema("s")),
+        missing_slots=collection(schema("s")),has_video=schema(False),rank=schema(1)))]:
+    entry = projected(**declaration["properties"],**extra)
+    if route == "recommend":
+        entry["properties"]["duration_ms"] = dict(type="integer",minimum=0)
+    payload = projected(shop_id=schema("A"),category=schema("c"),**{field:collection(entry)})
+    endpoint = dict(operationId="shop"+route.title(),parameters=shops["get"]["parameters"],
+        security=shops["get"]["security"],responses={
+            "200":dict(description="Shop-scoped "+field,content={"application/json":dict(schema=payload)}),
+            "403":dict(description="Access denied")})
+    resource = lp["/api/shops/{id}/"+route] = dict(get=endpoint)
+    if route == "recommend":
+        query = dict(type="object",required=[],additionalProperties=False,
+                     properties={k:dict(type="array",minItems=1,items=dict(type="string",pattern="^[a-fA-F0-9]{64}$")) for k in ("photos","photo_hashes")})
+        resource["post"] = dict(endpoint,operationId="recommendShopPhotos",
+            requestBody=dict(content={"application/json":dict(schema=query)}))
 for path in ("/v1/upload", "/v1/recommend"):
     endpoint = lp[path]["post"]
     endpoint["security"] = dev + [{"session":[]}]

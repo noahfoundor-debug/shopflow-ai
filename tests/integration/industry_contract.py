@@ -51,7 +51,7 @@ class IndustryContract(unittest.TestCase):
                 self.assertFalse(profile["requiresPerson"])
                 self.assertEqual(profile["originalId"], "video:" + name)
                 self.assertEqual(profile["originalVersion"], 1)
-                self.assertEqual(profile["applicableCategories"], [profile["category"]])
+                self.assertEqual(profile["applicableCategories"][0], profile["category"])
                 for category in api["x-industry-catalog"]:
                     catalog = [dict(template_id=k.split("@")[0], version=1,
                                     slots=[dict(slot=s, required=True) for s in p["requiredSlots"]])

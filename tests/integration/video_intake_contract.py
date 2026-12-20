@@ -66,6 +66,8 @@ class Intake(unittest.TestCase):
     def test_all_store_types(self):
         for version, profile in profiles.items():
             category = profile["category"]
+            if category == "generic":  # This draft requires a source industry.
+                continue
             self.video["sourceIndustry"] = dict(category=category, group=catalog[category]["group"])
             self.video["tags"]["replaceableTypes"] = profile["requiredSlots"]
             self.video["templates"] = [dict(templateVersion=version, applicableCategories=[category])]

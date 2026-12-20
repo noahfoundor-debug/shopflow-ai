@@ -26,6 +26,7 @@ export async function probe({js,wait,file,events,python,tmp,send,url,batchReques
       copy(c,await js('[slotHint,sellingHint,rightsText,reviewHint].map(e=>e.innerText).join(" ")'));
       await sleep(500);
       console.log(c.case,await js('[recommendStatus.innerText,Array.from(templateGrid.children,e=>e.dataset.templateKey),genericDemo.hidden]'));
+      copy(c,await js('templateGrid.innerText'));
       stage='upload';
       for(const slot of await js('Array.from(photoCategory.options,o=>o.value)')){
         const f=c.files[slot];
@@ -75,11 +76,8 @@ export async function probe({js,wait,file,events,python,tmp,send,url,batchReques
         stage='review';
         await (await import('./full.mjs')).reviewPair({js,wait,tmp,send,url,events},batch);
         stage='decode';
-        for(const [i,{attempt}] of batch.lines.entries()){
-          const m=JSON.parse(readFileSync(join(tmp,attempt+'.json')));
-          assert(m.attempt===attempt && m.deliveryId);
-          execFileSync(python,['-B','-c','from result_flow import movie; import sys,pathlib; p=pathlib.Path(sys.argv[1]); movie(p,p.read_bytes(),sys.argv[2],int(sys.argv[3]))',join(tmp,attempt+'.mp4'),m.outputHash,String(Object.values(versions)[i].length*5)],{cwd:fileURLToPath(new URL('.',import.meta.url))});
-        }
+        execFileSync(python,['-B',fileURLToPath(new URL('./industry_decode.py',import.meta.url)),
+          tmp,...batch.lines.map(l=>l.attempt)],{stdio:'inherit'});
         delivered.add(c.case); console.log('DELIVERED',c.case);
       }
       stage='correct';

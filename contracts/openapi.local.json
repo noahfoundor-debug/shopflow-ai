@@ -6317,15 +6317,45 @@
                     },
                     "groupId": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "readOnly": true
                     },
                     "tagId": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "readOnly": true
                     },
                     "catalogVersion": {
                       "type": "integer",
-                      "minimum": 1
+                      "minimum": 1,
+                      "readOnly": true
+                    },
+                    "profile": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "offer": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "sellingPoints": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "priceLimits": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "goal": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "channel": {
+                          "type": "string",
+                          "maxLength": 500
+                        }
+                      }
                     }
                   }
                 },
@@ -6341,7 +6371,10 @@
                   "video_status": "not_available",
                   "shop_token": "example",
                   "token_header": "X-Shop-Token",
-                  "auth_note": "dev"
+                  "auth_note": "dev",
+                  "tagId": "t_465422b0007e4b2bbd4f5b2a4eb07cce",
+                  "groupId": "g_24882d622f7c47399410bf67da2e6e30",
+                  "catalogVersion": 1
                 }
               }
             }
@@ -6379,7 +6412,8 @@
                 "properties": {
                   "name": {
                     "type": "string",
-                    "minLength": 1
+                    "minLength": 1,
+                    "maxLength": 120
                   },
                   "category": {
                     "type": "string",
@@ -6398,6 +6432,33 @@
                   "catalogVersion": {
                     "type": "integer",
                     "minimum": 1
+                  },
+                  "profile": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [],
+                    "properties": {
+                      "offer": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "sellingPoints": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "priceLimits": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "goal": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "channel": {
+                        "type": "string",
+                        "maxLength": 500
+                      }
+                    }
                   }
                 }
               },
@@ -6494,15 +6555,45 @@
                     },
                     "groupId": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "readOnly": true
                     },
                     "tagId": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "readOnly": true
                     },
                     "catalogVersion": {
                       "type": "integer",
-                      "minimum": 1
+                      "minimum": 1,
+                      "readOnly": true
+                    },
+                    "profile": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "offer": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "sellingPoints": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "priceLimits": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "goal": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "channel": {
+                          "type": "string",
+                          "maxLength": 500
+                        }
+                      }
                     }
                   }
                 },
@@ -6516,7 +6607,10 @@
                   "photo_count": 0,
                   "has_video": false,
                   "video_status": "not_available",
-                  "trace": "tr"
+                  "trace": "tr",
+                  "tagId": "t_465422b0007e4b2bbd4f5b2a4eb07cce",
+                  "groupId": "g_24882d622f7c47399410bf67da2e6e30",
+                  "catalogVersion": 1
                 }
               }
             }
@@ -6544,8 +6638,229 @@
           {
             "User": [],
             "Tenant": []
+          },
+          {
+            "session": []
           }
         ]
+      },
+      "post": {
+        "operationId": "updateShop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "additionalProperties": false,
+                "properties": {
+                  "category": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Resolve active tagId or legacy key against catalog.identity.json. No default.",
+                    "x-catalog-ref": "catalog.identity.json#/tags"
+                  },
+                  "profile": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [],
+                    "properties": {
+                      "offer": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "sellingPoints": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "priceLimits": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "goal": {
+                        "type": "string",
+                        "maxLength": 500
+                      },
+                      "channel": {
+                        "type": "string",
+                        "maxLength": 500
+                      }
+                    }
+                  }
+                },
+                "minProperties": 1
+              },
+              "example": {
+                "category": "hotpot"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "name",
+                    "category",
+                    "id",
+                    "tenant",
+                    "owner",
+                    "created_at",
+                    "photo_count",
+                    "has_video",
+                    "video_status",
+                    "trace"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "description": "Resolve active tagId or legacy key against catalog.identity.json. No default.",
+                      "x-catalog-ref": "catalog.identity.json#/tags"
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tenant": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "owner": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "created_at": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "photo_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "has_video": {
+                      "type": "boolean"
+                    },
+                    "video_status": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "groupId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "readOnly": true
+                    },
+                    "tagId": {
+                      "type": "string",
+                      "minLength": 1,
+                      "readOnly": true
+                    },
+                    "catalogVersion": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "readOnly": true
+                    },
+                    "profile": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [],
+                      "properties": {
+                        "offer": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "sellingPoints": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "priceLimits": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "goal": {
+                          "type": "string",
+                          "maxLength": 500
+                        },
+                        "channel": {
+                          "type": "string",
+                          "maxLength": 500
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "name": "测试门店",
+                  "category": "hotpot",
+                  "id": "A",
+                  "tenant": "t",
+                  "owner": "tester",
+                  "created_at": 1,
+                  "photo_count": 0,
+                  "has_video": false,
+                  "video_status": "not_available",
+                  "trace": "tr",
+                  "tagId": "t_465422b0007e4b2bbd4f5b2a4eb07cce",
+                  "groupId": "g_24882d622f7c47399410bf67da2e6e30",
+                  "catalogVersion": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Local API error"
+          },
+          "401": {
+            "description": "Local API error"
+          },
+          "403": {
+            "description": "Local API error"
+          },
+          "404": {
+            "description": "Local API error"
+          },
+          "409": {
+            "description": "Local API error"
+          },
+          "422": {
+            "description": "Local API error"
+          }
+        },
+        "description": "Replace profile or change category. Changed category clears omitted profile. Keep uploads and invalidate prior confirmations and previews."
       }
     },
     "/api/industry-catalog": {
@@ -6717,6 +7032,461 @@
           },
           "403": {
             "description": "Forbidden"
+          }
+        }
+      }
+    },
+    "/api/shops/{id}/templates": {
+      "get": {
+        "operationId": "shopTemplates",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Shop-scoped templates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "required": [
+                    "shop_id",
+                    "category",
+                    "templates"
+                  ],
+                  "properties": {
+                    "shop_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "templates": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "required": [
+                          "template_version",
+                          "category",
+                          "duration_ms",
+                          "slots",
+                          "material_requirements",
+                          "applicableCategories",
+                          "replacement",
+                          "missingPolicy"
+                        ],
+                        "properties": {
+                          "template_version": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "category": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": true,
+                              "required": [
+                                "slot",
+                                "required"
+                              ],
+                              "properties": {
+                                "slot": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          },
+                          "material_requirements": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "required": [
+                              "required_slots"
+                            ],
+                            "properties": {
+                              "required_slots": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              }
+                            }
+                          },
+                          "applicableCategories": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "replacement": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "missingPolicy": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied"
+          }
+        }
+      }
+    },
+    "/api/shops/{id}/recommend": {
+      "get": {
+        "operationId": "shopRecommend",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Shop-scoped recommendations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "required": [
+                    "shop_id",
+                    "category",
+                    "recommendations"
+                  ],
+                  "properties": {
+                    "shop_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "recommendations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "required": [
+                          "template_version",
+                          "category",
+                          "duration_ms",
+                          "slots",
+                          "material_requirements",
+                          "covered_slots",
+                          "missing_slots",
+                          "has_video",
+                          "rank"
+                        ],
+                        "properties": {
+                          "template_version": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "category": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": true,
+                              "required": [
+                                "slot",
+                                "required"
+                              ],
+                              "properties": {
+                                "slot": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          },
+                          "material_requirements": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "required": [
+                              "required_slots"
+                            ],
+                            "properties": {
+                              "required_slots": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              }
+                            }
+                          },
+                          "covered_slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "missing_slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "has_video": {
+                            "type": "boolean"
+                          },
+                          "rank": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied"
+          }
+        }
+      },
+      "post": {
+        "operationId": "recommendShopPhotos",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Shop-scoped recommendations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "required": [
+                    "shop_id",
+                    "category",
+                    "recommendations"
+                  ],
+                  "properties": {
+                    "shop_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "recommendations": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true,
+                        "required": [
+                          "template_version",
+                          "category",
+                          "duration_ms",
+                          "slots",
+                          "material_requirements",
+                          "covered_slots",
+                          "missing_slots",
+                          "has_video",
+                          "rank"
+                        ],
+                        "properties": {
+                          "template_version": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "category": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "additionalProperties": true,
+                              "required": [
+                                "slot",
+                                "required"
+                              ],
+                              "properties": {
+                                "slot": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                }
+                              }
+                            }
+                          },
+                          "material_requirements": {
+                            "type": "object",
+                            "additionalProperties": true,
+                            "required": [
+                              "required_slots"
+                            ],
+                            "properties": {
+                              "required_slots": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              }
+                            }
+                          },
+                          "covered_slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "missing_slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "has_video": {
+                            "type": "boolean"
+                          },
+                          "rank": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied"
+          }
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [],
+                "additionalProperties": false,
+                "properties": {
+                  "photos": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{64}$"
+                    }
+                  },
+                  "photo_hashes": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-fA-F0-9]{64}$"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -7575,10 +8345,852 @@
     }
   },
   "x-render-profiles": {
+    "local-tour@1": {
+      "category": "generic",
+      "applicableCategories": [
+        "t_eb167e092e08499da63e78271c41d5ee",
+        "t_3d0906534a4d4aa394b2f501623548ca",
+        "t_83b18ee158484fa6987b06b04dd6d411",
+        "t_9f620903ed7a4716b6075b7033a92f11",
+        "t_22bf4717c80246fda51df5ddf6eb53b2",
+        "t_82439975179e4beb831be328f8b33edd",
+        "t_9760ecd3d5524e9986858b236c9233f8",
+        "t_4e7540c9f53544d294e6da0fc897b3e5",
+        "t_4a0f00b3ec764f968b0dc9f42bf43779",
+        "t_9c35d8eede7645078a3533c84c6ea5e7",
+        "t_c62ba805e2f740bca03a36df1b9234d2",
+        "t_47656a322cda4c3eb70129f960cb3846",
+        "t_da9731ec3b844e7eb307056c3e9c30a9",
+        "t_7fe2f119d3ee4f4a828109ef8d3d27fa",
+        "t_86b4d997134f4685a4cd04a6bdfe713a",
+        "t_e2fa2492d796424191effe2e62e9b67a",
+        "t_1c083525bcff4d47b50f2eac079f9111",
+        "t_8b6b2a6900954148aaf3983aaa1c2d90",
+        "t_7f31a2a378534c7aae5797c0100b5958",
+        "t_e6c278b237784959b459543d066d8287",
+        "t_e89cb4bd8f424dedadfe767481a7e479",
+        "t_376b1e230fbc4cc2ab9c353b51242e21",
+        "t_4fbf21d2b2b44bdf8bd0f1f0f483bf1b",
+        "t_700f2d0f54c6435fa84f96c4b3d349d1",
+        "t_3c115066cbed4e13868042eefabd9f95",
+        "t_37e75cd93c8841d7b39ef6bb6981b844",
+        "t_e3737e05ee5a49b39244a4c33d8d1c87",
+        "t_594e0f939c95443fa6fcc9ae7643d787",
+        "t_e31f62e1d5ff48ce838e14ca9c4ec4bc",
+        "t_790ebf6d9f6542c8881bcbc3d8c307d2",
+        "t_c586cda44af24e608c33c7587b7d5774",
+        "t_3a88af61083a40d280638af2caf6afab",
+        "t_a8412e48cf944ccebd09562001d94d2e",
+        "t_be1312ec46fb4fd3a2ca1ad21d915718",
+        "t_c26a772c191645cb920b441b2c2f9798",
+        "t_03450817d45e419a8afcb9d0b9bd5ae0",
+        "t_465422b0007e4b2bbd4f5b2a4eb07cce",
+        "t_ab80a7f411f34ebca16d99f79e331695",
+        "t_4376e7d89a59421b86d235de9b736b24",
+        "t_ad87c89cece04ffeb45de21f7cf0a7b9",
+        "t_3b61dd6ec2bd4ca1a1d8a2f3c3151a46",
+        "t_7e5cf0a7932e4d1892794600866aa901",
+        "t_394f312676474297bbda4791daad100b",
+        "t_4cd275ec7e424f8d972d792fe8193069",
+        "t_f6c158cc0b3c4512bb3388242e02777b",
+        "t_8beafc2f673845a0b336fd7e7047b87f",
+        "t_3a7c36ef78c542089839cb204acfc45b",
+        "t_038f62f28b8a47d78b2f570142effb40",
+        "t_6c57f83bec25466e9c7238063a2114d1",
+        "t_b16e46c34ac94f6cae30578be19adc74",
+        "t_ce5941d3076a42be986bdeeb37583454",
+        "t_63dfdd83b628403d8cdff8e463528006",
+        "t_32fc3f9cebc441c89fda0d3d36adb1bb",
+        "t_4e5eee7cbd644eda99280910891dfe4d",
+        "t_4f2c20dd14424a0c82f85ed5961ef7d7",
+        "t_61cfa51a1faa4f0791c0406fb87afe1a",
+        "t_ff8379e9432e4b5fb3d5d37c1af62523",
+        "t_0e7cb5686532449f92553aa1b24a0713",
+        "t_0cc6450d15ca4591a0ee36984a5062aa",
+        "t_17dc84df09e044a98bbb2944605134da",
+        "t_4a28692f07634f2ea732925904972016",
+        "t_f5a83ef1574348cba285dba7a0ce957c",
+        "t_9c08930b6a5c4cc1b0a8a081a42c2736",
+        "t_ce37ee096dd64edd9898ca5f216dd17a",
+        "t_b764de27573e420fa6be0a3bebc4280e",
+        "t_53a473ba919a4814bdd67961863aada0",
+        "t_9762adb8fc494df39be7bbd98a2d7652",
+        "t_d77223effc634617baa37a78116c2f91",
+        "t_2270f3e765d6420cb0997bfab243e20e",
+        "t_a6ba0d229dba4f3cab7349d9e34d0641",
+        "t_0bac457f1d2f4faab3a535266a7ee9eb",
+        "t_51ae38d8270944a78890640e339bf591",
+        "t_de7e35bf6e9d4285936dc91c29f412e8",
+        "t_b5edaf99633840369d385ed136978ab6",
+        "t_a1a6e60a8f284dd387199a8b6f08369a",
+        "t_e7d2982558664195abcd8cc6e0601bd9",
+        "t_40f344ad28174192b1eb5facaafd1033",
+        "t_dc76ab8969e34f9fabaa58a045bfad1a",
+        "t_48311590686c4cd2bf7babb3e708b233",
+        "t_52d67626fc714ae797e9be8206f2e459",
+        "t_7de7fa07ff4041508c32a420836e34c9",
+        "t_a4d625e28a5f49b59c23c969f51dd0dc",
+        "t_866d66c87f9f4fdbbf76f504d6428f04",
+        "t_50bd3458262840adad58f29bf2e12d98",
+        "t_a00dfb230cfa461dbe45a6f1d782c468",
+        "t_6eeb624fe6f147d7a5f119cfd368df07",
+        "t_4c811ead53784091a3c60a856d3ca473",
+        "t_5a40a8162dbd4210a8e42174e788e955",
+        "t_d8a22a8415b54c47998ada40eeddddc2",
+        "t_ec59394c4bae4b7db0668d960e147abc",
+        "t_4fe6e98db91145db943f42458ea7b6a2",
+        "t_641de55f884a476db759ba4f30646397",
+        "t_037905b5d04d4e53a93e14460d91abd9",
+        "t_fd3ec73998c745548b501531f8223637",
+        "t_d0d2da2bd4f648ab99172876373b4499",
+        "t_199eec74851643639037f9e60a27f917",
+        "t_d27b44d0885c406f98bf0e1b479a4b32",
+        "t_bc7d761e3eef43dfb5b90b7d21873f19",
+        "t_d78e493dcd074e02a82f2619f953f679",
+        "t_e8bee731a5c94bfbb9de038cfdec3bdd",
+        "t_a8d663f2cd6e44f9bec84a128460b3ad",
+        "t_00e1bd7507674afcb4dca95a7366f979",
+        "t_45af8732beb945e8bae2580b2e00d644",
+        "t_187fb0d919844f50b891f291b8d409cc",
+        "t_77b1e77cc64c476d9e3b9a823b894320",
+        "t_496d2fccc7714b4bbdd371b614f96eb7",
+        "t_c88ec486e5ea4d99bcfb5136721f1098",
+        "t_86b1d5f74fb04311b078a85a3270704c",
+        "t_359c32185b5d4f0eb9936a3a27e67751",
+        "t_eac0e40c586442db90c3fcbc38faa82b",
+        "t_400a58ebe7d84c00ab3f4a6fa45837a5",
+        "t_e6f9fff9fbae4815be490e0a8231e128",
+        "t_47f488abb68c4f988a9bea7feb3ad978",
+        "t_f177a58c5cb341cab4fda0d9d1e84023",
+        "t_c384bf95fd634f0ea4b2ad93aadc3152",
+        "t_554948664af848fdb22766653b91d4e5",
+        "t_67cbaddfd59a406abfc91249150dc9d6",
+        "t_524b756bda944e7fae848302c7b53b53",
+        "t_bb083fecdfeb41218425a384c90cc7b0",
+        "t_547ff70188034e66936a7b1536e5726f",
+        "t_9ec8b895548243698abf43d4918e59b2",
+        "t_ab1667d511ef44edb65f3f6cbbfcc9c0",
+        "t_5ae10d712fd24ac78760ca57d83938f7",
+        "t_1ceb8f08fd9f45cebf58e629dbe10c58",
+        "t_10459328b01549008da1a0928f6d783c",
+        "t_8e2b1a7ed43e49e4b145c722b70ed738",
+        "t_16c3cbd4d37241329b7398d7bf0d5444",
+        "t_5eb88b7ea3bd4faf9c708da1eb484577",
+        "t_c24ad8743aa44e66b991bc9f3a5a2952",
+        "t_16265149aa0940e48dbce4deea935ef3",
+        "t_4ac669dcc518450d81743dbbbce2181b",
+        "t_3ddc9bd839244ff3b63e844ee8980c6d",
+        "t_ad295c4fd54f45c7b9bcd111efe6406b",
+        "t_3ad3717b2d044872af8c85eafbace1e2",
+        "t_ab5203f7c06948f4b4b462856a2eb87a",
+        "t_0c1089d3c9fe4f52a4c067d7af33d965",
+        "t_012dacb0dd364128abf3352f0d178981",
+        "t_cff061a270014aeb9e0abb2309dfa9a4",
+        "t_49ca4c8fab654964aad12d9ed015abce",
+        "t_6e03c5bd45f341039521cbc16847c514",
+        "t_41cfc6f56c4a419a9bf244f5f0bb8244",
+        "t_89fa2ef20ea048a197b94f5994205dee",
+        "t_eafa6f4804d644f19a91ae5671b64b5a",
+        "t_38938cf9c5244e30a95f79590ef5eac6",
+        "t_2e6b2f5d47fc45e0880ebf34c711462f",
+        "t_10594f7ab61c4b76af7634108ba1fb9f",
+        "t_4e3318ec33a44dea9e9eb8b0cecc3c79",
+        "t_7458cc3be7e54c65bb8e892e946e620e",
+        "t_e92415efc2d44701a0e37941d3f43d47",
+        "t_7f7a1d94c3e140178e78e6da8407edef",
+        "t_9b481f99be734cb89b44189099096edf",
+        "t_b518b8d0ebf04c22b4e80b3e94b355b2",
+        "t_fa1974a13dcd4b1e8a4f657758327713",
+        "t_96f4d7e88bc94e99aaca388859a24089",
+        "t_5052411a99a546a18a75f291c2283bd7",
+        "t_da22359cb8314871b587202f21edcdec",
+        "t_2f193822cfe345d7bcbe13ab7d420eb6",
+        "t_9b8f26c0d4f44584b87dcbe4ad786c6c",
+        "t_13cfa71fc60640a68f30a3d298586884",
+        "t_11d41c75036f4c2e9c826c859a8ca855",
+        "t_b4496c150a0545a7b0dd0e6de06807d1",
+        "t_0dd1c9deff724ec5894b1fc2180d4571",
+        "t_7c0a70e94b0e4f4992736d8ff16de8de",
+        "t_a328766039624c8ebd6e23bd1c5a6750",
+        "t_48671de8e1334515bfe6dbc2b5e0a7c7",
+        "t_e11fc45a03614c8f9f09ec9e5a10b1c0",
+        "t_fd5e124325b94bab8aa1889b5a229b75",
+        "t_4a6fff885e514298b73177cfc5728d9e",
+        "t_2d8e19a71db64476b1f341b14e62a9c4",
+        "t_3a05844475564837b0c7ef6b96e99068",
+        "t_ecd5d2b196684666ac16b57b36742669",
+        "t_7be8578ae69f42c09a791f44887ba143",
+        "t_a3cd68dc00584961933195eeb6aed22d",
+        "t_3e11ee561a3e4e959d3dcc91d6558fd6",
+        "t_79cb099d865f4cdbaf9ec9a021bf2bd0",
+        "t_98ee3eba351d42ea8ca00d52f6cc45ee",
+        "t_c8f38bdda4284f439979a649fcc43f9d",
+        "t_9d959d3270b542cfa6228b87f543ef3d",
+        "t_bcf8c347de2849f5a659b593d37769b0",
+        "t_a2f6c882bab145d99352864a13693708",
+        "t_e98f1ff0741544cfaa8856c31f6968c6",
+        "t_5731fc7e84e640bdb9bb267558574a10",
+        "t_e462a1d99e484a088ae981004b76ab96",
+        "t_66758f8e095944919276e27cea2b6be6",
+        "t_dc26808a88614c73a0c8211ffa1d4917",
+        "t_d6c29e20a5cc4252bc97d512f703f3e0",
+        "t_33143dfe7aed43db9d01a59f4ea46da6",
+        "t_18fbd97cf2f246e1a6fd231594ca3886",
+        "t_c95688bd4b90441ea1768466fbd8e118",
+        "t_fc135edd22cf456a9e2de649a173608a",
+        "t_73651c1d243b44c880ad01ccaabada46",
+        "t_e5a07cbc975d4c44a109dd54222e4f9c",
+        "t_7347b5ea557a4b2bba640b8825c99e4a",
+        "t_266f92af4f914f30a643df994a0f1701",
+        "t_9dfaa0611b324329949acca322444117",
+        "t_954a6967a21b466983bee1c8f2505f0f",
+        "t_335c404aae7f498b8b20b9209afb9e0d",
+        "t_7598c704c8584bab9990539aa7c1fb34",
+        "t_8880ab5ca36441e7a02df0512c9a6124",
+        "t_666e935eb70f48a6b5dbc0455bd66dac",
+        "t_4ed742b6f2874df6b795631b9c173e66",
+        "t_9e9dbc6ce5794ff38b7340a2c20ab65e",
+        "t_d073b4827245417dbfd9763f7e5a5462",
+        "t_ee60a052787341c5bc00f27b751c6095",
+        "t_84cd3b8383624fc4ae5269051e83691a",
+        "t_c8ff8bca0cd84d9a90392897a83f8853",
+        "t_eef52bc3170148bd9d1e976565980c87",
+        "t_88bf86e2cf3b41479592b19156662b4d",
+        "t_f0641b9264454645a0bc24905873599f",
+        "t_d90cedaab78f4fae94b3761f2049dfdf",
+        "t_5ee0b775e32044c5a1eb535e9d93bf84",
+        "t_94dcbe0c85ea42b991204dfe216f8505",
+        "t_2585fb14e0e5455196a75507859c17ba",
+        "t_8d9ab89e59e94b20aed006711a7d1013",
+        "t_8d2cf13ac0c84a54987a811ae6d36185",
+        "t_7e23ca4901c540d2bc8fc5cc866695a5",
+        "t_72051a9e5c7143f4b6c3bebd95fb657f",
+        "t_e2cc8182a9e248a7940c3eb014753ee4",
+        "t_1406471843f94eac8b1b1ef1d09a6c15",
+        "t_5c354fd70df64817a83dd1f86158f394",
+        "t_aa9c1a1e7c5349859d13b3344a105fb7",
+        "t_cd5116515f57422fb163dc47c95cb822",
+        "t_44f8dc749b614a4785c3a367bbafee58",
+        "t_a890f88ce1784014aa03c025c29aaf02",
+        "t_d3c8a2068c7c4247a3ca0036b178de5a",
+        "t_366ea9795a3540358f797d7b96a6c2d5",
+        "t_6a11aac2d62c4795b796d94e2c94063f",
+        "t_233a65abe7b843a6982e31d39902f834",
+        "t_b85db52a7ec9496eb02a52e25878a9b7",
+        "t_43fc6b5a194d421c93a5f028ad05a5ad",
+        "t_99a6893f4d234fe6a3832b953765949e",
+        "t_5646d7a9d441446cabae7832514ad962",
+        "t_509ecc7706f9486cad8266239d0e631c",
+        "t_6fb606b0199a4546bf5b89018fa89d27",
+        "t_b8fb2aa5982e4eab8d01b5389af45ef7",
+        "t_6bd43155ceab46bf97c6dded3dfdbf1e",
+        "t_3fcce3f54d7a4ccb9d39e14408fb6fe5",
+        "t_703fbf6400c640618d2bf5e2a4c1483e",
+        "t_518bbd047b064b3eb8d5f7b966e9bf5f",
+        "t_380be63f85a14007861c93b0e6536c75",
+        "t_95a45e9416644b92a2eee53e1d37931b",
+        "t_c5f64053900e4a1491e281de5bf480a4",
+        "t_9fe7b91166db4483a6072d9c9cf76a93",
+        "t_d7cebab855be40c4b51d1f0a96b8fef3",
+        "t_8a8a5f81e6594108b6ccb36f919a5604",
+        "t_60fc5854648c43789ab6da06660b0f18",
+        "t_1b6c81394ed54e6dac29209c8ac14479",
+        "t_c51459a148074351aa17d95731a86ade",
+        "t_cd17cd4e8a75482da49957cbbaaf9238",
+        "t_04e39f8bb11544d0a6d681133d41ae84",
+        "t_d17070acd9d04ec4835a300abba521ea",
+        "t_b6c6723fa85b47b3a1bc04676794d087",
+        "t_ab1d62663254469fb107afbb76128136",
+        "t_273201449fa4418e9cec302a378b80c2",
+        "t_3d09a4215db94b48b25b849466dfa40f",
+        "t_8c3b080c1a1442188b2abe2a74700a99",
+        "t_4b0ab6b003d04fe395063185f2399bf0",
+        "t_c83a0a837e5144aba02c7929b521dbf6",
+        "t_738b3bf9fab248e88df2105923556652",
+        "t_2d914a23d7f74e2d958ec4315582a723",
+        "t_4b83ae076f984aceacffb1a36c96ba93",
+        "t_f24e18a1f2db42bab72842d107399472",
+        "t_512a7359689d4dea98af5462b2111b23",
+        "t_a09f2b54f80d4b95a7fd80563c3c5eb9",
+        "t_71ac90a115404ce7aa2fbe5ec056decb",
+        "t_a6eba164c38d4e0ba89d92452c9dc78f",
+        "t_7ba50fdb97fb4332a4ae143fdb49de44",
+        "t_c1de2d81412d48e5b1c4bfe1c786ef83",
+        "t_9f9d34544d624e35bc052dc9e4a16fa8",
+        "t_75cb32416e894505acdb51fdb795eb4b",
+        "t_696cbbc047cc498a88044d9b658e8827",
+        "t_6965b50427a549c4b80f2c4935b2e4ac",
+        "t_ff090a646a2043a5abd6c963bd6294b8",
+        "t_02e655ed6bcd4644bef218114f0505e9",
+        "t_280073d87fb24c22808923a6a7d0bd0b",
+        "t_2ccdb329db1341d1be6ea1051c2785a9",
+        "t_115b71607ee148179193e0b9e8365fce",
+        "t_a223449f273e43f7bf231b0cef6a7ebc",
+        "t_0e1aca6264a9478ba2975171e4fea233",
+        "t_d1974acec7e94849bc043399b0a1d344",
+        "t_977a93d0b30a435a8bab20227fbe3d25",
+        "t_dce379eafcb240ea8485144a2f55d761",
+        "t_e7fc3e9b998247cd93b6c40a59b9f6c8",
+        "t_afb5e9ce1a1f4b4fa6f5f11abf514149",
+        "t_3825d0d85ede469d914be56311630df6",
+        "t_0365324d08e94f798a64cdd8385564af",
+        "t_5dd5bd73d10e4c4587e929f271007915",
+        "t_9fed05f4b270425c8c68f9b8fa81e028",
+        "t_7efd8057b943483d95cfe4d26d879107",
+        "t_d144022b5be441bc999baaf97af0532d",
+        "t_7b7da7eafea744c39bc68eacb67cb3b4",
+        "t_c53bb923c70c43ebae2bafa31e119221",
+        "t_6fc6b5c7900840858a258b9d815d535c",
+        "t_fe617761dc5d417fb93158aa651016f1",
+        "t_66160e9b6b8d4f2794ddfdc386925617",
+        "t_f812084ae1404711807899b5e9ac67e6",
+        "t_1103ae284c3743f68522b8d33f4257fe",
+        "t_c352592a121344c88188c52db5d91b9c",
+        "t_c51b8f23866f4831a22955dadf4e6f43",
+        "t_c124337cc9c14b408953e395e276784a",
+        "t_aba19e4874a848c6b7e94aa3e19817d8",
+        "t_6457d113d60d470c8a3756488a24a528",
+        "t_c02ab76b9a1040bcbe66b32788be45c5",
+        "t_14e4d217afae492aaefca35a9e8106d6",
+        "t_06068cb6ba474ba5ac8773d1311e3f66",
+        "t_631596cae88e4f2a9b8cbffcf91ffe59",
+        "t_151dae3907a54f6192ca5e060bd343fd",
+        "t_2b135ccd819a4c279de62d36d3216881",
+        "t_8e1ff3d1f84a42c3830baa06a2ac6d2e",
+        "t_3f93da6396e248bb98b81c5fb20f046e",
+        "t_74640d3fd9704b54b0201c3acc5e5701",
+        "t_a67ca6150edf452c94936fa13cd1a535",
+        "t_c2452b6d9aca436c9f1b6bbec2b2e36d",
+        "t_11ce52dd2bb74825a57a1f6e428d9e81",
+        "t_304e16fe597e4c05834738fbf35f9232",
+        "t_3d25590eeccc48839f6cd25c485b2d7e",
+        "t_13f3f66fd3bc467699813620be2de797",
+        "t_ec0c3b3eed97459ebfed6853ef10b03a",
+        "t_096474a523d0463ea170a15cf67789a8",
+        "t_94ee9b83d8934f908f38b7da36f3a243",
+        "t_e8ac6fd804a645f59a95bdffe3882f28",
+        "t_aa4d6895cc804bd99b6f2bf9b071b0a0",
+        "t_2dcdb56bedd34eaebe51bcfaea4a71c0",
+        "t_fa3ebd4ae071486d8381d52e24180e3e",
+        "t_e4979953b8ba49b6b6ebe872accd53a5",
+        "t_abb364adcce44f41a453651405b8eadb",
+        "t_a83904bc071141428fa7ccb8791e6aa8",
+        "t_c35dc4d41ad14f50836bd20c54d0e54a",
+        "t_8bc2d4c6ae8f4c3da30ba975faced991",
+        "t_abb0b3896ee84dc09e9219b2f0238355",
+        "t_97eaec8e2a43405ebf460b090d7d70f2",
+        "t_c73297eb71844644a39fa76b9f5d1f7d",
+        "t_8c997c40b1424ab09a3a6fcb755af9d3",
+        "t_36b185511777446787b63249b289cae8",
+        "t_73a69a6b033d44f2a2108669f201f386",
+        "t_866f63f1f9494303ab9f8aac4b830758",
+        "t_346c423f23fe4e6b88a21bba2276d7d7",
+        "t_c8905a9fa12e4eaca0b4ac80383ad335",
+        "t_75cdb12a79ac4982bdd37524768443a1",
+        "t_0e4a95189d6744019b20aca2fb48aa31",
+        "t_3a8664e53d9e4f50a1def04c3a3c3e3a",
+        "t_0d6f1a3281944d95938b4bb9be7f132e",
+        "t_7926017f738541a8bc2dd9f8e19d3859",
+        "t_56925db3f2ca49fe9b71a2c8448e572a",
+        "t_8f954d8071394010b3b4a0010342c753",
+        "t_00cc4fa0669947eca4ad9e869debe9c9",
+        "t_a476ddf3e3504333aef25593a7a4f22a",
+        "t_e1e8a18fc70a46eeb41e95e73d954ec5",
+        "t_7f3996aa5ee246a0b40d1f2de4ca7c64",
+        "t_cb1b3f9ceb604ad7ad28150ca843691c",
+        "t_03198f83c3424761868e5685eefed1b0",
+        "t_4349bb12ff5548868bae7c48f194d2b9",
+        "t_1bfcd2a8de4145fab0c9aea7ca10b685",
+        "t_a77b1364d5814a08bde9ce45766be897",
+        "t_b5285a22c1fc43d9bb75808df2bca327",
+        "t_e6ad1821e3f64599a0226e920956861b",
+        "t_d8ce422f575f465094fe727d34314acf",
+        "t_9741ff9f2f11470791d65f3c43867fcb",
+        "t_23902db3256f4b69a760d7818f504752",
+        "t_425c93002b004a1498b7f8fed69166fa",
+        "t_7e506e56cf8e483ca85a316b7e2b1f56",
+        "t_e25e6d114f9a453ba117cf16ebcbf080",
+        "t_d12e2d9e52ed4f4c9a1be37a7ecb96a1",
+        "t_3a7d53a7390344fda1956888be2d9ae9",
+        "t_f5e8f18522914bd3ac8d91c97371554b",
+        "t_2afa29e77f944864b34149f76334f90f",
+        "t_0b4beedf91b34636b6c4a580ad87bb0f",
+        "t_289d50d34566478aa0a921ee2d8b1e3e",
+        "t_398ddf9e844a4e8d941ea4eadfafb570",
+        "t_3b58a47adbd64c76b88bd13274f4652b",
+        "t_6cc87579ee7a45ad9d32ee20f599c576",
+        "t_b2018655dbf54649851abe24764216c8",
+        "t_797943d9b89a4d75bee0f376815d7cfe",
+        "t_6a890cc308a6402bab937c447324a9e0",
+        "t_980ebad93f994f94afb4bbb0b40865fa",
+        "t_20ab2c167f744eadadfeea2fe884d1d0",
+        "t_0b2447f1c3804a84a6f98640bc5a96e0",
+        "t_584dea00aaab44ac8c3c81b627181c1e",
+        "t_f34790926d3f4bf5b7194fdb527c68be",
+        "t_43ff6be5562444c89360ea069b577ea0",
+        "t_f205f89a914b447288f7e397920ea95b",
+        "t_f70a5b594b0d4ad1a53dd62a5d601586",
+        "t_c03b8e9b9a7b42a493ca352e862a18c7",
+        "t_c85f895fe0f84a909abe989a1ea1301d",
+        "t_91576a6ba83e4aecadbacc0d49ce986a",
+        "t_95b70a957e8e4e849a1c6b1cf129187e",
+        "t_4c2b5e43ba0c4790bbc16faf6e54fa78",
+        "t_6585f14512fa4dc69df5acfc6058f01d",
+        "t_1faed5328eba42cdba41e3139ab4623c",
+        "t_8240b851ac894d22a2db6012d310ef20",
+        "t_102dd7eac5ff46ad9e7635cc2e6c6add",
+        "t_c8f0cf70db8a4eeca1f0143ce7451776",
+        "t_c5230855a1fc45909ae22af848c5e846",
+        "t_8e1028735ae04ab4aa41ab725814b57e",
+        "t_2b273d5ac87f4ebbb5ce8609b54e424e",
+        "t_bdf6cc550ee643868ac3d6ab1a540e73",
+        "t_02f7871c2e8640f8af5cfe9fbea2b84d",
+        "t_b2632cbc37134b63b9a0314f68d6ed58",
+        "t_6b81b9f68b95428596eaaa9c339509be",
+        "t_5d7a488fb3c44b4ca90797b2aa1590b4",
+        "t_5767472dda0e4ec0b0d741806395b6a0",
+        "t_045d8b89bfc9438ea4adb39a61babc0e",
+        "t_739dce61178345d785354b23322d7995",
+        "t_b4ae9443db32434999aa61cea5bd4305",
+        "t_ae38268a11e54e708fd255078b912b8a",
+        "t_98d8c5d6e8ac488d8083ce8992781c47",
+        "t_9635ac5486984d89a2eb228f439c3162",
+        "t_777cc184efbe443bbd367e5ae1d3e84d",
+        "t_b8a977dd10ba44f78949ea023cd60c1e",
+        "t_8dc469acaaae491b9ee77948591b24d7",
+        "t_cc4ef6d828d84fa7b8716e6992d56557",
+        "t_21a67b99b8d048abb7afc2759fe261af",
+        "t_1bea920a45224f958318ea3f70a97fac",
+        "t_9f5ae78f64a649609ac014a806cb644e",
+        "t_29d64e0c9da1442f80abcca9951ddc68",
+        "t_d04068e3c23440c98366b291d83a762a",
+        "t_f0fb09b89a704c58b24d02253db04352",
+        "t_e14a1512ac52461192e5bcc3465c2e10",
+        "t_64c8b17749464ecc82fec2ccaebed2b1",
+        "t_29a52d6238b74874952254f28b2e66b7",
+        "t_68d813fef6da48f1a7cc87824a0ac692",
+        "t_dee57fc3054b47c0ad49be1c80cd758b",
+        "t_6a1e5dc969fd41bfb6afac746c236461",
+        "t_3d4597b2ff85419786a82b6978f7009f",
+        "t_1dbf031ff95a43b684f2b9942d45be19",
+        "t_962696c39cee4b5ebb7704a63272a067",
+        "t_2fc5e2e4be7444bda298ac98c5d2b824",
+        "t_9a2511f1e3c54580b8ffa1477cdc68ec",
+        "t_5619a0c4318749b3935b55d9af488229",
+        "t_9c86b357ad5f4edeac85c7aba961d8be",
+        "t_d8a4b9c6b9744103a84756bef4aecf80",
+        "t_83e111d3b63142aca262b7998a2a2627",
+        "t_e507b502a25a45fdb4d04c495c0ed59d",
+        "t_5948e5df60c04f5c89db84abae329842",
+        "t_5ec9a9bcd6424babad8b0449bb41f381",
+        "t_1105d6250d9d42beace69358a47e6c0d",
+        "t_122ab6caa0d74f8da9afbc0854af5ae8",
+        "t_75d2366b7dcf4f159b851b256190a4e4",
+        "t_4392f261755842ff91f5113764e37251",
+        "t_f88c2fabcda144d294475babdc08ea0f",
+        "t_93deb25d1ac34403a92c20c2158faddb",
+        "t_4799f4f5f5a54ce49aae4395b151944c",
+        "t_09af4dc7fc374ca98d788f6321096cbd",
+        "t_43b3caf6cb9049fb8f2f2913947d6021",
+        "t_4f7024c21f8a4b63a78833b3be029f45",
+        "t_2a303fbac87447848d93d07f7429f8bc",
+        "t_ffabdacef9a046d7adf65649a4fd5d89",
+        "t_ec7ec52a04b24c2abca85d2e5bff0bd1",
+        "t_43d6b68482984b169b5aa3b14eb0359d",
+        "t_1f2dbbff28e54f089e1c37b7dfeaf11a",
+        "t_3d6d287043254ae3bf9475d744023b0c",
+        "t_7cece3562fee4f83ba64558892fb84a5",
+        "t_49cdcd1ff7ab4612acc373e3dfa1d090",
+        "t_e41b50f8433a4a99979584ceef991740",
+        "t_6cb015676a2145049c2d9daaa70464ef",
+        "t_4d2f1022c24745c2b4e9ef60eab67700",
+        "t_8e1b03851962405c9853aff1fce28e95",
+        "t_a22639ccb5024722bd6ea2f11908f627",
+        "t_af94dcb62ee942b5b755d79cded0c83c",
+        "t_06b539ab4bd6413da8cfeec2dc113bde",
+        "t_431e8a8fd75b49e8a559dbdb42cb7da8",
+        "t_4eb4a6e880a04c3cac5694e85d9021e9",
+        "t_958cffa3539e409b96f633a004ad7ba2",
+        "t_3e4aa540e93b4c129d95ac01a11d197c",
+        "t_73a52c1b2cbe498ea6b27e6b0cb3e973",
+        "t_a265a835e8eb468eaf47e2fa2947b17f",
+        "t_ee3e47d434d34fd4a2e15d6a7b0120aa",
+        "t_45bdd5b66ead48eba985bd93a744ef4e",
+        "t_d10b20cda4164bd6917192b33bec777b",
+        "t_efd3de92e5bc4018937b20843b3953a2",
+        "t_36f5023f62114cf895aca634ead30c9e",
+        "t_03afc14cb58d4bf69b7ba1745d5e66d1",
+        "t_d0f283b865f04409abe801aed3b03b16",
+        "t_45086e8ec44d4bd29a8373b538730cc1",
+        "t_e84e60dbe29247ab94fb5322f75e9004",
+        "t_2071ad70f9364a98ac7c74eafaec097f",
+        "t_ea0024b48fe940c4856fa00075043a00",
+        "t_cee9004af3694350a3880aee7137b9e1",
+        "t_4fa6dd8adbe74b338f8487a76dd55120",
+        "t_27f06a7699b34e9d9bab964053bae017",
+        "t_ee143602f3014388956dce006a0ae51f",
+        "t_6175f8bfe2ea40ada86d52a6eda225e1",
+        "t_4f3eec2fa1cf4df9ae1ce250132dfe66",
+        "t_f9f30c8424ca4a51944f4a4fb062710f",
+        "t_21090b72250543c1b01cbe4656962515",
+        "t_220a51874d9241a1a9d571cd45f31ca9",
+        "t_5a6072a3c5c74d4b866893fc32d752c7",
+        "t_0e47729fe0dd4d3fb8b4e220c37fd50c",
+        "t_7520b9d61648410f97df761385d890fa",
+        "t_2d70d8e0353f4bd9aaf98f2dc427b52d",
+        "t_724d2483545f4a2c9c068365ff1d486d",
+        "t_ecec9202b66b445f9889f02554c9cecd",
+        "t_61a5949fa751453495c40a92fd756522",
+        "t_0889518aada54ef0a690833e6df04cd6",
+        "t_288c3e5a23fb4da09c26633a9a15a984",
+        "t_3c1bcd26aee74dea908f2e1369953bc7",
+        "t_999852d2c4ee495bb18c7efb1a03129e",
+        "t_104126b4c39b445ead9bfa750030339f",
+        "t_5b2d901f683c4af5a66666f265d9bc3a",
+        "t_f6e6d1c9311348df866a0798598a9670",
+        "t_18453c62ab8948398ccd0570d642121b",
+        "t_4a82630c82bf467b8bdd6b35b33d04ad",
+        "t_3fc27bca91974b498b359b9bcf20f898",
+        "t_8ab1bb2c0b0a4de4b981541417a5df24",
+        "t_12ffba0214f049faa3da2b25da64e417",
+        "t_d09ee50ebf2240aeb073051ffc2d79d9",
+        "t_a40fe93c3e104cdb8c2d7b89309150eb",
+        "t_3905d9945dfc4a67b6f00947edcef38b",
+        "t_e66a02cf1e384a09b8f91751e623e832",
+        "t_6ed7745a9a6e4266b28b6ba7180650d4",
+        "t_cdbc0cc73c7a48ff8f2b53067fabd01a",
+        "t_c3bc080e7556448aa1e645d8a2e70df3",
+        "t_6dbf483b38b7454f9f67560d82fb4db9",
+        "t_eb0a90afab5245d0a37965ca44230558",
+        "t_2001ce4fa29b4a6693ce0f64f8166b27",
+        "t_c29dfd79aaa445d7a9755409a0f9e4a5",
+        "t_be00664e344848b3a591f8f55574546c",
+        "t_6506d6d1c56343c5aab4181a8ff55ea6",
+        "t_77bc65004c33405da6b734ce5e599f8b",
+        "t_e00f9a316d5540839e27bf108c111a3d",
+        "t_461a1bc8c1734a538ea1abba6d031f2b",
+        "t_5d5e5895c71640b9ba3ea8553f3c7e7c",
+        "t_94bf1b98a60d4938bfbee62939d240a6",
+        "t_513cd505bdf849a5a8df65cafd466d00",
+        "t_521cf0f1b4ee4a4bb444830da4795c8f",
+        "t_504ae2d45a3d4807bdad46c091263949",
+        "t_bc8a4f3af0e54ddf815974b6d16227f4",
+        "t_790f1c6da5ed4ccba0b3a1fd6727edd0",
+        "t_3dee1e718b4f4156bf10bb1b0a0c8240",
+        "t_1c74b1e1169d4fd3a33569191aebbc71",
+        "t_54c83aa9d3ab47ae8624df0a3d7a2ca4",
+        "t_8998013e945f4d57992ff0d9764529e7",
+        "t_18c8722a13f74c2eb4d7dc0fcfdcf30b",
+        "t_1ebfda2b99a14c90b0d4aa075e52abc6",
+        "t_781ff8b8823d4462814bc00bf6e386e9",
+        "t_9bdf88cbc82d43d5bb1df558b4fe295c",
+        "t_7a2c6130761647708b71989478cada2a",
+        "t_66eb0bb9c597494684768a5503d7a254",
+        "t_4509f6af52354ca38cc21d00219e9ed8",
+        "t_2a3a1f47948448b99362476baf3f6ea3",
+        "t_ea4c6021d4b143dc82b00e4dfc2aa138",
+        "t_86cd020216b7417b85d0a931ddb8e5bd",
+        "t_07e95dfbd72e47a9879e59adc86d5a8d",
+        "t_b681d8faa27c4423b43f718424931d3b",
+        "t_d2984a0feda240a7b26f8f5c176531e2",
+        "t_19d9462604fd4d82b48471b53cf8c2b3",
+        "t_50c3addda72e4f88b2f6ac3996028253",
+        "t_3173aef841e74d278d57c87b39ba3b10",
+        "t_982a7f5685004853a250f6f4bd44b4ad",
+        "t_b402b652b50948f38f679c9e4410a5ba",
+        "t_bc61dba4acde4e7f8a53c89eb8b28f4d",
+        "t_d05b6006ae9448b68d4db20b5c4d9011",
+        "t_713d3c300739471b9256b0ba68d71fe7",
+        "t_16db3c73c88c43b3893e71e8eedfc6f6",
+        "t_05b6326ed9ec446c936fb5f459d14d6d",
+        "t_120871d548244374be268ac4203fb5be",
+        "t_8daadf550b1544e2bf658cd009cb0109",
+        "t_788c35cd86684feba3d163f41ca4a316",
+        "t_b137791256f848a3a082e7f30a26588b",
+        "t_0c6ca54890d5470ca17e2d9780359df5",
+        "t_07a1e3daccb648eaa5f6119768a2f323",
+        "t_f50bf1c16bb34909b86af6a8d3d5a26f",
+        "t_12daab2dd3fa4f92b78576f8e6543b1c",
+        "t_c0adcb6057c8468aad5b94fb7eabd880",
+        "t_c0975fbb9a58468ba7585658699caa04",
+        "t_ccfba4ba3c9e4abf9fca04245ee0a593",
+        "t_15dc21bccb6c477f974d81ba465b88dd",
+        "t_c95e75f5a790451c9412866388a7d4de",
+        "t_31343f201bfb406c80d65b2c5dbbfabb",
+        "t_29ab7f16fef74a67beeb332d8a050c5a",
+        "t_493b01e241244a98ae88e7a0d33e170a",
+        "t_0731198a4d4c4d0a88819ab3e75761ca",
+        "t_0df2a495dad7485c8a5c49c1d11626ac",
+        "t_aa1a3b1deb4c43f082a55e64a92d4f09",
+        "t_41428a55a34541848f82e02fba30ef57",
+        "t_185e21094a054b97bb35e84a63d35c95",
+        "t_a90643274a0d4fa0bdcebc75ee76fb71",
+        "t_0d954c334f774c098cec8c07c019ce3b",
+        "t_b588d681258e4d0a88d19c6aa7e3e19b",
+        "t_74cc958d37e54c2596d864055abe8a7d",
+        "t_9f3ad3bb23514629b9fceaaf5b985424",
+        "t_5024ad8c44664243be02c79e535777a8",
+        "t_0ebc0c53eebd4337838bfe6d137cd25d",
+        "t_7dc81ff588984f3eb8d75a3edbee9f96",
+        "t_3c125ab50ed740289992f923d54cabc6",
+        "t_2eff127de6e447b18a9cec0d04aeb924",
+        "t_5115b8d593c94bbf9343dd8eed021171",
+        "t_1ce8bb0c71f74de5bd981ab4bfc3ca00",
+        "t_8e8c277138de41d9a81f60b01acc1cf5",
+        "t_b2b8870cd5fc4437b48df5dd3a8bea0d",
+        "t_8de00f460b5b4e1f8bd3099c16909cf2",
+        "t_62ca3abd11bf42ce8b349548de58f243",
+        "t_9d466fca7bb04bb8b36b288e3101d063",
+        "t_4543489d3f5b4bcb8221bc75347e59f1",
+        "t_053a87d905da43ef9c330f6d3d55e5a5",
+        "t_ebe9f21daadb4c3287733b59b769f374",
+        "t_9dc7a9df55eb4a51b09d827f5c86ef87",
+        "t_30aaf0e2bc76406c8396099657dbfe5c",
+        "t_9ce1f76cb38448abb22492dc60e75e49",
+        "t_c2f9cfe24a23483cb30f54d19d682699",
+        "t_8164f1a92b1349eba9e591273812a879",
+        "t_620abe1fc5494cfc923dc5d31b373787",
+        "t_139a95bdefff4f4197febd395aac46d4",
+        "t_8e32f5f9281248358b56e1779a2d2235",
+        "t_c26b383b3ac445fd87e656f347679038",
+        "t_0b624ab74d354e608bc17f920dfff047",
+        "t_f737c3a4a0fa460a98e3e376d3ca6bb6",
+        "t_07b766a455b14b60b0dd7f42b2236fb1",
+        "t_41d880c45a2746acb4caec6e47d8a073",
+        "t_dcb37d9fe9c346208f75efb07234ff8c",
+        "t_20f943b2afd8460a891fef8002385521",
+        "t_55c5a1e9f70f4c1f8bed83feebb1bf34",
+        "t_41f70830fc514736948916959603c50e",
+        "t_ccf0a2267acb4f7a94f477cff09f2c18",
+        "t_028fc353dc8c4af987f74338de136e92",
+        "t_2fc1fb799f184809bdf0156b47e8ade1",
+        "t_0dc7e84c67814f999c8694db70f07d68",
+        "t_06f144fd27de4b14b70d2990cddbb970",
+        "t_040616eab5a348a8bc5945dc3fca1c3d",
+        "t_c9eb79b3fa9b4698a410569660861e8c",
+        "t_139961d94d9c4e61b6bde3f44a173b71",
+        "t_3f75b323ed224debb1496eb631a47635",
+        "t_8ee8a864b58842bf8838a3b3a3b32d2c",
+        "t_66f344aed85d415b9d23d048af3c3a6b",
+        "t_9e20d2f6e4ed472da231cb2dab380a01",
+        "t_81a137a19a75444292b2489829040b44",
+        "t_6011a8ba8ce74bbea43f6bc695b7005a",
+        "t_fc61909375a4492e920e03aa2cb02d6d",
+        "t_81588addf2a84a8593247b671a7ba17b",
+        "t_956ab9f1509f4bf3911453074a4744de",
+        "t_9c4321884b1c483e9cc26b0d8cf94cc5",
+        "t_0145a5646d5b4b8f8212ef943e5fea69",
+        "t_4ff43f408d0c49eb87df0760c9cb6064",
+        "t_08cbf7fa7e4745e9bac71e8527779e23",
+        "t_2d360d990da340fda5c311b2cde6609c",
+        "t_bed0ae822fbe45a3b2c071a4ea8f66da",
+        "t_a59097f4e6da476993a9df5303ae319e",
+        "t_58b767f65544487fb8cbedd6f3232925",
+        "t_a3c2ff0c084240089fc6d453f39464c5",
+        "t_4ed9448ac8614cabb67121a989c82525",
+        "t_fed9f3800d5947d4aa527319bd1b2413",
+        "t_f6678c0e5ad6438ba0480d6fce7158cc",
+        "t_0065bd6248bb4630add20948ccf855f9",
+        "t_7571bb1122d94e8aa1bf9d6f228ccf0e",
+        "t_e85ef4f33acd4c5bace06ac2ee1183a3",
+        "t_5dca227e85f94d57993a62d060ea8009",
+        "t_5050d216592849698feb4143c161d75c",
+        "t_a0dd4caa9c1c45c498ae17b3e33aebe2",
+        "t_9bcbd60da0d54da383d76383e647bcef",
+        "t_7b4ef75d135c4c39b5df63e76c186923",
+        "t_75314df9b2a44700bdfee768fee6547e",
+        "t_52f6077c070945318a6f19dc2f93472d",
+        "t_097ae2727cf7460db8e219dbc1c4384b",
+        "t_5579e752d49e4429a872715d7cdd33ff",
+        "t_a1e27b432f834b9096ca16a143d68b3a",
+        "t_199e2a8b19a3458696a4304dcb821ad7",
+        "t_081b8d1cd14d4fd4a5fd0f1e6cf2da36",
+        "t_502760cd43fd4464929140b055a94121",
+        "t_7d35f7d1fe784725866c1cee16aec2b1",
+        "t_968f783dec7b480abe9dd93f0a0cf66e",
+        "t_963aad02eba04b69a4a9b9a5893d2997",
+        "t_a5a179b406524a0e9ae90d863957d205",
+        "t_ddee82eba85b42bd97557ca8d8bc80de",
+        "t_57fd0b6ac63148dbb599dabd1a41b681",
+        "t_fc157d5cdf734f2da8175c564867c4e3",
+        "t_bed9e80deb354b36b8606cafbe10ab54",
+        "t_4877a10f249546ca84b523d8bb9c012a",
+        "t_ec638c2fac3d452fa5b111036e5f34d0",
+        "t_d6ed479218a84a6485f3a0543323080b",
+        "t_60d48221d8f24181a21d02c746f11f32",
+        "t_01ba5208cf4d41c6b93cf897e255b48b",
+        "t_99fef01b8340419c8dc2095fee5e60af",
+        "t_a43b095dd4ae4a7bb3263936e62a9ed3",
+        "t_6d7f991d13194149bbb408725315e373",
+        "t_97bf76cd8df7490b947b52bffcf5be72",
+        "t_139d9fec131a4d2998929e5f7b3ecf41",
+        "t_e1e851db96594adf8974665ab6eee93f",
+        "t_8f59878ef4444074821b2ac94c0d3cf9",
+        "t_a3479889815e4c379ffbd4f06051af43",
+        "t_8108e43eb8914d23a4d0fc4d2e56d694",
+        "t_6f62a516b3f14b2f8d168df421885288",
+        "t_40a20035c7ca4b30bd1ab613348821ab",
+        "t_6b9c8b99064b4e278cc8e908841ef822",
+        "t_142196694df04e2d8d71f4bd5e92f39d",
+        "t_536c75f240b1439d80c0d045d0e9b1a3",
+        "t_2e8f02f96e71453db8b71a38a842707a",
+        "t_69e48ae897d744968f400cbef1a7feab",
+        "t_ac65987ac9544ef0a9b0174d57a4f0c7",
+        "t_bf66635caf8f46c08e310cffb37aad19",
+        "t_9ca385d394034059aee492abf3fe71aa",
+        "t_b1b8c2f9db694d9baed28c092446e6e0",
+        "t_a9e79587406d42b8a8b50e492a8aada0",
+        "t_43942403daaf44f7918c50d269112c55",
+        "t_5c0289da50f84ed5b095cc8d8c2a5f7d",
+        "t_c36af5794421426ea81ad8447d5d1334",
+        "t_0ea3bae0c1624d51b6cbb45bcc6d1ef7",
+        "t_1ccde7aa02ee46b48bf0ac2feba80152",
+        "t_4f5ab43bd1a74e608b5e2b07d17bcfb1",
+        "t_5e146c9e88304c719ac78c800ddf78be",
+        "t_44f2fd7960f14566bb476d965dd58a5d",
+        "t_fd682f1e2a2c41b0849db61d86072e68",
+        "t_5525cd6f8f864b1099d7707407dee8aa",
+        "t_f3d46629f367403cac75ae217e87040b",
+        "t_848e7da5ad6b48b48725346154e8abf0",
+        "t_0752ebd47fe241eb9f8884334de4c93c",
+        "t_5bea51f8e9df4c31a1faadad9046351c",
+        "t_9f86005ebe034a88abb4d1f8ccb6638b",
+        "t_c77326a6700b4acf8e28ceadeaf2922f",
+        "t_ac1ea43f6c63447f8a17c7f9827f56a1",
+        "t_9fca1f8eaa91407da3591b19cad096f7",
+        "t_3d5e94d9369e451e86bbd5fa1295543c",
+        "t_55d1c34f65ab4f889adbe157c88dbfdb",
+        "t_3c79fbb0631f471fa2ca525766cebe03",
+        "t_da9c558875bb4bd4b3c05e16f5bdeff7",
+        "t_b59c7056488842e0ab021a8071cf92c3",
+        "t_e546ef5b51d34353ab68ea7eca5c7895",
+        "t_34ca294378224a249eb3ace883c7a566",
+        "t_60ad501db951417087d6f20013d9dcf6",
+        "t_43cc2ea913cc4005a96fdebed366e8f4",
+        "t_8686bb39f8b146e1902862cffbd5586b",
+        "t_7aa460b9438c454eaee3ac335258d191",
+        "t_9cc4982ef38442169705cbac45f85fad",
+        "t_502caa6970dc4a3a9a4ce0088b95a638",
+        "t_3e2bdbeba0bf4f06b5d2f50e3f4d288f",
+        "t_262f0a3774474b1582e142a8d8caeadf",
+        "t_d9dbfeecf99e4afe90e53df66b9d2710",
+        "t_479ac4d5e857489c9b66fbe302d6ceec",
+        "t_385deac953f447e990ecc5c0337a5eb2",
+        "t_1f27d47fa5a34a57abe8b84e00904028",
+        "t_9149b0011eb44763a2f038cf2287ec37",
+        "t_3b653e0b583748c7b06c066d578a655c",
+        "t_02c523cbffe54096a049a480cbbd2c8c",
+        "t_c2361c7633934dfbbc15886401011da5",
+        "t_87bec0397add409b9a974b028527fa02",
+        "t_2db4ab1c7ff140fea9b0d9a1a33b6e10",
+        "t_e51a02917c464792b9b1233352712169",
+        "t_eba68aef2d2b495f9da63bf5d50a3f6d",
+        "t_393d05eee6f648909e53c548b5f37427",
+        "t_f3cd61d4cfe240d49df869dc9c91c83b",
+        "t_fcd08066d23c433397c0ad3e399a48ac",
+        "t_f8e294f9a6304be587b451f5bbedd61a",
+        "t_0f342d5deb0647469d5e2e64711fa180",
+        "t_bd30c28788fb4f27a9c0a2cb27a2832d",
+        "t_611d144aa8194bdabf87f5fb24305da7",
+        "t_61cb239858584df0bf97ba466e146f82",
+        "t_c960b86b50a74ba4afa1a7a50c6c2336",
+        "t_95f87c0b44f849f892d8e19e702cb42e",
+        "t_34fc0652a1654b85b59e8b6fe930e45a",
+        "t_2a6756be7bc04159a90aa2b2ecc9f93a",
+        "t_b8dfecab38c14474b4f44b5c816a1087",
+        "t_7a77773014de4f61bed293cf5ccf5885",
+        "t_d95a2dd6f57b49b88dc5a7b92b2dc1de",
+        "t_d5477b4931b147e0bb82e45fe11a525a",
+        "t_a4f5b8c2208240078b0e216832e2bfc0",
+        "t_d32070d85ca54d2689ac36ff947ffaa9",
+        "t_4c734de6be1640c08cca31176d65197f",
+        "t_a90dbc007bb0449c8b06e27bec316d2f",
+        "t_2278f1804ec64dbca24ec6eaa14baffb",
+        "t_c035bb967ec245dda7ca5eacb640e459",
+        "t_7d7fa9b59b324a30a848c7be7166ef95",
+        "t_28f94f299d8d43758051675dd1529ae8",
+        "t_53c638a12e1c48b684be897a1f7d4759",
+        "t_9a1c469e66b94b6fb71b6190b4bb2d09",
+        "t_18917586e16d4952af7f8265194bcb32",
+        "t_e994e4c799d84e758f024c6510a79dcc",
+        "t_fe52c5337edb41ffa15494eee1366b5e",
+        "t_e5fae011f5fb4a7984f764e5e1dc3389",
+        "t_cbdc82543ff043f1bbf3bf29dae93d56",
+        "t_e86323bc8c4e41c2afaffe98ce101076",
+        "t_d6f66cab65d1434298c1b94dbf2aabbf",
+        "t_70fb1cf4f9ea40539e617c016913753b",
+        "t_05b6c9da652540fb90d0cf35d3275292",
+        "t_01db18cde86040c8a38302b6c0945a68",
+        "t_08da0cdb75e44400b59c3303eacc8a65",
+        "t_fbf440a1cddd4951879dec9e6bc82288",
+        "t_78c8054ab12946acbd60f2b28ed145d3",
+        "t_65f9c45d0d5348148fe777bc70ff8e21",
+        "t_206e0b2050264feba7c972f69a28a9a1",
+        "t_b397304b60d14516b21be87c7dfd3d97",
+        "t_bb16c844be8e4425b80c02644a3b74cb",
+        "t_6a4cbd2d2edb41dcb0b80c072ec3097c",
+        "t_34561a9cb3b94c80be3bdc94a59435d5"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "interior",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "feature",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        }
+      ],
+      "originalId": "video:local-tour",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "feature"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
     "hotpot-classic@1": {
       "category": "hotpot",
       "applicableCategories": [
-        "hotpot"
+        "hotpot",
+        "t_465422b0007e4b2bbd4f5b2a4eb07cce"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "pot",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "dish",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        }
       ],
       "originalId": "video:hotpot-classic",
       "originalVersion": 1,
@@ -7594,7 +9206,42 @@
     "hotpot-signature@1": {
       "category": "hotpot",
       "applicableCategories": [
-        "hotpot"
+        "hotpot",
+        "t_465422b0007e4b2bbd4f5b2a4eb07cce"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "interior",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "pot",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        },
+        {
+          "slot": "dish",
+          "required": true,
+          "startMs": 15000,
+          "endMs": 20000
+        },
+        {
+          "slot": "person",
+          "required": false,
+          "startMs": 15000,
+          "endMs": 18000
+        }
       ],
       "originalId": "video:hotpot-signature",
       "originalVersion": 1,
@@ -7611,7 +9258,30 @@
     "bbq-tour@1": {
       "category": "bbq",
       "applicableCategories": [
-        "bbq"
+        "bbq",
+        "t_f6c158cc0b3c4512bb3388242e02777b"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "interior",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "dish",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        }
       ],
       "originalId": "video:bbq-tour",
       "originalVersion": 1,
@@ -7627,7 +9297,30 @@
     "chinese_restaurant-tour@1": {
       "category": "chinese_restaurant",
       "applicableCategories": [
-        "chinese_restaurant"
+        "chinese_restaurant",
+        "t_83b18ee158484fa6987b06b04dd6d411"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "interior",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "dish",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        }
       ],
       "originalId": "video:chinese_restaurant-tour",
       "originalVersion": 1,
@@ -7643,7 +9336,30 @@
     "cafe_drinks-tour@1": {
       "category": "cafe_drinks",
       "applicableCategories": [
-        "cafe_drinks"
+        "cafe_drinks",
+        "t_bc7d761e3eef43dfb5b90b7d21873f19"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "interior",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "drink",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        }
       ],
       "originalId": "video:cafe_drinks-tour",
       "originalVersion": 1,
@@ -7659,7 +9375,30 @@
     "ktv-tour@1": {
       "category": "ktv",
       "applicableCategories": [
-        "ktv"
+        "ktv",
+        "t_75cb32416e894505acdb51fdb795eb4b"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "interior",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "room",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        }
       ],
       "originalId": "video:ktv-tour",
       "originalVersion": 1,
@@ -7675,7 +9414,30 @@
     "billiards-tour@1": {
       "category": "billiards",
       "applicableCategories": [
-        "billiards"
+        "billiards",
+        "t_c124337cc9c14b408953e395e276784a"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "interior",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "amenity",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        }
       ],
       "originalId": "video:billiards-tour",
       "originalVersion": 1,
@@ -7691,7 +9453,30 @@
     "board_games-tour@1": {
       "category": "board_games",
       "applicableCategories": [
-        "board_games"
+        "board_games",
+        "t_280073d87fb24c22808923a6a7d0bd0b"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "interior",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "amenity",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        }
       ],
       "originalId": "video:board_games-tour",
       "originalVersion": 1,
@@ -7707,7 +9492,30 @@
     "bathhouse-tour@1": {
       "category": "bathhouse",
       "applicableCategories": [
-        "bathhouse"
+        "bathhouse",
+        "t_d7cebab855be40c4b51d1f0a96b8fef3"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "interior",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "lounge",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        }
       ],
       "originalId": "video:bathhouse-tour",
       "originalVersion": 1,
@@ -7723,7 +9531,36 @@
     "bathhouse-relax@1": {
       "category": "bathhouse",
       "applicableCategories": [
-        "bathhouse"
+        "bathhouse",
+        "t_d7cebab855be40c4b51d1f0a96b8fef3"
+      ],
+      "replacement": "crop",
+      "missingPolicy": "preview_only",
+      "slots": [
+        {
+          "slot": "storefront",
+          "required": true,
+          "startMs": 0,
+          "endMs": 5000
+        },
+        {
+          "slot": "interior",
+          "required": true,
+          "startMs": 5000,
+          "endMs": 10000
+        },
+        {
+          "slot": "amenity",
+          "required": true,
+          "startMs": 10000,
+          "endMs": 15000
+        },
+        {
+          "slot": "lounge",
+          "required": true,
+          "startMs": 15000,
+          "endMs": 20000
+        }
       ],
       "originalId": "video:bathhouse-relax",
       "originalVersion": 1,

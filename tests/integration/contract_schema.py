@@ -11,15 +11,18 @@ def validate(value, spec):
     if "enum" in spec:
         assert value in spec["enum"]
     if isinstance(value, dict):
-        assert spec["additionalProperties"] is False
-        assert set(spec["required"]) <= value.keys() <= spec["properties"].keys(), value.keys()
+        assert len(value) >= spec.get("minProperties",0)
+        assert set(spec["required"]) <= value.keys(), value.keys()
+        assert spec["additionalProperties"] is True or value.keys() <= spec["properties"].keys(), value.keys()
         for key, item in value.items():
-            validate(item, spec["properties"][key])
+            if key in spec["properties"]:
+                validate(item, spec["properties"][key])
     elif isinstance(value, list):
         assert len(value) >= spec.get("minItems", 0)
         for item in value:
             validate(item, spec["items"])
     elif isinstance(value, str):
+        assert len(value) <= spec.get("maxLength", len(value))
         assert len(value) >= spec.get("minLength", 0) and re.search(spec.get("pattern", ""), value)
     elif type(value) in (int, float):
-        assert spec.get("minimum", value) <= value <= spec.get("maximum", value)
+        assert spec.get("minimum", value) <= value <= spec.get("maximum", value), (value,spec)
