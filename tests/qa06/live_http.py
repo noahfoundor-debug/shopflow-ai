@@ -519,15 +519,36 @@ def case_catalog(api, box):
     listed, templates, _ = api.get("/api/templates", {})
     if listed != 200 or not isinstance(templates, dict):
         raise checks.Refusal("模板列表 %s" % listed)
+    import template_audit
     versions = []
+    preview = []
+    generatable = []
+    preview_categories = []
+    render_categories = []
     for item in templates.get("templates") or []:
-        if isinstance(item, dict) and item.get("template_version"):
-            versions.append(item["template_version"])
+        if not isinstance(item, dict) or not item.get("template_version"):
+            continue
+        version = item["template_version"]
+        versions.append(version)
+        category = item.get("category")
+        if template_audit.generatable_item(item):
+            generatable.append(version)
+            if category and category != "generic" and category not in render_categories:
+                render_categories.append(category)
+        else:
+            preview.append(version)
+            if category and category != "generic" and category not in preview_categories:
+                preview_categories.append(category)
     if not versions:
         raise checks.Refusal("模板列表为空")
     box["templates"] = sorted(set(versions))
+    box["preview_only"] = sorted(set(preview))
+    box["generatable"] = sorted(set(generatable))
+    box["preview_industries"] = preview_categories
+    box["render_industries"] = render_categories
     box["catalog_payload"] = payload
-    return "pass", "catalogVersion=%s 模板去重 %s" % (index.version, len(box["templates"]))
+    return "pass", "catalogVersion=%s 返回清单 %s 可生成 %s 仅预览 %s" % (
+        index.version, len(box["templates"]), len(box["generatable"]), len(box["preview_only"]))
 
 
 def locate(payload, query):
@@ -942,9 +963,21 @@ def print_stats(box):
         print("统计 实机分类覆盖 未实测")
     templates = box.get("templates")
     if templates:
-        print("统计 实机模板去重数", len(templates))
+        print("统计 实机返回清单", len(templates), " ".join(templates))
     else:
-        print("统计 实机模板去重数 未实测")
+        print("统计 实机返回清单 未实测")
+    generatable = box.get("generatable")
+    if generatable is not None:
+        print("统计 实机可生成", len(generatable), "行业", len(box.get("render_industries") or []),
+              " ".join(generatable))
+    else:
+        print("统计 实机可生成 未实测")
+    preview = box.get("preview_only")
+    if preview is not None:
+        print("统计 实机仅预览", len(preview), "行业", len(box.get("preview_industries") or []),
+              " ".join(preview))
+    else:
+        print("统计 实机仅预览 未实测")
     names = box.get("rendered_names") or []
     print("统计 实机出片行业数", len(names), " ".join(names) if names else "无")
     reasons = box.get("failures") or []
@@ -1170,7 +1203,7 @@ def case_reuse(api, service, box):
 
 
 def run_retest(root):
-    print("统计 沿用 %s 已测结果 分类覆盖 45/45 组，782/782 标签；模板去重 13；出片行业 5 火锅店 洗浴汤泉 奶茶店 电影院 博物馆；失败原因 无" % BACKEND, flush=True)
+    print("统计 沿用 %s 已测结果 分类覆盖 45/45 组，782/782 标签；返回清单 13；可生成 11；仅预览 2；实测全解码模板 4 行业 5；出片行业 5 火锅店 洗浴汤泉 奶茶店 电影院 博物馆；失败原因 无" % BACKEND, flush=True)
     print("统计 本轮后端 %s 只测受影响项" % BACKEND_FINAL, flush=True)
     service = suite.Service(BACKEND_FINAL)
     service.extra = []

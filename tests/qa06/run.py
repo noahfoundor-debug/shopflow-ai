@@ -728,6 +728,15 @@ def main(argv):
     for kind, name, detail in catalog_rows:
         print(labels[kind], name, detail)
         kinds.append(kind)
+    import template_audit
+    try:
+        audit_rows = template_audit.evaluate(ROOT)
+    except (OSError, ValueError) as exc:
+        print("失败 模板分档", exc)
+        return 1
+    for kind, name, detail in audit_rows:
+        print(labels[kind], name, detail)
+        kinds.append(kind)
     if "fail" in kinds:
         return 1
     import live_http
