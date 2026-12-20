@@ -319,7 +319,7 @@ export function controls(line, stale = false) {
 
 export function batchClient(request) {
   let pending = false;
-  return async (op, scope, fields) => {
+  return async (op, scope, fields, current = ()=>true) => {
     if (pending) return;
     pending = true;
     try {
@@ -328,6 +328,7 @@ export function batchClient(request) {
       const digest = await crypto.subtle.digest("SHA-256", bytes);
       const key = op + "-" + (
         Array.from(new Uint8Array(digest), b=>b.toString(16).padStart(2,"0")).join(""));
+      if (!current()) return;
       const {data} = await request("/v1/"+op,{method:"POST",body,idempotencyKey:key});
       if ((op === "batch" && !data?.batch) || (["batch","status"].includes(op) &&
         (!Array.isArray(data?.lines) || !data.lines.length || data.lines.some(l=>!l.lineId || !l.attempt || !l.item || !l.state || (op === "status" && !l.reason?.trim()))))) {
@@ -338,7 +339,7 @@ export function batchClient(request) {
       if (e.status === 401) throw Object.assign(Error("请重新登录后恢复批次"),{status:401});
       if (e.code === "REVOKED") throw Object.assign(Error("授权已撤销或过期，请重新授权"),{code:e.code});
       if (e.code === "STALE_CONFIRMATION") throw Object.assign(Error("旧确认已失效，请重新确认"),{code:e.code});
-      if (e.status === 409) throw Error("409 请求冲突：幂等键与内容不匹配或版本已变化，请刷新并重新确认");
+      if (e.status === 409) throw Object.assign(Error("409 请求冲突：幂等键与内容不匹配或版本已变化，请刷新并重新确认"),{status:409});
       if (e.status === 403) throw Object.assign(Error("无权限，请重新授权"),{code:"DENIED"});
       throw e;
     } finally { pending = false; }

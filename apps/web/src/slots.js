@@ -1,3 +1,5 @@
+import { normalizeCrop, canonicalJson, computeParamsHash } from "./sha256.js";
+import { videoIdentity } from "./playback.js";
 import { isValidCrop } from "./contract.js";
 import { checkVideoPlayable, isPlaybackExpired } from "./playback.js";
 
@@ -142,7 +144,7 @@ export function evaluateSlot(slot, bindings, photos) {
     };
   }
 
-  if (!isValidCrop(binding.crop || "0,0,1,1")) {
+  if (!isValidCrop(normalizeCrop(binding.crop))) {
     return {
       slot: slot.slot,
       label,
@@ -230,7 +232,7 @@ export function buildParams(template, bindings) {
     bindings: bindings.map((binding) => ({
       slot: binding.slot,
       assetHash: binding.assetHash,
-      crop: binding.crop || "0,0,1,1",
+      crop: normalizeCrop(binding.crop),
     })),
   };
 }
@@ -299,4 +301,39 @@ export function evaluateConfirmGate(input) {
     reasons: uniqueReasons,
     slotEval,
   };
+}
+
+export function captureContext(read) {
+  const original = canonicalJson(read());
+  return ()=>original === canonicalJson(read());
+}
+
+export function matchesSnapshot(saved, match, bindings, item, revision) {
+  if (!match || !saved?.snapshot || !saved.preview || !Array.isArray(bindings)) return false;
+  const {snapshot,preview} = saved;
+  const params = buildParams(match,bindings);
+  return snapshot.matchKey === match.key && snapshot.identity === videoIdentity(match) &&
+    snapshot.paramsHash === computeParamsHash(params) &&
+    canonicalJson(snapshot.bindings) === canonicalJson(params.bindings) &&
+    preview.item === item && preview.revision === revision && revision > 0;
+}
+
+export function matchesConfirmation(status, entry) {
+  return status?.valid === true && status.item === entry.item &&
+    status.revision === entry.revision && (status.current_revision ?? status.revision) === entry.revision &&
+    !!entry.confirmation && status.confirmation === entry.confirmation;
+}
+
+// A lost preview can advance the server before any confirmation exists.
+export async function recoverRevision(read, item, freshItem) {
+  try {
+    const {data} = await read();
+    const revision = data.current_revision ?? data.currentRevision;
+    if (data.item !== item || !Number.isSafeInteger(revision) || revision < 0)
+      throw Error("无法核实最新版本，请重新查询");
+    return {item,revision};
+  } catch (error) {
+    if (error.status !== 404) throw error;
+    return {item:freshItem(),revision:0};
+  }
 }
