@@ -112,7 +112,7 @@ class Service:
         self.proc = None
         self.dirs = []
 
-    def start(self):
+    def start(self, contracts=None, preview=False, path_prefix=None):
         full = subprocess.run(
             ["git", "rev-parse", "--verify", self.commit + "^{commit}"],
             cwd=ROOT, capture_output=True, text=True,
@@ -122,6 +122,9 @@ class Service:
         work = Path(tempfile.mkdtemp(prefix="qa06-src-"))
         data = Path(tempfile.mkdtemp(prefix="qa06-data-"))
         self.dirs.extend((work, data))
+        self.work = work
+        self.data = data
+        self.preview = None
         archive = work / "source.zip"
         packed = subprocess.run(
             ["git", "archive", "--format=zip", "-o", str(archive), full.stdout.strip()],
@@ -135,37 +138,51 @@ class Service:
         if not server.is_file():
             raise RuntimeError("提交里没有服务入口")
         env = {key: value for key, value in os.environ.items() if not key.startswith("SHOPFLOW_")}
+        if contracts is not None:
+            env["SHOPFLOW_CONTRACTS"] = str(contracts)
+        if path_prefix:
+            env["PATH"] = str(path_prefix) + os.pathsep + env.get("PATH", "")
+        self.env = env
+        command = [sys.executable, "-B", str(server), "--host", "127.0.0.1", "--port", "0", "--data-dir", str(data)]
+        if preview:
+            preview_dir = Path(tempfile.mkdtemp(prefix="qa06-preview-"))
+            self.dirs.append(preview_dir)
+            self.preview = preview_dir
+            command.extend(["--preview-dir", str(preview_dir)])
         flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0
         self.proc = subprocess.Popen(
-            [sys.executable, "-B", str(server), "--host", "127.0.0.1", "--port", "0", "--data-dir", str(data)],
-            cwd=str(work), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            command, cwd=str(work), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
             text=True, creationflags=flags,
         )
         holder = {}
+        errors = []
 
         def read_out():
             holder["line"] = self.proc.stdout.readline() if self.proc.stdout else ""
 
-        def drain(pipe):
+        def drain(pipe, keep):
             try:
-                for _ in iter(pipe.readline, ""):
-                    pass
+                for line in iter(pipe.readline, ""):
+                    if keep is not None:
+                        keep.append(line)
+                        del keep[:-30]
             except Exception:
                 return
 
-        threading.Thread(target=drain, args=(self.proc.stderr,), daemon=True).start()
+        threading.Thread(target=drain, args=(self.proc.stderr, errors), daemon=True).start()
         thread = threading.Thread(target=read_out, daemon=True)
         thread.start()
         thread.join(20)
+        detail = "".join(errors).strip()
         if thread.is_alive():
-            raise RuntimeError("等待监听超时")
+            raise RuntimeError("等待监听超时 " + detail[-400:])
         line = holder.get("line", "")
-        threading.Thread(target=drain, args=(self.proc.stdout,), daemon=True).start()
+        threading.Thread(target=drain, args=(self.proc.stdout, None), daemon=True).start()
         if self.proc.poll() is not None:
-            raise RuntimeError("进程退出")
+            raise RuntimeError("进程退出 " + detail[-400:])
         match = re.fullmatch(r"LISTENING http://127\.0\.0\.1:(\d+)", (line or "").strip())
         if not match:
-            raise RuntimeError("没有监听地址")
+            raise RuntimeError("没有监听地址 " + detail[-400:])
         port = int(match.group(1))
         checks.refuse_port(port)
         self.client = Client(port)
@@ -709,8 +726,22 @@ def main(argv):
         kinds.append(kind)
     if "fail" in kinds:
         return 1
+    import live_http
     if len(argv) == 2 and argv[0] == "--commit" and COMMIT_RE.fullmatch(argv[1]):
-        return live(argv[1].lower())
+        commit = argv[1].lower()
+        if commit == live_http.BACKEND or live_http.BACKEND.startswith(commit):
+            resolved = subprocess.run(
+                ["git", "rev-parse", "--verify", commit + "^{commit}"],
+                cwd=ROOT, capture_output=True, text=True,
+            )
+            if resolved.returncode != 0:
+                print("失败 实机 提交不在本地")
+                return 1
+            if resolved.stdout.strip() != live_http.BACKEND:
+                print("失败 实机 指定提交不是 a2f78c8")
+                return 1
+            return live_http.run(ROOT)
+        return live(commit)
     if not argv:
         for name in checks.CASES:
             print("待验", name, "未指定后端提交")
