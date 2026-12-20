@@ -1,0 +1,376 @@
+import base64
+import datetime as dt
+import hashlib
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+
+REPO = "noahfoundor-debug/shopflow-ai"
+URL = "https://github.com/" + REPO + ".git"
+MAIN = "refs/heads/main"
+TRACK = "refs/remotes/origin/main"
+ENV = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1", GIT_TERMINAL_PROMPT="0",
+           GCM_INTERACTIVE="never", GH_PROMPT_DISABLED="1", GIT_NO_LAZY_FETCH="1")
+
+
+def require(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def run(*args, optional=False):
+    p = subprocess.run(args, env=ENV, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       timeout=90)
+    if optional and p.returncode == 1:
+        return b""
+    require(not p.returncode, f"{args[0]} {next((v for v in args if v in ('push', 'ls-remote')), args[1])} failed ({p.returncode})")
+    return p.stdout
+
+
+def git(*args, **kw):
+    return run("git", *args, **kw).decode().strip()
+
+
+def network(*args):
+    return git("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
+               "-c", "http.followRedirects=false", "-c", "push.followTags=false",
+               "-c", "push.autoSetupRemote=false", *args)
+
+
+def private():
+    data = json.loads(run("gh", "api", "--hostname", "github.com", "repos/" + REPO))
+    require(data["full_name"] == REPO and data["private"] is True and data["id"] == REPO_ID
+            and data["permissions"]["push"] is True and not data["archived"]
+            and data["clone_url"] == URL, "repository identity/privacy/access")
+    return data["id"]
+
+
+def target():
+    require(not git("config", "--name-only", "--get-regexp",
+                    r"^(url\.|http\..*(followredirects|sslverify|extraheader)|remote\.origin\.(mirror|receivepack|proxy|push)$)",
+                    optional=True), "unsafe transport configuration")
+    if "origin" not in git("remote").splitlines():
+        require(not git("config", "--get-regexp", "^remote[.]origin[.]", optional=True),
+                "partial origin")
+        return URL
+    for flags in [[], ["--push"]]:
+        require(git("remote", "get-url", *flags, "--all", "origin") == URL,
+                "origin mismatch")
+    require(git("config", "--get-all", "remote.origin.fetch") ==
+            "+refs/heads/*:refs/remotes/origin/*", "unexpected fetch mapping")
+    return "origin"
+
+
+def remote(dest):
+    lines = network("ls-remote", "--heads", dest).splitlines()
+    heads = dict(line.split()[::-1] for line in lines)
+    require(not heads or MAIN in heads, "missing remote main alongside other branches")
+    return heads.get(MAIN)
+
+
+PATTERN = re.compile(r"""(?ix)
+    -----BEGIN[\w ]*PRIVATE[ ]KEY|(?:gh[pousr]_|github_pat_|sk-|AKIA|ASIA|xox[baprs]-)[\w-]{12,}
+    |://[^/\s]+:[^/\s]+@|bearer\s+[\w.-]{12,}
+    |(?:password|passwd|secret|token|api[_-]?key|access[_-]?key)["']?\s*[:=]\s*["']?[\w./+-]{6,}
+    |(?<!\d)1[3-9]\d{9}(?!\d)|[\w.+-]+@[\w.-]+\.[a-z]{2,}
+    |(?:^|\s)[A-Za-z0-9+/]{100,}|git-lfs[.]github[.]com/spec
+""")
+RISK = re.compile(r"(?i)(?:^|/)(?:\.env|\.ssh|\.aws|id_rsa|\.gitmodules|\.github/workflows|ops/(usage|progress)\.csv)|credential|secret|merchant|customer|私钥|商家素材")
+
+
+IMAGES = {
+    ("apps/web/tests/fixtures/storefront.png", "002a9de78b031720584a2a535cf105ed6ba4dcd9"),
+    ("apps/web/tests/screenshots/02-studio-video-timeline-slots.png", "0e840a0aee38537c2c35feb583f9187c7fa52783"),
+    ("apps/web/tests/fixtures/logo.png", "0eba7052dd28518a514795287dc6aa945f0ba761"),
+    ("apps/web/tests/fixtures/dish.png", "134d4b04f1939cb5eb31ba0e07502c74c80fbb0f"),
+    ("apps/web/tests/screenshots/03-synthetic-placeholder.png", "2a19a2e570d03d1b358935723080d6bea0578282"),
+    ("apps/web/tests/screenshots/03-real-no-video-confirm-blocked.png", "3b2c131c753ff7b634fbb4213f95249332d42ade"),
+    ("apps/web/tests/fixtures/pot.png", "4cc5f6989704a8600993f8b18efc46e11da7b341"),
+    ("apps/web/tests/screenshots/02-real-recommendations.png", "4eb8e7f8b7abb3e3643f22f6969034ae0360ebf8"),
+    ("apps/web/tests/fixtures/interior.png", "5e0e688c4cd4e8704210efd311ae1f42ee695d66"),
+    ("apps/web/tests/screenshots/01-real-shop-and-uploads.png", "63f8bc01cd754e2f48fcc115f6d2d0cd67471310"),
+    ("apps/web/tests/fixtures/dish_alt.png", "92d5e0a3b2a55a04171529e65dfdf336e7f3d83a"),
+    ("apps/web/tests/fixtures/person.png", "a659bfb95f0475124e30a63e70f34e6146c4362a"),
+    ("apps/web/tests/fixtures/dish.png", "aa4566e93dfb054162dd59cb52d6be0be3c59a27"),
+    ("apps/web/tests/fixtures/menu.png", "ad2e2e393998e788e2c17dfa804b64b35872152c"),
+    ("apps/web/tests/screenshots/05-template-confirmed-no-generation.png", "aed497abb884ec0727da4bbc81b39c9e74c6d5ff"),
+    ("apps/web/tests/screenshots/01-recommend-missing-and-no-video.png", "b5ce4f08d1ef1db667bd8b1b607e8d05f3c4a39e"),
+    ("apps/web/tests/fixtures/dish_alt.png", "cde3a88ac65df17d43554c1a1f293baa35520d6e"),
+    ("apps/web/tests/screenshots/04-no-video-confirm-blocked.png", "ec561572a3519ea43ae4d40999e36b47e4eb22d5"),
+    ("apps/web/tests/fixtures/signboard.png", "f533f01573c9730a06fe730f7c6bf3d54af18cb0"),
+}
+
+LEDGERS = {
+    ("ops/progress.csv", "180625b78e61161ab10d59f21d10a731dd5b3105"),
+    ("ops/usage.csv", "1b7d61d66405bb7f88ea326ba0d82a4b74459b6f"),
+    ("ops/usage.csv", "2b721103689578550162a559074005cc73157f41"),
+    ("ops/progress.csv", "2f5d1deaa9cc7a8b2138539df40c2445a323ed0f"),
+    ("ops/usage.csv", "998ad9ea2690000d0c04c223cd057150a7313f19"),
+    ("ops/usage.csv", "9cebb1af6b47930a9cd635edf17fb36eaa9242f9"),
+    ("ops/example.csv", "b785402dbe9bbcb7d54ec1ccd8d9b8b4d8a0e1f4"),
+    ("ops/progress.csv", "d7763c5e7b15182211ccf07a307339b66910c4c1"),
+    ("ops/progress.csv", "defa0d4174eb5e6fd236ec5778394fb32fa72fd3"),
+    ("ops/example.csv", "ee45a97720d9b1dedaebd4cccbb529050c33a22f"),
+}
+
+TOKEN_FIXTURES = {
+    # ea0c443: variable references, mock responses, negative authentication tests.
+    ("apps/web/src/app.js", "f3851d14ce1d7d719dedc4d94e7ebec5bfbf416f"),
+    ("apps/web/tests/unit.test.mjs", "e4a5e6240298f26cdf568ed8fb501f81d157efef"),
+    ("services/api/server.py", "5ea05885ab5de7fe9a93dd9b072ed609bf7861ad"),
+    ("services/api/tests/manual_http_check.py", "f44d27b79e03f6aa08ebe13a24fe439f61f20aec"),
+    ("services/api/tests/test_api.py", "eb17210628d9fce56bafe88a233e834f88fbd8b5"),
+    # Earlier reviewed versions.
+    ("apps/web/src/store.js", "022a0e8eae904779b17225cdee86eb41226487bc"),
+    ("apps/web/src/store.js", "2907c15cc59262bb9bb075f81c36b8f8f9df4c05"),
+    ("apps/web/tests/serve.py", "2dca9ac6f0ddf0e9fc08a6e4349e970825084923"),
+    ("contracts/openapi.local.json", "40ab13009e035c71f6b1e7a40567cea4c345cccc"),
+    ("tests/qa02/test_http.py", "52700ac12c7c595bb59d7760722212a5f9d86265"),
+    ("services/api/tests/manual_http_check.py", "52d9f809b35b30a5b81e281fe07efe7283f9902c"),
+    ("apps/web/src/mock.js", "59ad706edfb04dcba154e63c4bea3713c98878ae"),
+    ("services/api/tests/manual_http_check.py", "64319daa5ef0d3237c1738d8dd29b79ea5812aac"),
+    ("contracts/build.py", "645741ab3fed48a5052b88dffc9b121e3538b9bc"),
+    ("services/api/server.py", "8b6bf9cc6764d63ebaa11c2f4b3fbb1b39ccf4ce"),
+    ("apps/web/tests/unit.test.mjs", "bd8be218b57ee1848962b2174af79725e104958e"),
+    ("services/api/tests/test_api.py", "ca0ffe653b936577319ad0a86111f6a461d0b76f"),
+    ("apps/web/src/app.js", "d6c73c1ed118b43aff759a21a979e599ed3cace8"),
+    ("services/api/tests/test_api.py", "d7734ee2d8e21ab63c0997083510af56fe6074c4"),
+    ("services/api/server.py", "efef78eb2aaf353ca4eedfe4b4abe632b691f5b1"),
+    ("apps/web/src/app.js", "fa839a52b8fadb11f623829cb1007c54531da82c"),
+}
+
+
+def merchant_record(value):
+    if isinstance(value, list):
+        return any(map(merchant_record, value))
+    if not isinstance(value, dict):
+        return False
+    for key, item in value.items():
+        field = key.lower().replace("_", "").replace("-", "")
+        if field in {"shopname", "storename", "address", "shopaddress", "storeaddress",
+                     "contact", "phone", "mobile",
+                     "\u5e97\u540d", "\u5546\u5bb6\u540d\u79f0",
+                     "\u95e8\u5e97\u540d\u79f0", "\u5730\u5740", "\u7535\u8bdd",
+                     "\u95e8\u5e97\u5730\u5740", "\u8be6\u7ec6\u5730\u5740",
+                     "\u8054\u7cfb\u7535\u8bdd", "\u8054\u7cfb\u4eba",
+                     "\u624b\u673a\u53f7", "\u624b\u673a\u53f7\u7801"}:
+            if isinstance(item, (str, int, float)) and str(item).strip():
+                return True
+        if merchant_record(item):
+            return True
+    return False
+
+
+def inspect(data, path=""):
+    oid = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+    pair = (path, oid)
+    if pair in IMAGES:
+        return
+    if path and pair not in LEDGERS and (RISK.search(path) or PATTERN.search(path) or
+                 not re.search(r"(?:\.(?:py|md|json|sql|txt|ts|tsx|mjs|js|css|html|yaml|yml)|^\.gitignore)$", path)):
+        return "restricted path"
+    try:
+        content = data.decode()
+    except UnicodeError:
+        return "binary"
+    if len(data) > 2000000 or re.search(rb"[\x00-\x08\x0b\x0e-\x1f\x7f]", data):
+        return "binary/large"
+    if path.endswith(".json"):
+        try:
+            if merchant_record(json.loads(content)):
+                return "merchant record"
+        except (ValueError, RecursionError):
+            return "invalid JSON"
+    for match in PATTERN.finditer(content):
+        if pair in TOKEN_FIXTURES and match.group().lower().startswith("token"):
+            continue
+        return "sensitive pattern"
+
+
+def audit(revision):
+    seen = set()
+    risks = set()
+    commits = git("rev-list", revision).splitlines()
+    for sha in commits:
+        if inspect(run("git", "show", "-s", "--format=%B", sha)):
+            risks.add((sha[:9], "message"))
+        for row in run("git", "ls-tree", "-rz", sha).split(b"\0")[:-1]:
+            meta, name = row.split(b"\t", 1)
+            mode, _, oid = meta.decode().split()
+            if (oid, name, mode) in seen:
+                continue
+            seen.add((oid, name, mode))
+            path = name.decode()
+            issue = "link/submodule"
+            if mode in ("100644", "100755"):
+                issue = inspect(run("git", "cat-file", "blob", oid), path)
+            if issue:
+                risks.add((path if path in ("ops/usage.csv", "ops/progress.csv")
+                           else "blob-" + oid[:9], issue))
+    print(len(commits), "commits,", len(seen), "path/blob pairs")
+    for item in sorted(risks):
+        print(*item)
+    require(not risks, "history requires review")
+
+
+def accepted(sha):
+    require(re.fullmatch("[0-9a-f]{40}", sha) and git("rev-parse", MAIN) == sha,
+            "accepted SHA differs from main")
+
+
+def check_target(sha):
+    accepted(sha)
+    require(target() == "origin" and private() == REPO_ID, "repository changed")
+    require(git("rev-parse", "--symbolic-full-name", "main@{u}") == TRACK,
+            "unexpected upstream")
+
+
+def sync(sha, apply):
+    require(git("rev-parse", "--is-shallow-repository") == "false", "shallow")
+    check_target(sha)
+    old = remote("origin")
+    require(old and re.fullmatch("[0-9a-f]{40}", old), "missing remote main")
+    tracked = git("rev-parse", TRACK)
+    git("merge-base", "--is-ancestor", tracked, old)
+    git("merge-base", "--is-ancestor", old, sha)
+    audit(old + ".." + sha)
+    print("private", old, "->", sha)
+    if not apply:
+        return
+    require(remote("origin") == old and git("rev-parse", TRACK) == tracked,
+            "target changed")
+    check_target(sha)
+    if old != sha:
+        network("push", "--no-follow-tags", "--recurse-submodules=no",
+                "origin", sha + ":" + MAIN)
+    require(remote("origin") == sha, "verification failed")
+    check_target(sha)
+    if tracked != sha and git("rev-parse", TRACK) == tracked:
+        git("update-ref", "--no-deref", TRACK, sha, tracked)
+    require(git("rev-parse", TRACK) == sha, "tracking SHA mismatch")
+    print("verified private origin/main", sha)
+
+
+REPO_ID = 1503835721
+
+
+def api(path, body=None, method="GET"):
+    args = ["gh", "api", "--hostname", "github.com", "--method", method,
+            "repos/" + REPO + "/git/" + path]
+    if body is None:
+        return json.loads(run(*args))
+    result = subprocess.run(args + ["--input", "-"], input=json.dumps(body).encode(),
+                            capture_output=True, env=ENV, timeout=90)
+    require(result.returncode == 0, f"REST {method} {path} failed, verify remote main")
+    return json.loads(result.stdout)
+
+
+def guard(sha):
+    check_target(sha)
+    ref = api("ref/heads/main")
+    require(ref["ref"] == MAIN and ref["object"]["type"] == "commit",
+            "missing main commit")
+    oid = ref["object"]["sha"]
+    require(re.fullmatch("[0-9a-f]{40}", oid), "invalid remote SHA")
+    return oid
+
+
+def actor(line):
+    match = re.fullmatch(r"(.+) <([^<>]+)> ([0-9]+) ([+-][0-9]{4})", line)
+    require(match, "unsupported commit identity")
+    name, email, stamp, offset = match.groups()
+    zone = dt.datetime.strptime(offset, "%z").tzinfo
+    date = dt.datetime.fromtimestamp(int(stamp), zone)
+    require(date.strftime("%z") == offset, "unsupported offset")
+    return dict(name=name, email=email, date=date.isoformat())
+
+
+def commit_data(raw):
+    header, message = raw.decode().split("\n\n", 1)
+    lines = header.split("\n")
+    require(lines[0].startswith("tree ") and lines[-2].startswith("author ")
+            and lines[-1].startswith("committer ")
+            and all(re.fullmatch("parent [a-f0-9]{40}", x) for x in lines[1:-2]),
+            "unsupported signed or extended commit")
+    return dict(tree=lines[0][5:], parents=[x[7:] for x in lines[1:-2]],
+                author=actor(lines[-2][7:]), committer=actor(lines[-1][10:]),
+                message=message)
+
+
+def plan(revision):
+    pending = set(git("rev-list", "--objects", "--no-object-names", revision).splitlines())
+    objects = {}
+
+    def add(kind, oid):
+        if oid not in pending:
+            return
+        pending.remove(oid)
+        raw = run("git", "cat-file", kind, oid)
+        prefix = f"{kind} {len(raw)}\0".encode()
+        require(hashlib.sha1(prefix + raw).hexdigest() == oid, "local object mismatch")
+        if kind == "commit":
+            body = commit_data(raw)
+            add("tree", body["tree"])
+        elif kind == "tree":
+            entries = []
+            while raw:
+                entry, raw = raw.split(b"\0", 1)
+                mode, path = entry.decode().split(" ", 1)
+                child, raw = raw[:20].hex(), raw[20:]
+                require(mode in ("40000", "100644", "100755"), "unsupported mode")
+                child_type = "tree" if mode == "40000" else "blob"
+                add(child_type, child)
+                entries.append(dict(path=path, mode=mode.zfill(6), type=child_type, sha=child))
+            body = dict(tree=entries)
+        else:
+            body = dict(content=base64.b64encode(raw).decode(), encoding="base64")
+        objects[oid] = (kind + "s", body)
+
+    for oid in git("rev-list", "--topo-order", "--reverse", revision).splitlines():
+        add("commit", oid)
+    require(not pending, "incomplete object plan")
+    return objects
+
+
+def rest_sync(sha, apply):
+    require(git("rev-parse", "--is-shallow-repository") == "false", "shallow")
+    old = guard(sha)
+    require(git("rev-parse", "--symbolic-full-name", "main@{u}") == TRACK,
+            "unexpected upstream")
+    tracked = git("rev-parse", TRACK)
+    git("merge-base", "--is-ancestor", tracked, old)
+    git("merge-base", "--is-ancestor", old, sha)
+    revision = old + ".." + sha
+    audit(revision)
+    objects = plan(revision)
+    print("REST", old, "->", sha, len(objects), "objects")
+    if not apply:
+        return
+    if old != sha:
+        require(guard(sha) == old, "target changed before upload")
+        for oid, (path, body) in objects.items():
+            require(api(path, body, "POST")["sha"] == oid, "REST object mismatch " + oid)
+        require(guard(sha) == old and git("rev-parse", TRACK) == tracked, "target changed before update")
+        result = api("refs/heads/main", dict(sha=sha, force=False), "PATCH")
+        require(result["ref"] == MAIN and result["object"]["sha"] == sha, "update mismatch")
+    require(guard(sha) == sha, "remote verification failed")
+    if tracked != sha:
+        git("update-ref", "--no-deref", TRACK, sha, tracked)
+    accepted(sha)
+    require(git("rev-parse", "main@{u}") == sha, "tracking verification failed")
+    print("verified private origin/main", sha)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("sha")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--rest", action="store_true")
+    args = parser.parse_args()
+    try:
+        (rest_sync if args.rest else sync)(args.sha, args.apply)
+    except Exception as error:
+        sys.exit(str(error) if isinstance(error, RuntimeError) else type(error).__name__)
