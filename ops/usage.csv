@@ -4,3 +4,7 @@ domain,tenant,store,stage,charge,attempt,unit,qty,measurement,cny,billing,source
 开发,internal,team,rework,AI,task_0e2f393d4584,AI额度,,未知,,未知,返工无账单
 开发,internal,team,retest,AI,review2,AI额度,,未知,,未知,独立复测无账单
 开发,internal,team,close,AI,task_6f4bcab138ee,AI额度,,未知,,未知,限定修正与验收无账单
+开发,internal,team,phase2,AI,msg_26206d19b4bb,AI额度,,未知,,未知,FE02无账单
+开发,internal,team,phase2,AI,msg_9e1809d8accb,AI额度,,未知,,未知,BE02无账单
+开发,internal,team,phase2,AI,msg_40374ac55255,AI额度,,未知,,未知,QA02无账单
+开发,internal,team,phase2,AI,ctx_948726e679fb,AI额度,,未知,,未知,INT02无账单

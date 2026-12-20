@@ -88,3 +88,22 @@ task["examples"]=[job]
 for name,data in [("task",task),("openapi",api)]:
     text=json.dumps(data,ensure_ascii=False,indent=2).replace('"photo"','"'+hashlib.sha256(raw).hexdigest()+'"')
     (root/(name+".json")).write_bytes((text+"\n").encode())
+
+# Phase one tests iterate POST-only paths. Extend the serialized baseline separately.
+local = json.loads((root/"openapi.json").read_bytes())
+shop = dict(name="测试门店", category="hotpot")
+def shop_content(value):
+    body = content(value)
+    body["application/json"]["schema"]["properties"]["category"]["enum"] = ["hotpot"]
+    return body
+
+responses = dict(local["paths"]["/v1/upload"]["post"]["responses"])
+responses["200"] = dict(description="OK", content=shop_content(dict(id="A", **shop)))
+local["paths"]["/api/shops"] = dict(post=dict(
+    operationId="createShop", parameters=upload["parameters"], responses=responses,
+    requestBody=dict(required=True, content=shop_content(shop))))
+local["paths"]["/api/shops/{id}"] = dict(get=dict(
+    operationId="readShop", parameters=[{"in":"path","name":"id","required":True,
+                                        "schema":schema("A")}],
+    responses={**responses, "404":dict(description="Not found")}))
+(root/"openapi.local.json").write_bytes((json.dumps(local, ensure_ascii=False, indent=2)+"\n").encode())

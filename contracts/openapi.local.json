@@ -1,0 +1,4900 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "ShopFlow",
+    "version": "0.2.0"
+  },
+  "security": [
+    {
+      "session": []
+    }
+  ],
+  "components": {
+    "securitySchemes": {
+      "session": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "paths": {
+    "/v1/upload": {
+      "post": {
+        "operationId": "upload",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "upload-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "assetHash"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "assetHash": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "assetHash": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "grant",
+                  "expiresMs",
+                  "sha256",
+                  "size",
+                  "file"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "grant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expiresMs": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "grant": "g",
+                "expiresMs": 2000000000000,
+                "sha256": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+                "size": 68,
+                "file": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/recommend": {
+      "post": {
+        "operationId": "recommend",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "recommend-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "matches"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "matches": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "originalId",
+                          "originalVersion",
+                          "sourceHash",
+                          "templateVersion",
+                          "reason",
+                          "original",
+                          "slots"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "originalId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "originalVersion": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "sourceHash": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "templateVersion": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "reason": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "original": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "slots": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "slot",
+                                "startMs",
+                                "endMs",
+                                "required",
+                                "available",
+                                "missingReason",
+                                "candidates"
+                              ],
+                              "additionalProperties": false,
+                              "properties": {
+                                "slot": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "startMs": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "endMs": {
+                                  "type": "integer",
+                                  "minimum": 1
+                                },
+                                "required": {
+                                  "type": "boolean"
+                                },
+                                "available": {
+                                  "type": "boolean"
+                                },
+                                "missingReason": {
+                                  "type": "string",
+                                  "minLength": 0
+                                },
+                                "candidates": {
+                                  "type": "array",
+                                  "minItems": 0,
+                                  "items": {
+                                    "type": "string",
+                                    "minLength": 1
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "matches": [
+                    {
+                      "originalId": "ad1",
+                      "originalVersion": 1,
+                      "sourceHash": "src",
+                      "templateVersion": "food@1",
+                      "reason": "菜品匹配",
+                      "original": "/media/ad1",
+                      "slots": [
+                        {
+                          "slot": "dish",
+                          "startMs": 0,
+                          "endMs": 5000,
+                          "required": true,
+                          "available": true,
+                          "missingReason": "",
+                          "candidates": [
+                            "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "photos",
+                  "industry"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "photos": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "industry": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "photos": [
+                  "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+                ],
+                "industry": "火锅"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/preview": {
+      "post": {
+        "operationId": "preview",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "preview-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "item",
+                    "revision",
+                    "preview",
+                    "sessionId",
+                    "original",
+                    "missingSlots",
+                    "confirmable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "item": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "preview": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sessionId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "original": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "missingSlots": {
+                      "type": "array",
+                      "minItems": 0,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "confirmable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "item": "i",
+                  "revision": 1,
+                  "preview": "/preview/i",
+                  "sessionId": "play1",
+                  "original": "/media/ad1",
+                  "missingSlots": [],
+                  "confirmable": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "item",
+                  "expectedRevision",
+                  "originalId",
+                  "originalVersion",
+                  "sourceHash",
+                  "templateVersion",
+                  "bindings",
+                  "paramsHash"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "item": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "expectedRevision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "originalId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "originalVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "sourceHash": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "templateVersion": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "bindings": {
+                    "type": "array",
+                    "minItems": 0,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "slot",
+                        "assetHash",
+                        "crop"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "slot": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "assetHash": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "crop": {
+                          "type": "string",
+                          "pattern": "^(0|1|0\\.[0-9]+)(,(0|1|0\\.[0-9]+)){3}$"
+                        }
+                      }
+                    }
+                  },
+                  "paramsHash": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "item": "i",
+                "expectedRevision": 0,
+                "originalId": "ad1",
+                "originalVersion": 1,
+                "sourceHash": "src",
+                "templateVersion": "food@1",
+                "bindings": [
+                  {
+                    "slot": "dish",
+                    "assetHash": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+                    "crop": "0,0,1,1"
+                  }
+                ],
+                "paramsHash": "p"
+              }
+            }
+          }
+        },
+        "description": "空绑定或缺必选仅可预览授权原片及缺项占位，补齐须新增版本并重新播放。"
+      }
+    },
+    "/v1/playback": {
+      "post": {
+        "operationId": "playback",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "playback-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "playbackEvent",
+                    "expiresMs"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "playbackEvent": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "expiresMs": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "playbackEvent": "evt",
+                  "expiresMs": 2000000000000
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "item",
+                  "revision",
+                  "originalId",
+                  "originalVersion",
+                  "sourceHash",
+                  "templateVersion",
+                  "sessionId"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "item": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "originalId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "originalVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "sourceHash": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "templateVersion": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sessionId": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "item": "i",
+                "revision": 1,
+                "originalId": "ad1",
+                "originalVersion": 1,
+                "sourceHash": "src",
+                "templateVersion": "food@1",
+                "sessionId": "play1"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/confirm": {
+      "post": {
+        "operationId": "confirm",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "confirm-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "confirmation"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "confirmation": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "confirmation": "c"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "item",
+                  "revision",
+                  "originalId",
+                  "originalVersion",
+                  "sourceHash",
+                  "templateVersion",
+                  "bindings",
+                  "paramsHash",
+                  "playbackEvent"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "item": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "originalId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "originalVersion": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "sourceHash": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "templateVersion": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "bindings": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "slot",
+                        "assetHash",
+                        "crop"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "slot": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "assetHash": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "crop": {
+                          "type": "string",
+                          "pattern": "^(0|1|0\\.[0-9]+)(,(0|1|0\\.[0-9]+)){3}$"
+                        }
+                      }
+                    }
+                  },
+                  "paramsHash": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "playbackEvent": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "item": "i",
+                "revision": 1,
+                "originalId": "ad1",
+                "originalVersion": 1,
+                "sourceHash": "src",
+                "templateVersion": "food@1",
+                "bindings": [
+                  {
+                    "slot": "dish",
+                    "assetHash": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460",
+                    "crop": "0,0,1,1"
+                  }
+                ],
+                "paramsHash": "p",
+                "playbackEvent": "evt"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/batch": {
+      "post": {
+        "operationId": "batch",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "batch-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "batch",
+                    "lines"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "batch": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "lines": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "item",
+                          "revision",
+                          "lineId",
+                          "attempt",
+                          "state"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "item": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "lineId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "attempt": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "queued",
+                              "running",
+                              "checking",
+                              "failed",
+                              "cancelled",
+                              "blocked",
+                              "delivered"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "batch": "b",
+                  "lines": [
+                    {
+                      "item": "i",
+                      "revision": 1,
+                      "lineId": "l",
+                      "attempt": "a",
+                      "state": "queued"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "items"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "items": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                      "type": "object",
+                      "required": [
+                        "item",
+                        "revision",
+                        "confirmation"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "item": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "confirmation": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "items": [
+                  {
+                    "item": "i",
+                    "revision": 1,
+                    "confirmation": "c"
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/status": {
+      "post": {
+        "operationId": "status",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "status-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "lines"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "lines": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "item",
+                          "revision",
+                          "lineId",
+                          "attempt",
+                          "state",
+                          "reason"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "item": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "revision": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "lineId": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "attempt": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "queued",
+                              "running",
+                              "checking",
+                              "failed",
+                              "cancelled",
+                              "blocked",
+                              "delivered"
+                            ]
+                          },
+                          "reason": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "lines": [
+                    {
+                      "item": "i",
+                      "revision": 1,
+                      "lineId": "l",
+                      "attempt": "a",
+                      "state": "failed",
+                      "reason": "TIMEOUT"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "batch"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "batch": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "batch": "b"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/retry": {
+      "post": {
+        "operationId": "retry",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "retry-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "item",
+                    "revision",
+                    "lineId",
+                    "attempt",
+                    "state",
+                    "parent"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "item": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "lineId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "attempt": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "running",
+                        "checking",
+                        "failed",
+                        "cancelled",
+                        "blocked",
+                        "delivered"
+                      ]
+                    },
+                    "parent": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "item": "i",
+                  "revision": 1,
+                  "lineId": "l",
+                  "attempt": "r",
+                  "state": "queued",
+                  "parent": "a"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "batch",
+                  "lineId",
+                  "attempt"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "batch": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "lineId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "attempt": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "batch": "b",
+                "lineId": "l",
+                "attempt": "a"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cancel": {
+      "post": {
+        "operationId": "cancel",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "cancel-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "state"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "running",
+                        "checking",
+                        "failed",
+                        "cancelled",
+                        "blocked",
+                        "delivered"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "state": "cancelled"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "attempt"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "attempt": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "attempt": "a"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/review": {
+      "post": {
+        "operationId": "review",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "review-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "state"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "state": {
+                      "type": "string",
+                      "enum": [
+                        "queued",
+                        "running",
+                        "checking",
+                        "failed",
+                        "cancelled",
+                        "blocked",
+                        "delivered"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "state": "checking"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "attempt",
+                  "outputHash",
+                  "passed",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "attempt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "outputHash": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "passed": {
+                    "type": "boolean"
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "attempt": "r",
+                "outputHash": "mp4",
+                "passed": true,
+                "reason": "OK"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/deliver": {
+      "post": {
+        "operationId": "deliver",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "deliver-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "ticket",
+                    "outputHash",
+                    "expiresMs"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "ticket": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "outputHash": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "expiresMs": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "ticket": "dl",
+                  "outputHash": "mp4",
+                  "expiresMs": 2000000000000
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "attempt"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "attempt": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "attempt": "r"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/download": {
+      "post": {
+        "operationId": "download",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "download-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "video/mp4": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "ticket"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "ticket": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "ticket": "dl"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/revoke": {
+      "post": {
+        "operationId": "revoke",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "revoke-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "revoked"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revoked": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "revoked": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "tenant",
+                  "store",
+                  "assetHash"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "tenant": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "store": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "assetHash": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "example": {
+                "tenant": "t",
+                "store": "A",
+                "assetHash": "431ced6916a2a21a156e38701afe55bbd7f88969fbbfc56d7fe099d47f265460"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shops": {
+      "post": {
+        "operationId": "createShop",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "example": "upload-1"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "category"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "hotpot"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "id": "A",
+                  "name": "测试门店",
+                  "category": "hotpot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name",
+                  "category"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "category": {
+                    "type": "string",
+                    "minLength": 1,
+                    "enum": [
+                      "hotpot"
+                    ]
+                  }
+                }
+              },
+              "example": {
+                "name": "测试门店",
+                "category": "hotpot"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/shops/{id}": {
+      "get": {
+        "operationId": "readShop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "name",
+                    "category"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "name": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "category": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "hotpot"
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "id": "A",
+                  "name": "测试门店",
+                  "category": "hotpot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "DENIED",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "CONFLICT",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found"
+          }
+        }
+      }
+    }
+  }
+}
