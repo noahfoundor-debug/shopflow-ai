@@ -1,34 +1,22 @@
-﻿# QA04 交付验收设计
+# QA04 交付验收
 
-在仓库根目录运行 python tests/qa04/run.py。只用标准库和本地 git show。
-入口核对固定契约和本地 result 校验器，未接入 HTTP。离线断言异常退出 1，
-无服务逐项打印待验并退出 2。空值自检不代表有真实交付。不得写库或改夹具存储制造 delivered。
+运行 python -B tests/qa04/run.py。只读 45327542af86b8e2fc36281f5400b9a50687840a 的 contracts/openapi.local.json，按 docs/phase2/result.md 核对。退出 1 表示错误，2 表示矩阵仍有待验。空值和清单自检只测试校验器。
 
-## 字段基线和 INT06 差异
+指定 BE05 后，在隔离测试店运行 python -B tests/qa04/run.py config.json。仅直连本机指定端口，禁止 8765。配置示意如下，端口和身份须替换为真实值。
 
-只读 c879249f7c2bd7b3642bc9522f2218c79676dc85 的 contracts/openapi.json。
-四个 POST 都以 tenant、store 和请求头 Idempotency-Key 为基础，请求体不加其他扩展。
+```json
+{"port":0,"tenant":"t","store":"A","otherStore":"B","owner":"提交人","reviewer":"独立审片人","attempt":"自动已过且人工待审的真实尝试","maxWaitSeconds":30}
+```
 
-|路径|其余请求字段|200 响应|
-|---|---|---|
-|/v1/review|attempt、outputHash、passed、reason|trace、state|
-|/v1/deliver|attempt|trace、ticket、outputHash、expiresMs|
-|/v1/download|ticket|video/mp4 二进制|
-|/v1/revoke|assetHash|trace、revoked|
+使用 X-Dev-User 与 X-Dev-Tenant，两个身份均不得有 B 店权限。实际写入审核、交付并下载。默认等待票据自然过期，超过预算待验。终稿未单列过期票据错误码，暂接受不可重试的 403 DENIED、403 REVOKED 或 409 CONFLICT。另用全新样本加 assetHash 执行真实输入素材撤权，替代等待。两种模式都复测新旧键。禁止写库或改夹具制造 delivered。
 
-review 的 passed 是人工判断布尔值，state 是任务状态。审核人由鉴权身份区分。
-自动检查由服务端执行。现有 outputHash 只要求非空，本地按实际输出 SHA256 核验。
-assetHash 来自关联资产，不能用输出摘要代替。原 403、409 描述为 DENIED、CONFLICT，
-按冻结规则另查 REVOKED、STALE_CONFIRMATION 和 retryable=false。
+可选 batchCases 为按模板版本索引的对象，每项含 confirmed（仅 item、revision、confirmation），正例另含 seconds、portrait=true、person=false。必须包括 hotpot-classic@1（15 秒）、hotpot-signature@1（20 秒）、hotpot-promo@1 和 hotpot-person@1。仅前两种无人物竖版允许建批，其余只预览。配置须来自独立真实确认记录，元数据检查不能替代成片解码。此选项会实际建批。模板拒绝暂按 422 INVALID 或 409 CONFLICT 检查。
 
-新增期望仅限本地 GET /api/shops/{store}/attempts/{attempt}/result。
-必须返回 attempt、outputHash、autoReview、humanReview、previewUrl、deliveryId、canDownload、issues。
-两审各限 pending、passed、rejected。无摘要、链接或交付 ID 时对应键必须显式为 null。
-现有 ticket 与 deliveryId 不假定相同。清单路径、字段、预览有效时长和审核身份配置待 BE05 明确。
+四个 POST 均带 tenant、store 和 Idempotency-Key。review 绑定 attempt 和 outputHash，deliver 返回 ticket、expiresMs 和 outputHash。download 同一路径按 Accept 使用不同键，JSON 清单严格限定 deliveryId、attempt、outputHash。GET result 八字段必备，issues 为非空字符串组成的数组，可为空数组。完整矩阵包含尚未自动化的场景。
 
 ## 实测矩阵
 
-每行使用隔离样本。无服务、路由未实现（404、405、501 或明确占位）或缺表中前置条件时待验。
+每行使用隔离样本。无服务、路由未实现（无业务码的 404、405、501 或明确占位）或缺表中前置条件时待验。
 已实现路由的业务拒绝不能当作占位。所有取件均重复检查店权、授权、版本和文件摘要，
 拒绝时不得返回文件字节或敏感凭证。每步记录 HTTP 码、机器码、attempt、审核状态及真实摘要，隐藏令牌。
 
@@ -39,7 +27,7 @@ assetHash 来自关联资产，不能用输出摘要代替。原 403、409 描�
 |混店隔离|B 店用 A 店 attempt、摘要、票据审片或取件均 403 DENIED，无泄漏|可审、可取或泄漏标识|两店身份与真实票据|
 |撤销旧链|先验证可访问，再以关联 assetHash 撤销，旧预览与下载在原有效期内立即失效，同键也失效|旧链返回任何媒体或重放绕过撤销|有效旧链和资产|
 |文件篡改|对隔离测试实例已交付文件经受控故障注入改变字节，原票和新取件均阻断|仍返回文件、沿用旧摘要放行|真实交付及隔离故障能力|
-|清单校验|解析真实 JSON，按约定映射核对店、attempt、交付、文件及摘要，verify_bytes 比较实算值与审核、交付、清单值|解析失败、缺项、错绑、摘要不一致|清单结构、获取方式、真实 MP4|
+|清单校验|解析真实 JSON，通过跨店拒绝验证店权，核对 attempt、交付及摘要，verify_bytes 比较实算值与审核、交付、清单值|解析失败、缺项、错绑、摘要不一致|真实清单、票据和 MP4|
 |两条 MP4 全解码|两条不同 attempt 的下载分别用已有解码器全程解码到 EOF，视频帧数大于零且无错误|任一损坏、截断、零帧或解码失败|两份文件及解码能力，标准库不能据文件头判定|
 |已交付行不可取消|对真实 delivered attempt 发 cancel，拒绝后同键 status 仍 delivered 且交付 ID、摘要不变|接受取消或状态、成片变化|QA03 待验，缺 delivered|
 |相邻失败重试|同批失败项重试只更新其子尝试，复取相邻已交付条目，行 ID、attempt、状态、交付 ID 和实算 SHA256 均不变|任何已交付字段或摘要变化|QA03 待验，缺同批交付与失败|

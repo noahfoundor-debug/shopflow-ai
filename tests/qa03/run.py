@@ -86,9 +86,8 @@ class Local:
         code, raw = self.http("/v1/" + name, body, key, identity)
         evidence = json.loads(raw) if raw.startswith(b"{") else {}
         print(name, code, key, body.get("batch", ""), body.get("attempt", ""), evidence.get("code", ""), evidence.get("batch", ""), evidence.get("state", ""), evidence.get("attempt", ""), [(x["lineId"], x["attempt"], x["state"], x.get("reason")) for x in evidence.get("lines", [])])
-        message = raw.decode("utf8", "replace").lower()
-        if code in (404, 405, 501) or any(x in message for x in
-                                         ("not_implemented", "not implemented", "未实现")):
+        if code in (405, 501) or (code == 404 and not evidence.get("code")) or (
+                code >= 400 and evidence.get("code") == "NOT_IMPLEMENTED"):
             raise Pending(f"{name} HTTP {code} 未实现")
         return code, raw
 
