@@ -11,7 +11,7 @@ import re
 import sqlite3
 import time
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 DEFAULT_TENANT = "local"
 INDUSTRIES = {
     "hotpot": dict(group="food_service", label="火锅", aliases=("huoguo",), legacy_jobs=True),
@@ -352,6 +352,135 @@ CREATE TABLE IF NOT EXISTS template_media_tokens (
     source_hash TEXT NOT NULL,
     expires_ms INTEGER NOT NULL,
     created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS videos (
+    tenant TEXT NOT NULL,
+    video_id TEXT NOT NULL,
+    intake TEXT NOT NULL,
+    source_ref TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    source_evidence_json TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    usage TEXT NOT NULL,
+    labels_json TEXT NOT NULL,
+    review TEXT NOT NULL,
+    history_json TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    actor TEXT NOT NULL,
+    request_digest TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant, video_id),
+    UNIQUE (tenant, source_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_videos_tenant_hash ON videos(tenant, source_hash);
+
+CREATE TABLE IF NOT EXISTS video_snapshots (
+    tenant TEXT NOT NULL,
+    video_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    record_json TEXT NOT NULL,
+    snapshot_hash TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    at INTEGER NOT NULL,
+    PRIMARY KEY (tenant, video_id, revision)
+);
+
+CREATE TABLE IF NOT EXISTS video_idempotency (
+    tenant TEXT NOT NULL,
+    video_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    op TEXT NOT NULL,
+    key TEXT NOT NULL,
+    request_hash TEXT NOT NULL,
+    status_code INTEGER NOT NULL,
+    response_body TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant, video_id, actor, op, key)
+);
+
+CREATE TABLE IF NOT EXISTS video_grants (
+    tenant TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    intake TEXT NOT NULL,
+    usage TEXT,
+    scopes_json TEXT NOT NULL,
+    channels_json TEXT NOT NULL DEFAULT '[]',
+    shop_ids_json TEXT NOT NULL DEFAULT '[]',
+    rights_json TEXT NOT NULL DEFAULT '{}',
+    required_rights_json TEXT NOT NULL DEFAULT '["portrait","trademark","music"]',
+    status TEXT NOT NULL DEFAULT 'active',
+    revoked_at INTEGER,
+    expires_at INTEGER NOT NULL,
+    source_ref TEXT,
+    source_hash TEXT,
+    source_evidence_json TEXT,
+    source_metadata_json TEXT,
+    object_version INTEGER,
+    rights_holder TEXT,
+    original_object TEXT,
+    acquired_at INTEGER,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant, grant_id)
+);
+
+CREATE TABLE IF NOT EXISTS video_objects (
+    tenant TEXT NOT NULL,
+    source_ref TEXT NOT NULL,
+    grant_id TEXT NOT NULL,
+    intake TEXT NOT NULL,
+    usage TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    storage_relpath TEXT NOT NULL,
+    source_evidence_json TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    object_version INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant, source_ref)
+);
+
+CREATE TABLE IF NOT EXISTS video_memberships (
+    tenant TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    roles_json TEXT NOT NULL,
+    read_scopes_json TEXT NOT NULL DEFAULT '[]',
+    shops_json TEXT NOT NULL DEFAULT '[]',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant, actor)
+);
+
+CREATE TABLE IF NOT EXISTS video_templates (
+    tenant TEXT NOT NULL,
+    template_version TEXT NOT NULL,
+    spec_json TEXT NOT NULL,
+    published INTEGER NOT NULL DEFAULT 1,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant, template_version)
+);
+
+CREATE TABLE IF NOT EXISTS video_template_links (
+    tenant TEXT NOT NULL,
+    video_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    template_version TEXT NOT NULL,
+    applicable_categories_json TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'approved',
+    created_at INTEGER NOT NULL,
+    invalidated_at INTEGER,
+    invalidated_reason TEXT,
+    PRIMARY KEY (tenant, video_id, revision, template_version)
+);
+
+CREATE TABLE IF NOT EXISTS video_meta (
+    tenant TEXT NOT NULL,
+    video_id TEXT NOT NULL,
+    media_json TEXT NOT NULL DEFAULT '{}',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    auto_label_json TEXT NOT NULL DEFAULT '{}',
+    request_json TEXT NOT NULL DEFAULT '{}',
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant, video_id)
 );
 """
 

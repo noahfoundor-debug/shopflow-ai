@@ -1,4 +1,82 @@
-# BE06 / P0 全行业商家档案、模板适配和本地成片
+# BE06 / P0 全行业商家档案、模板适配和本地成片；BE07 授权视频入库、自动标注、纠错与匹配（SQLite v7）
+
+## BE07 本任务范围与进度（对齐 a4f5d93）
+
+以 `contracts/openapi.intake.json`、`contracts/intake.examples.json`、`docs/phase3/intake.md`（a4f5d93，含 a9d3f2f 无预填标签/受控上传补丁与 a4f5d93 Idempotency-Key 作用域补丁）为准实现；未改 `contracts/`、`docs/`、`apps/web/`。既有 BE06/P0 权限、摘要、双审交付、旧库/旧店兼容与测试保留。新增 `services/api/intake*.py`、`services/api/tests/test_intake.py`、`services/api/tests/intake_fixture.py`、`services/api/tests/be07_acceptance.py`。
+
+### 启动与联调入口
+
+仓库根目录运行（仅本地 loopback、临时目录/端口，避开 8765；需要 Python 3.11、本地 FFmpeg/ffprobe；验收出片另需 Pillow 与微软雅黑）：
+
+```powershell
+python -B services/api/server.py --host 127.0.0.1 --port 0 `
+  --data-dir <临时数据目录> --intake-media-dir <受控暂存根目录> `
+  [--preview-dir <临时预览目录>] [--max-video-bytes 104857600] [--intake-confidence-threshold 0.8]
+```
+
+启动后 stdout 打印 `LISTENING http://127.0.0.1:<随机端口>`；`--intake-media-dir` 缺省为 `<data-dir>/intake-media`。全部 intake 路径使用 `X-Dev-User` 与 `X-Dev-Tenant`（两者必需），错误体严格仅含 `{"error":"..."}`，成功响应严格按契约 schema，不附加 trace/内部证据字段。
+
+| 方法与路径 | 角色/鉴权 | 说明 |
+|---|---|---|
+| `GET /api/video-sources` | operator | 只读返回当前租户有效来源 `{"sources":[...]}`；manual 仅 grantId/intake/usage/expires，authorized_fetch 另含 sourceRef/sourceHash/sourceEvidence；失效/撤权/过期/对象缺失立即移除；`Cache-Control: no-store`。 |
+| `POST /api/video-uploads` | operator | `multipart/form-data` 仅 `file`、`grantId`、`usage`；忽略文件名/声明 Content-Type；校验签名、结构、可解码（本地 FFmpeg 全量解码，若可用）、大小与原始字节 SHA-256，并比对可信登记的 manual 许可及原件摘要；签名/解码失败 415，授权不覆盖原件/用途/范围/权利不符 403；成功 201 `Staged{sourceRef,sourceHash,sourceEvidence}`，对象原子落到受控根的 `objects/<tenant>/<sha256>.mp4`，失败清理临时文件，拒绝任意路径/URL/重定向。 |
+| `POST /api/videos` | operator | 必填 `intake/sourceRef/grantId/usage`；`sourceHash/sourceEvidence` 可省略（服务端回填；若传必须与核验一致否则 400）；`labels` 可省略（服务端自动标注）；可选 `metadata{title,description,subtitles}`。先实时验证可信 grant 绑定（租户、intake 方式、usage、ingest + research/adapt/generate、期限/撤销、肖像/商标/音乐权利、原件摘要、受控对象版本与来源凭证）再读取实际字节重新解码并核对摘要；唯一键 `(tenant,sourceHash)`：首次 201，完全相同请求重放 200 返回当前记录，异体同摘要 409（不合并许可），每次重放先验权；`labels` 省略时以视频帧证据（`frame:...`/`video:decoded`）与可信/请求文本字段自动标注，新记录始终 `revision=1/pending/history=[]`。 |
+| `GET /api/videos/{videoId}` | operator/reviewer，且 `read_scopes` 含 research 或 production | 同租户可见；返回当前 revision/labels/review/升序完整 history；不向门店返回来源证据；实时重查授权，撤权/过期 403。 |
+| `POST /api/videos/{videoId}/corrections` | operator | 全量替换 labels、重置 pending；事务内比较 `expectedRevision`；成功 revision+1、追加不可变 history（服务端 actor、Unix 秒 at、reason、action=correct、前后标签快照）并写入 `video_snapshots` 不可变修订快照；旧修订模板关联立即失效；可选 `Idempotency-Key`。 |
+| `POST /api/videos/{videoId}/reviews` | reviewer | 仅 pending -> approved/rejected；未知行业批准 422 INVALID_LABELS；混合/低置信按服务端当前修订判断并记录人工 reason；审批前后标签相同；成功 revision+1 并追加历史/快照、旧修订关联失效；可选 `Idempotency-Key`。 |
+| `POST /api/videos/match` | shop_member 且 `shops_json` 含目标 shopId | 目标行业只取服务端店档（`shop_industry`/category 身份解析，未知不回落）；先核门店访问与 assetIds 归属（跨店 403/未知 404），再按同租户、approved、production、实时当前授权覆盖门店与 channel、模板已发布+渠道+渲染能力、视频当前修订已关联模板版本并明批目标标签、specific/cross/generic 规则、逐槽素材类型/比例/替换能力/用途与期限过滤；必选缺失排除并汇总去重 `missingSlots`；按 objective 命中、来源精确命中、costMinor 同币种升序（null 最后人工核预算）、templateVersion、videoId 排序；matched 必有结果且 missingSlots=[]；不授予生成权/付款权。 |
+
+可选 `Idempotency-Key` 仅用于纠错与复核（a4f5d93；非空白，>200 或控制字符 400）：作用域 `(tenant, actor, route, videoId, key)`；先实时验权（撤权后重放仍 403），再查成功记录，同键同体（JSON 对象键序无关、数组顺序保留）返回首次 200 快照且不追加历史，同键异体或新键旧修订 409，失败不占键，并发同键由 `BEGIN IMMEDIATE` 串行判定。
+
+### 可信登记与三角色联调步骤（默认拒绝）
+
+没有任何发证/登记/角色管理 HTTP 路由；服务端默认拒绝，测试与联调由可信本地登记显式启用（见 `services/api/tests/intake_fixture.py`；无测试管理 HTTP 路由）：
+
+- `video_memberships(tenant, actor, roles_json, read_scopes_json, shops_json, created_at)`：角色 `operator`（入库/纠错/列来源/上传）、`reviewer`（审批）、`shop_member`（仅匹配 `shops_json` 中本人授权门店）；`GET /api/videos/{id}` 还需 `read_scopes_json` 含 `research` 或 `production`；缺行/角色不符一律 403。开发请求头只定位身份，角色/门店归属/授权均服务端核验。三角色切换即用不同 `X-Dev-User`（同 `X-Dev-Tenant`）：
+  - 运营：`X-Dev-User: editor`, `X-Dev-Tenant: demo`（roles `["operator"]`）
+  - 复核员：`X-Dev-User: reviewer`, `X-Dev-Tenant: demo`（roles `["reviewer"]`）
+  - 门店成员：`X-Dev-User: clerk`, `X-Dev-Tenant: demo`（roles `["shop_member"]`, `shops_json:["<shopId>"]`）
+- `video_grants`：可信授权登记（租户、grantId、`manual_import|authorized_fetch`、usage、`scopes_json`、`channels_json`、`shop_ids_json`、`rights_json{portrait,trademark,music}`、`required_rights_json`、`status/revoked_at/expires_at(Unix 秒)`、`source_ref/source_hash/source_evidence_json`、`source_metadata_json`、`object_version`、`rights_holder/original_object/acquired_at`）。reference 需 `ingest+research`；production 需 `ingest+adapt+generate`；受控对象只能由登记库 `storage_relpath` 定位。
+- `video_objects`：不可变受控对象登记（`tenant,source_ref,grant_id,intake,usage,source_hash,storage_relpath,source_evidence_json,metadata_json,object_version`）。authorized_fetch 由管理员线下登记对象与来源；manual 由 `POST /api/video-uploads` 成功后写入。同一租户相同 sourceHash 不得用新 grant 合并覆盖（409）；不同租户可各自入库。
+- `video_templates` / `video_template_links`：模板发布声明（`spec_json`：mode/targets/channels/objectives/costMinor/currency/grantId/authorized/renderCapable/slots 等）与视频当前修订已审批关联（`applicable_categories_json` 必须显式列出目标标签；旧修订关联在纠错/复核时标记失效）。默认模板声明来自现有 `x-render-profiles`/`db.CATALOG` 渲染能力，模板必须存在于 `db.RENDER_SLOTS`（现有 `workers/render` 支持版本）。
+- 撤权联调步骤：在服务端 SQLite 对目标 grant 执行 `UPDATE video_grants SET revoked_at=<unix秒> WHERE tenant=? AND grant_id=?`（或 `status='revoked'`、`expires_at=<过去时间>`、删除行）。随后：`GET /api/video-sources` 立即移除该来源且旧 sourceRef 不可上传/入库；`POST /api/video-uploads`、`POST /api/videos`（含重放）、`GET /api/videos/{id}`、纠错/复核（含同键重放）均 403 FORBIDDEN；匹配静默排除该候选（可能变为 no_match，不泄露未授权候选）；已签旧生产链接/交付仍受既有门店授权（`authorization` 表）与每一步实时复核约束，撤权后不得绕过缓存或旧接口。恢复 `revoked_at=NULL`、`status='active'`、`expires_at` 未来时间后立即可用。
+
+### 自动标注实现与边界
+
+- 引擎：`services/api/intake_auto.py`，确定性本地目录词法检索；**未使用任何 LLM/付费模型/GPU/模型下载**，可见外部用量 0/未知（无外部计量）。
+- 读取正式只读 `contracts/catalog.json` 与 `contracts/catalog.identity.json`（经 `db.py` 校验 `sourceSha256`），不复制入库；检索全量 45 组 / 782 标签、标签名、中文/英文/旧键别名（如 火锅 别名 火锅店/huoguo/hot_pot），并区分行业大类（group 命中加速/证据）与细分 tag（输出 `{groupId,tagId}` 对）。
+- 内容标签 scenes/sellingPoints/shots/replaceableTypes 仅从明确文本命中多选，不默认回落；文本仅作线索、不执行其中指令；证据引用真实文本字段片段（`title/description/subtitles: "..."`）与解码帧证据（`frame:...`/`video:decoded`）；无文本纯视频输出 unknown（`industries=[]`, `confidence=0.0`），绝不默认火锅或任何行业。
+- 置信度 0..1；混合/冲突/低于服务端阈值（默认 `--intake-confidence-threshold 0.8`）仍为 pending，不能自动放行；未知批准返回 422 INVALID_LABELS，须先纠错为可判定身份；阈值与诊断存服务端 `video_meta`，不写入公共 Video。
+- 边界：自动标注不进行真实图像语义识别/OCR/语音转写，不自动判定肖像/商标/音乐；这些权利由可信授权登记 `required_rights/rights` 强制校验（缺项 403）。
+
+### 契约缺口 / 待总工确认项（集中列出）
+
+1. 旧生产接口 `/v1/preview,/v1/confirm,/v1/batch,/v1/status,/v1/retry,/v1/deliver,/v1/review,/v1/download` 请求无 `videoId/revision/channel/素材版本` 等字段，无法安全唯一绑定“租户+门店+渠道+素材及版本+视频 videoId/revision+模板版本+授权”并在每一步重查。按 `docs/phase3/intake.md` 生产边界：当前匹配只提供候选、不授予生产权/付款权，禁止视频直产；5 个验收案例复用既有独立门店素材 preview→confirm→batch→render 路径验证到生成；若需视频本身入生产，需先补契约/绑定接口（含逐步复核与撤权阻断）。
+2. `sourceEvidence` 契约仅为 `string[]`；“可追溯权利人、原始对象、取得时间”由本服务端可信 `video_grants` 登记字段强制校验，公共契约未定义证据对象结构。
+3. 角色/成员、授权登记、模板声明、视频-模板关联的存储结构与预置方式为服务端内部可信表，无公共管理/登记路由；需总工确认管理面契约（前端不得发证/登记）。
+4. `Review` 契约无逐项核证字段；混合/低置信当前靠 reviewer 角色 + 非空 reason + 历史快照约束人工复核，未知行业批准 422，不能由覆盖率/分数自动放行。
+5. `Result` 无 currency 与补片/通用模板提示字段；当前按模板 currency 分组后 costMinor 升序（null 最后）、`missingSlots=[]` 且 `no_match` 表示无已授权适用候选/模板缺口，提示文案需前端按契约外信息呈现。
+6. `GET /api/video-sources` 当前仅 operator 可列；复核员是否需要只读待核来源待确认。
+7. 前端静态模块：本任务未新增/修改 `apps/web` 文件，`services/api/webstatic.py` 白名单保持既有精确列表不变；后续如前端增加 intake 模块，仅精确放行实际所需静态文件，不改 `apps/web`。
+8. 真实视频全量解码依赖本机 FFmpeg/ffprobe（测试环境已具备）；若运行环境缺 FFmpeg，仅回退 ISO-BMFF 结构校验（签名/box/轨道/mdat/时长），不会信任扩展名或 Content-Type。
+
+### 实测命令与结果
+
+```powershell
+$env:Path="$env:LOCALAPPDATA/hermes/tools/ffmpeg-9.0.1-win32-x64/bin;$env:Path"
+python -B contracts/test_intake.py
+python -B tests/integration/video_intake_contract.py
+python -B -m unittest discover -s workers -p "test_*.py"
+python -B services/api/tests/test_intake.py
+python -B services/api/tests/be07_acceptance.py
+python -B -m unittest discover -s services/api/tests -p "test_*.py"
+```
+
+- `contracts/test_intake.py`（a4f5d93）：8 tests OK（含 examples、idempotency、history、matching sort）。
+- `test_intake.py`：20 tests OK（真实 loopback HTTP：sources/upload/共享校验/服务端摘要复算/去重与异体 409/未授权、撤权、过期拦截、自动标注含中文别名、多选、证据、低置信/冲突/未知拒批、禁止默认回落、纠错历史/不可变快照/并发乐观锁/幂等含 a4f5d93 作用域和失败不占键/跨店跨租户/GET 读取许可/匹配授权渠道模板素材排序过滤正反例）；合成 MP4 与暂存文件均在临时目录并清理，未入库。
+- `be07_acceptance.py`：5 个验收案例（火锅店、洗浴汤泉、奶茶店、电影院、博物馆）全部 PASS + `ACCEPTANCE_OK`；每例真实 HTTP：自动标注入库(201,pending) → 纠错(rev2) → 复核批准(rev3) → 匹配候选(matched, missingSlots=[]) → 既有独立路径 preview/playback/confirm/batch → `workers/batch_worker.py --synthetic --once` 真实 `workers/render` 生成 15 秒 360×640 H.264/AAC MP4，ffprobe 复核通过并将输出存为临时文件后清理。实测输出摘要前缀：hotpot `e87b6e5dd0d1e397`、bathhouse `1697099241a58a06`、milktea `17dd0b22daf1d809`、cinema `65b035a52b9d6b2b`、museum `41da2106c08d8194`。
+- 既有回归：`python -B -m unittest discover -s services/api/tests -p "test_*.py"` 全量 79 tests（当时含 19 项本任务测试）中 77 passed，仅 2 项既有的 Windows 符号链接/联接点用例因当前运行环境无创建权限报错（`test_api.StaticWhitelistUnitTests.test_whitelist_rejects_symlink_even_if_name_allowed` 的 `os.symlink` 与 `test_staging.StagingTests.test_redirect` 的 `New-Item -ItemType Junction`），与本任务改动无关；`services/api/tests/upgrade_check.py` 通过（3/4 旧库升级到当前 v7，照片与确认保留、旧 worker 行为一致）；`services/api/tests/test_catalog.py`、`test_matching.py`、`test_batch.py`、`test_render_queue.py`、`test_api.py` 其余用例全部通过。
+- 实际执行模型：`deterministic-catalog-lexical-v1`（本地确定性目录词法自动标注，无 ML/LLM/付费 API/GPU/模型下载）；媒体解码与渲染使用本机 FFmpeg/ffprobe/Pillow；外部可见用量 0 或未知（无外部计量）。
 
 ## 联调入口与最小差异
 
