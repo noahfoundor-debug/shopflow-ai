@@ -765,7 +765,7 @@ def main(argv):
             if resolved.stdout.strip() != live_http.BACKEND_FINAL:
                 print("失败 实机 指定提交不是 2fe8eb2")
                 return 1
-            return live_http.run_retest(ROOT)
+            return live_http.run_regression(ROOT)
         return live(commit)
     if not argv:
         for name in checks.CASES:

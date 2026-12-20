@@ -3,7 +3,9 @@
 The server is an archive of the named commit. The formal catalog is extracted
 read-only into a temp directory. Photos, authorization, and clips stay in
 temp directories and are not written into the worktree. The 2fe8eb2 retest
-keeps the a2f78c8 measurements and runs only the affected checks.
+keeps the a2f78c8 measurements and runs only the affected checks. The later
+2fe8eb2 regression reads contract 741393d7 without checking it out, measures
+catalog load, filing, and non-render checks, and does not render clips.
 """
 import hashlib
 import json
@@ -24,6 +26,14 @@ import samples
 
 BACKEND = "a2f78c8bba8a2fe39785e0edb2a4450ea0d9e9ab"
 BACKEND_FINAL = "2fe8eb26124b6d911c9bdf17af76f0dc9069c4ad"
+CONTRACT = "741393d7ed300bc6019e92444957ab7b16668d4e"
+CONTRACT_MARKS = (
+    "2fe8eb2",
+    "45 组 782 标签",
+    "11 是声明覆盖数，不能据此推断可交付数",
+    "cafe_drinks 指向茶饮",
+    "local-tour 要求 storefront、interior、feature",
+)
 USER = "qa06-a"
 OTHER = "qa06-b"
 CROP = "0.1,0.1,0.8,0.8"
@@ -568,7 +578,7 @@ def locate(payload, query):
     return hits
 
 
-def case_file(api, box):
+def case_locate(api, box):
     payload = box.get("catalog_payload")
     index = box.get("index")
     if not payload or not index:
@@ -605,6 +615,16 @@ def case_file(api, box):
     hotel = locate(payload, "hotel")
     if not hotel or hotel[0][0] != "legacy" or hotel[0][1] == hotpot_id:
         raise checks.Refusal("hotel 定位错误")
+    box["milk"] = milk
+    box["located"] = (45, 782)
+    return "pass", "45 组 782 标签已加载并定位，奶茶店 tagId 独立"
+
+
+def case_save(api, box):
+    payload = box.get("catalog_payload")
+    if not payload or not box.get("located"):
+        raise checks.Refusal("待验 目录定位未完成")
+    identity = payload["identity"]
     saved_groups = set()
     saved = 0
     for entry in payload["catalog"]:
@@ -618,6 +638,8 @@ def case_file(api, box):
             got = (read_back.get("category"), read_back.get("tagId"), read_back.get("groupId"), read_back.get("catalogVersion"))
             if got != (tag["id"], tag["id"], tag["groupId"], 1):
                 raise checks.Refusal("回读字段 %s %s" % (label, brief(read_back)))
+            if "shop_token" in read_back or b"shop_token" in (read_raw or b""):
+                raise checks.Refusal("回读带出了令牌")
             saved_groups.add(tag["groupId"])
             saved += 1
             if saved % 200 == 0:
@@ -625,8 +647,19 @@ def case_file(api, box):
     if saved != 782 or len(saved_groups) != 45:
         raise checks.Refusal("建档 %s 组 %s 标签" % (len(saved_groups), saved))
     box["coverage"] = (45, 782)
-    box["milk"] = milk
+    return "pass", "782 个标签已逐项建档并回读"
+
+
+def case_file(api, box):
+    case_locate(api, box)
+    case_save(api, box)
     return "pass", "45 组 782 标签已搜索、建档并回读，奶茶店 tagId 独立"
+
+
+def case_load(api, box):
+    _, listed = case_catalog(api, box)
+    _, located = case_locate(api, box)
+    return "pass", listed + "；" + located + "；契约 " + CONTRACT[:12]
 
 
 def case_old(api, box):
@@ -780,6 +813,69 @@ def case_store(api, box):
         headers={"X-Shop-Token": other["shop_token"]})
     checks.assert_cross_store(status, suite.decode(raw), raw, hotpot["shop_token"])
     return "pass", other["id"]
+
+
+def ensure_hotpot_photos(api, box):
+    hotpot = box.get("hotpot")
+    if not hotpot:
+        raise checks.Refusal("待验 旧店未建立")
+    if not box.get("hotpot_hashes"):
+        box["hotpot_hashes"] = upload_slots(api, hotpot, USER, ("pot", "dish", "storefront"), delta=4)
+    return box["hotpot_hashes"]
+
+
+def case_missing_ready(api, box):
+    ensure_hotpot_photos(api, box)
+    return case_missing(api, box)
+
+
+def case_edit_still(api, box):
+    """Image change supersedes the old revision. No clip is rendered."""
+    hotpot = box.get("hotpot")
+    if not hotpot:
+        raise checks.Refusal("待验 旧店未建立")
+    slots = ("pot", "dish", "storefront")
+    hashes = upload_slots(api, hotpot, USER, slots, delta=21)
+    body = preview_body(
+        hotpot, "edit-still", "hotpot-classic@1", bindings(slots, hashes), "9" * 64, None)
+    status, payload, raw = post(api, "/v1/preview", body, suite.dev_headers(USER))
+    if status != 200 or not isinstance(payload, dict) or payload.get("revision") != 1:
+        raise checks.Refusal("改图前预览 %s %s" % (status, brief(payload)))
+    if payload.get("confirmable") is True or str(payload.get("original") or "").startswith("/v1/"):
+        raise checks.Refusal("未渲染却返回了成片地址")
+    if checks.looks_like_media(raw):
+        raise checks.Refusal("改图前预览返回了媒体")
+    changed = dict(hashes)
+    changed["pot"] = suite.upload(api, hotpot, "pot", scene("pot", 40), USER)
+    if changed["pot"] == hashes["pot"]:
+        raise checks.Refusal("新图摘要没有变化")
+    nxt = preview_body(
+        hotpot, "edit-still", "hotpot-classic@1", bindings(slots, changed), "9" * 64, None, revision=1)
+    nstatus, npayload, nraw = post(api, "/v1/preview", nxt, suite.dev_headers(USER))
+    if nstatus != 200 or not isinstance(npayload, dict) or npayload.get("revision") != 2:
+        raise checks.Refusal("新图没有形成新修订 %s %s" % (nstatus, brief(npayload)))
+    if npayload.get("confirmable") is True or checks.looks_like_media(nraw):
+        raise checks.Refusal("新图预览返回了成片")
+    stale_preview = preview_body(
+        hotpot, "edit-still", "hotpot-classic@1", bindings(slots, hashes), "9" * 64, None)
+    sstatus, spayload, sraw = post(api, "/v1/preview", stale_preview, suite.dev_headers(USER))
+    if sstatus != 409 or not isinstance(spayload, dict) or spayload.get("code") != "CONFLICT":
+        raise checks.Refusal("旧预览修订仍被接受 %s %s" % (sstatus, brief(spayload)))
+    if checks.looks_like_media(sraw):
+        raise checks.Refusal("旧预览返回了媒体")
+    confirm = dict(body)
+    confirm.pop("expectedRevision", None)
+    confirm["revision"] = 1
+    confirm["playbackEvent"] = "evt_old"
+    cstatus, cpayload, craw = post(api, "/v1/confirm", confirm, suite.dev_headers(USER))
+    checks.assert_image_change(cstatus, cpayload, craw, "old-confirmation")
+    read_status, read_back, read_raw = api.get("/api/shops/%s" % hotpot["id"], suite.dev_headers(USER))
+    if read_status != 200 or read_back.get("category") != "hotpot" or checks.looks_like_media(read_raw):
+        raise checks.Refusal("改图后旧店 category 变化")
+    photos, _, photo_raw = api.get("/api/shops/%s/photos" % hotpot["id"], suite.dev_headers(USER))
+    if photos != 200 or changed["pot"].encode("ascii") not in photo_raw:
+        raise checks.Refusal("新图没有留在本店")
+    return "pass", "hotpot-classic@1 修订 1 到 2，未出片"
 
 
 def case_missing(api, box):
@@ -941,12 +1037,13 @@ def case_clips(box):
     return "pass", tour["sha256"][:12] + " " + relax["sha256"][:12]
 
 
-def extract_contracts(service, root):
+def extract_contracts(service, root, commit=None):
+    source = commit or catalog.CATALOG_COMMIT
     folder = Path(tempfile.mkdtemp(prefix="qa06-contracts-"))
     service.dirs.append(folder)
     for name in ("catalog.json", "catalog.identity.json"):
         proc = subprocess.run(
-            ["git", "-C", str(root), "show", "%s:contracts/%s" % (catalog.CATALOG_COMMIT, name)],
+            ["git", "-C", str(root), "show", "%s:contracts/%s" % (source, name)],
             capture_output=True, check=False,
         )
         if proc.returncode != 0 or not proc.stdout:
@@ -955,7 +1052,35 @@ def extract_contracts(service, root):
     return folder
 
 
+def paired_contract(root):
+    """Read 741393d7 without checkout. Catalog bytes must match the formal original."""
+    note = subprocess.run(
+        ["git", "-C", str(root), "show", "%s:docs/phase3/int11.md" % CONTRACT],
+        capture_output=True, check=False,
+    )
+    if note.returncode != 0 or not note.stdout:
+        raise OSError("无法只读提取契约说明")
+    text = note.stdout.decode("utf-8")
+    missing = [mark for mark in CONTRACT_MARKS if mark not in text]
+    if missing:
+        raise ValueError("契约说明缺少 " + "、".join(missing))
+    blobs = catalog.load_blobs(root)
+    for name, key in (("catalog.json", "catalog"), ("catalog.identity.json", "identity")):
+        shown = subprocess.run(
+            ["git", "-C", str(root), "show", "%s:contracts/%s" % (CONTRACT, name)],
+            capture_output=True, check=False,
+        )
+        if shown.returncode != 0 or shown.stdout != blobs[key]:
+            raise ValueError("配对契约与正式目录原件不一致 " + name)
+    return blobs
+
+
 def print_stats(box):
+    located = box.get("located")
+    if located:
+        print("统计 实机加载定位 %s/%s 组，%s/%s 标签" % (located[0], 45, located[1], 782))
+    else:
+        print("统计 实机加载定位 未实测")
     coverage = box.get("coverage")
     if coverage:
         print("统计 实机分类覆盖 %s/%s 组，%s/%s 标签" % (coverage[0], 45, coverage[1], 782))
@@ -1240,6 +1365,122 @@ def run_retest(root):
                 box["failures"].append("%s %s" % (name, detail))
         print_stats(box)
         print("统计 未测项", " ".join(UNMEASURED))
+        if "fail" in seen:
+            return 1
+        if "pending" in seen or len(outcomes) != len(steps):
+            return 2
+        return 0
+    finally:
+        for proc in getattr(service, "extra", []):
+            if proc.poll() is None:
+                kill_pid(proc.pid)
+        service.stop()
+
+
+RETAINED_FINAL = (
+    "无权拦截", "未列入拦截", "参考素材拦截", "五例出片", "同等local-tour", "允许复用",
+)
+REGRESSION_CASES = (
+    "目录加载定位", "逐项建档回读", "旧店 category 回读", "行业切换", "跨店隔离", "缺项", "改图失效",
+)
+REGRESSION_UNMEASURED = ("两片摘要和时长", "撤权", "五例Chrome")
+
+
+def produced_media(service):
+    found = []
+    for folder in (getattr(service, "preview", None), getattr(service, "data", None)):
+        if folder is None:
+            continue
+        for path in folder.rglob("*"):
+            if path.is_file() and path.suffix.lower() in {".mp4", ".wav", ".webm"}:
+                found.append(path.name)
+    return found
+
+
+def retained_decode_text():
+    import template_audit
+    decoded = template_audit.DECODED
+
+    def pack(label, rows):
+        names = []
+        for group in rows.values():
+            for name in group:
+                if name not in names:
+                    names.append(name)
+        return "%s 沿用全解码模板 %s 行业 %s" % (label, len(rows), len(names))
+
+    return (
+        pack("a2f78c8", decoded["a2f78c8"])
+        + "；"
+        + pack("2fe8eb2", decoded["2fe8eb2"])
+        + "。本轮未重跑出片"
+    )
+
+
+def run_regression(root):
+    """Catalog and non-render HTTP on 2fe8eb2. Does not call the render retest."""
+    print("统计 本轮后端 %s 目录与非出片回归 契约 %s" % (BACKEND_FINAL, CONTRACT), flush=True)
+    print("统计 沿用已测且本轮不重跑", " ".join(RETAINED_FINAL), flush=True)
+    service = suite.Service(BACKEND_FINAL)
+    service.extra = []
+    box = {"failures": []}
+    try:
+        try:
+            paired_contract(root)
+            contracts = extract_contracts(service, root, CONTRACT)
+            api = service.start(contracts=contracts, preview=True)
+            box["index"] = catalog.parse(catalog.load_blobs(root))
+        except (checks.Refusal, RuntimeError, OSError, ValueError) as exc:
+            for name in REGRESSION_CASES:
+                print("待验", name, exc)
+            print_stats(box)
+            print("统计 未测项", " ".join(REGRESSION_UNMEASURED))
+            return 2
+        steps = (
+            ("目录加载定位", lambda: case_load(api, box)),
+            ("逐项建档回读", lambda: case_save(api, box)),
+            ("旧店 category 回读", lambda: case_old(api, box)),
+            ("行业切换", lambda: case_switch(api, box)),
+            ("跨店隔离", lambda: case_store(api, box)),
+            ("缺项", lambda: case_missing_ready(api, box)),
+            ("改图失效", lambda: case_edit_still(api, box)),
+        )
+        outcomes = []
+        for name, func in steps:
+            print("实机 开始", name, flush=True)
+            outcomes.append(suite.judge(name, func))
+        labels = {"pass": "通过", "fail": "失败", "pending": "待验"}
+        seen = []
+        for name, kind, detail in outcomes:
+            print(labels[kind], name, detail)
+            seen.append(kind)
+            if kind == "fail":
+                box["failures"].append("%s %s" % (name, detail))
+        media = produced_media(service)
+        if media:
+            print("失败 未渲染约束", " ".join(media[:8]))
+            seen.append("fail")
+            box["failures"].append("写出了媒体文件")
+        else:
+            print("统计 本轮成片文件 0")
+        import template_audit
+        live = set(box.get("generatable") or [])
+        decoded = set(template_audit.DECODED["2fe8eb2"])
+        if not live:
+            print("统计 沿用出片核实 未实测")
+        elif not decoded <= live:
+            missing = " ".join(sorted(decoded - live))
+            print("失败 沿用出片核实", missing)
+            seen.append("fail")
+            box["failures"].append("已测模板不在可生成清单 " + missing)
+        else:
+            print("统计 沿用出片核实", retained_decode_text())
+        print_stats(box)
+        print("统计 未测项", " ".join(REGRESSION_UNMEASURED))
+        print("统计 依赖安装 0")
+        print("统计 模型下载 0")
+        print("统计 付费接口 0")
+        print("统计 GPU 0")
         if "fail" in seen:
             return 1
         if "pending" in seen or len(outcomes) != len(steps):
