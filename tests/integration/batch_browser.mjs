@@ -41,6 +41,19 @@ export async function exercise({python,tmp,id,origin,js,wait,send,shot,batchRequ
   }
   await post('batch',{...scope,items:[]},'probe',422,'INVALID');
   fixture('active');
+  if(await js('candidates.innerText.includes("不可入批")')){
+    assert(await js('candidates.innerText.includes("可提交 1 条")'));
+    await js('submitBatch.click();submitBatch.click()');
+    await wait('!refreshBatch.disabled && batchMessage.textContent.length>0');
+    const writes=batchRequests.filter(r=>r.request.url.endsWith('/v1/batch'));
+    assert.equal(writes.length,1);
+    const req=JSON.parse(writes[0].request.postData);
+    assert.equal(req.items.length,1);
+    assert.equal(await js('lines.children.length'),0);
+    assert(events.some(([p,s])=>p==='/v1/batch' && s===422));
+    console.log('PASS promo excluded; classic without a synthetic profile rejected. No queue success claimed.');
+    return;
+  }
   await wait('!submitBatch.disabled');
   await js('submitBatch.click();submitBatch.click()');
   await wait('lines.children.length===2 && !refreshBatch.disabled');

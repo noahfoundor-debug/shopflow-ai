@@ -20,7 +20,7 @@ const pending=new Map(), events=[];
 ws.onmessage=({data})=>{
   const {id,result,error,method,params}=JSON.parse(data);
   if(python && method==='Network.requestWillBeSent' && params.request.url.startsWith(origin+'/v1/') &&
-      /\/(batch|retry|cancel)$/.test(params.request.url)){
+      (/\/(batch|retry|cancel)$/.test(params.request.url) || (mode==='portrait' && params.request.url.endsWith('/v1/confirm')))){
     batchRequests.push({request:params.request, requestId:params.requestId});
   }
   if(method==='Network.requestWillBeSent' && params.request.url===origin+'/v1/playback'){
@@ -89,6 +89,13 @@ if(failed.length){
 }
 await wait('photoCategory.options.length>0');
 assert(await js('settingDevUser.value==="employee" && settingTenant.value==="local" && !settingToken.value'));
+if(mode==='portrait'){
+  const {portrait}=await import('./portrait.mjs');
+  const batch=await portrait({shopId:process.argv[6],send,js,wait,shot,events,batchRequests});
+  writeFileSync(join(tmp,'submitted.json'),JSON.stringify(batch));
+  ws.close();
+  process.exit(0);
+}
 await js('shopName.value="合成验收火锅店";shopSubmit.click()');
 await wait('!shopSubmit.disabled');
 await wait('!shopSummary.hidden && shopSummary.innerText.includes("合成验收")');
