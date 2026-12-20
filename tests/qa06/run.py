@@ -576,7 +576,14 @@ def case_catalog_api(api):
     if checks.looks_like_media(raw):
         raise checks.Refusal("行业目录返回了媒体")
     checks.assert_catalog_http(status, payload, index)
-    return "pass", "catalogVersion=1"
+    anon_status, anon_payload, anon_raw = api.get("/api/industry-catalog", {})
+    if anon_status == 200 or checks.looks_like_media(anon_raw):
+        raise checks.Refusal("行业目录未拒绝缺少开发身份的请求")
+    if anon_status not in (401, 403):
+        raise checks.Refusal("行业目录缺少身份时返回 %s" % anon_status)
+    if isinstance(anon_payload, dict) and ("catalog" in anon_payload or "identity" in anon_payload):
+        raise checks.Refusal("未授权响应带出了目录")
+    return "pass", "catalogVersion=%s" % index.version
 
 
 def case_five(_api):

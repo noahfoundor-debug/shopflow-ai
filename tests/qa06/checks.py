@@ -351,7 +351,8 @@ def assert_unknown_not_hotpot(status, payload, raw):
 def assert_catalog_http(status, payload, index):
     expect(status == 200 and isinstance(payload, dict), "catalog status")
     expect(set(payload) == {"catalogVersion", "catalog", "identity"}, "catalog keys")
-    expect(payload.get("catalogVersion") == 1, "catalogVersion")
+    expect(payload.get("catalogVersion") == index.version, "catalogVersion")
+    expect(payload["identity"].get("version") == payload.get("catalogVersion"), "version match")
     expect(payload.get("catalog") == index.catalog, "catalog array")
     expect(payload.get("identity") == index.identity, "identity map")
     raw = json.dumps(payload, ensure_ascii=False)

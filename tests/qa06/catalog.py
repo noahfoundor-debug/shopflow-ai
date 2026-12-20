@@ -11,6 +11,11 @@ import tempfile
 from pathlib import Path
 
 CATALOG_COMMIT = "d0729d7c1264345b53eac192aad4e914a520f16b"
+API_COMMIT = "2712a656f79972fbcf3b1425b35b000be6b80872"
+DRAFT_DIFFERENCE = (
+    "x-production-draft 在 2712a656f79972fbcf3b1425b35b000be6b80872 只是数据草案，没有生产接口；"
+    "同一提交的旧模板 cafe_drinks-tour@1 仍写 category=cafe_drinks，该键指向茶饮，不能代替奶茶店自己的 tagId"
+)
 GROUP_COUNT = 45
 TAG_COUNT = 782
 VERSION = 1
@@ -328,6 +333,61 @@ def check_official(index):
         raise ValueError("五个样例被写成了行业白名单")
     if set(index.platform) & {"groups", "tags"}:
         raise ValueError("平台映射混入了运营目录")
+    milk_id = index.tags["奶茶店"]["id"]
+    cafe_id = index.legacy.get("cafe_drinks")
+    if cafe_id not in index.by_tag_id or index.by_tag_id[cafe_id] != "茶饮" or cafe_id == milk_id:
+        raise ValueError("奶茶店不能用 cafe_drinks 代替")
+    if save_selection(index, "奶茶店")["tagId"] != milk_id:
+        raise ValueError("奶茶店保存的不是自己的 tagId")
+    milk_hits = search(index, "奶茶店")
+    if [hit.get("tagId") for hit in milk_hits] != [milk_id]:
+        raise ValueError("奶茶店搜索落到了其他标签")
+
+
+def assert_endpoint(doc):
+    """Judge the read-only GET /api/industry-catalog shape. No socket."""
+    if not isinstance(doc, dict):
+        raise ValueError("openapi 不是对象")
+    paths = doc.get("paths")
+    if not isinstance(paths, dict) or any("contracts" in path for path in paths):
+        raise ValueError("开放了 contracts 目录")
+    path = paths.get("/api/industry-catalog")
+    if not isinstance(path, dict) or set(path) != {"get"}:
+        raise ValueError("行业目录不是单独的 GET")
+    operation = path["get"]
+    if operation.get("security") != [{"User": [], "Tenant": []}]:
+        raise ValueError("行业目录没有沿用开发身份")
+    responses = operation.get("responses") if isinstance(operation.get("responses"), dict) else {}
+    if "401" not in responses or "403" not in responses:
+        raise ValueError("行业目录缺少未授权响应")
+    schema = (((responses.get("200") or {}).get("content") or {}).get("application/json") or {}).get("schema")
+    if not isinstance(schema, dict) or schema.get("additionalProperties") is not False:
+        raise ValueError("行业目录允许额外字段")
+    if set(schema.get("required") or []) != {"catalogVersion", "catalog", "identity"}:
+        raise ValueError("行业目录响应字段不对")
+    properties = schema.get("properties") or {}
+    if set(properties) != {"catalogVersion", "catalog", "identity"}:
+        raise ValueError("行业目录响应含有平台映射或其他字段")
+    identity = properties["identity"]
+    required = set(identity.get("required") or [])
+    if not {"version", "sourceSha256", "groups", "tags", "legacy"} <= required:
+        raise ValueError("identity 结构不完整")
+    if identity.get("additionalProperties") is not False:
+        raise ValueError("identity 允许平台映射")
+
+
+def load_api_document(repo):
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "show", "%s:contracts/openapi.local.json" % API_COMMIT],
+        capture_output=True,
+        check=False,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        raise OSError("接口提交不可读")
+    try:
+        return json.loads(proc.stdout.decode("utf-8"))
+    except (UnicodeError, json.JSONDecodeError) as exc:
+        raise ValueError("openapi JSON 无法解析") from exc
 
 
 def evaluate(repo):
@@ -342,16 +402,27 @@ def evaluate(repo):
         check_readback(index)
     except ValueError as exc:
         return [("fail", "目录断言", str(exc))]
-    return [
+    rows = [
         ("pass", "目录加载", "45 组 782 标签，version=1，sourceSha256 与原文一致，平台映射未并入"),
         ("pass", "搜索定位", "组名、标签、别名和 legacy 可定位，未知行业不会落到火锅"),
         ("pass", "保存回读", "782 条只保存 groupId、tagId、catalogVersion，回读后标签和组不变"),
         ("pass", "五例定位", "火锅店、洗浴汤泉、奶茶店、电影院、博物馆可定位，不是白名单"),
+        ("pass", "奶茶店标识", "使用奶茶店自己的 tagId，legacy cafe_drinks 仍指向茶饮"),
         ("pass", "样例文案", "洗浴汤泉、电影院、博物馆的钩子和标签无火锅或餐饮标签，奶茶店无火锅文案"),
         ("info", "分类覆盖", "45/45 组，782/782 标签"),
         ("info", "可用模板数", "未实测"),
         ("info", "实测出片行业数", "0"),
+        ("info", "草案差异", DRAFT_DIFFERENCE),
     ]
+    try:
+        assert_endpoint(load_api_document(repo))
+    except OSError:
+        rows.append(("pending", "目录接口", "提交 2712a65 的 openapi 不可读，未写成通过"))
+    except ValueError as exc:
+        rows.append(("fail", "目录接口", str(exc)))
+    else:
+        rows.append(("pass", "目录接口", "GET 只返回 catalogVersion、catalog、identity，沿用开发身份，不含平台映射"))
+    return rows
 
 
 def _mini_blobs():
@@ -407,6 +478,41 @@ def selftest():
     else:
         raise ValueError("mini version drift accepted")
     assert_copy(index, "乙", ("火锅", "锅底", "餐饮"))
+    good = {
+        "paths": {
+            "/api/industry-catalog": {
+                "get": {
+                    "security": [{"User": [], "Tenant": []}],
+                    "responses": {
+                        "200": {"content": {"application/json": {"schema": {
+                            "additionalProperties": False,
+                            "required": ["catalogVersion", "catalog", "identity"],
+                            "properties": {
+                                "catalogVersion": {},
+                                "catalog": {},
+                                "identity": {
+                                    "additionalProperties": False,
+                                    "required": ["version", "sourceSha256", "groups", "tags", "legacy"],
+                                },
+                            },
+                        }}}},
+                        "401": {},
+                        "403": {},
+                    },
+                }
+            }
+        }
+    }
+    assert_endpoint(good)
+    leaked = json.loads(json.dumps(good))
+    leaked["paths"]["/api/industry-catalog"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]["properties"]["mappings"] = {}
+    try:
+        assert_endpoint(leaked)
+    except ValueError as exc:
+        if "平台映射" not in str(exc) and "额外字段" not in str(exc) and "其他字段" not in str(exc):
+            raise
+    else:
+        raise ValueError("mini endpoint leak accepted")
     try:
         assert_copy(index, "甲", ("锅底",))
     except ValueError as exc:
