@@ -23,6 +23,7 @@ function errorResponse(status, code, message) {
 export function createMockFetch() {
   const shops = new Map();
   const photos = new Map();
+  const files = new Map();
   const idem = new Map();
 
   return async function mockFetch(input, init = {}) {
@@ -47,6 +48,7 @@ export function createMockFetch() {
       return { save: (status, payload) => idem.set(mapKey, { digest, status, payload }) };
     };
 
+    if (path==="/api/industry-catalog" && method==="GET") return jsonResponse(200,catalogFixture);
     if (path === "/health") {
       return jsonResponse(200, { status: "ok", service: "explicit-mock", has_video: false, video_status: "not_available" });
     }
@@ -55,9 +57,9 @@ export function createMockFetch() {
       const replay = checkIdem("create_shop", text);
       if (replay instanceof Response) return replay;
       const body = JSON.parse(text || "{}");
-      if (!body.name?.trim() || body.category !== "hotpot") return errorResponse(422, "INVALID", "name and category=hotpot required");
+      if (!body.name?.trim() || !industries.has(body.category)) return errorResponse(422, "INVALID", "name and supported category required");
       const id = `sh_mock_${Math.random().toString(36).slice(2, 8)}`;
-      const shop = { id, name: body.name.trim(), category: "hotpot", tenant, owner: user, created_at: Date.now(), photo_count: 0, has_video: false, video_status: "not_available" };
+      const shop = { id, name: body.name.trim(), category: body.category, tagId:body.tagId, groupId:body.groupId, catalogVersion:body.catalogVersion, tenant, owner: user, created_at: Date.now(), photo_count: 0, has_video: false, video_status: "not_available" };
       shops.set(id, shop);
       photos.set(id, []);
       const payload = { ...shop, shop_token: "sht_mock_secret", token_header: "X-Shop-Token" };
@@ -65,7 +67,7 @@ export function createMockFetch() {
       return jsonResponse(201, payload);
     }
 
-    const shopMatch = path.match(/^\/api\/shops\/([^/]+)(?:\/(photos|recommend|preview))?$/);
+    const shopMatch = path.match(/^\/api\/shops\/([^/]+)(?:\/(photos(?:\/[a-f0-9]{64}\/content)?|recommend|preview))?$/);
     if (shopMatch) {
       const shop = shops.get(shopMatch[1]);
       if (!shop) return errorResponse(404, "NOT_FOUND", "shop not found");
@@ -73,6 +75,13 @@ export function createMockFetch() {
       const sub = shopMatch[2] || "";
       const list = photos.get(shop.id);
 
+      if (method==="GET" && files.has(path)) return new Response(files.get(path));
+      if (!sub && method==="PATCH") {
+        const {category} = JSON.parse(init.body);
+        if (!industries.has(category)) return errorResponse(422,"INVALID","未知行业");
+        Object.assign(shop,JSON.parse(init.body));
+        return jsonResponse(200,shop);
+      }
       if (!sub && method === "GET") {
         return jsonResponse(200, { ...shop, photo_count: list.length, trace: "tr_mock" });
       }
@@ -83,12 +92,13 @@ export function createMockFetch() {
         const form = init.body;
         const file = form.get("file");
         const slot = String(form.get("slot") || "general");
+        if (!categoriesFor(shop.category).some(c=>c.id===slot)) return errorResponse(422,"INVALID","行业槽位不匹配");
         const bytes = await file.arrayBuffer();
         const sha = sha256Bytes(bytes);
         const rawKey = `${slot}:${sha}:${file.name}`;
         const replay = checkIdem(`upload:${shop.id}`, rawKey);
         if (replay instanceof Response) return replay;
-        const existing = list.find((p) => p.sha256 === sha && p.slot === slot);
+        const existing = list.find((p) => p.sha256 === sha && p.slot === slot && p.industry===shop.category);
         if (existing) return jsonResponse(200, existing, { "X-Photo-Deduplicated": "true" });
         const photo = {
           id: `ph_mock_${Math.random().toString(36).slice(2, 8)}`,
@@ -99,6 +109,7 @@ export function createMockFetch() {
           width: 1080,
           height: 1440,
           slot,
+          industry:shop.category,
           filename: file.name,
           content_type: file.type,
           url: `/api/shops/${shop.id}/photos/${sha}/content`,
@@ -110,12 +121,13 @@ export function createMockFetch() {
           has_video: false,
           video_status: "not_available",
         };
+        files.set(photo.url,file);
         list.push(photo);
         replay?.save(201, photo);
         return jsonResponse(201, photo);
       }
       if (sub === "recommend" && method === "GET") {
-        return jsonResponse(200, buildMockRecommend(shop, list));
+        return jsonResponse(200, buildMockRecommend(shop, list.filter(p=>p.industry===shop.category),url.searchParams.has("generic")));
       }
       if (sub === "preview" && method === "GET") {
         return jsonResponse(200, {
@@ -126,7 +138,7 @@ export function createMockFetch() {
           video: null,
           video_note: "显式模拟：无视频原片（has_video=false）",
           confirmable: false,
-          original_preview: { has_video: false, video_status: "not_available", video: null, original: list[0]?.url || null, photos: list },
+          original_preview: { has_video: false, video_status: "not_available", video: null, original: null, photos: list.filter(p=>p.industry===shop.category) },
         });
       }
     }
@@ -137,19 +149,23 @@ export function createMockFetch() {
   };
 }
 
-function buildMockRecommend(shop, list) {
-  const defs = [
-    { id: "hotpot-classic", name: "沸腾锅底招牌", slots: [["pot", "锅底", true], ["dish", "招牌菜品", true], ["storefront", "店面门头", true]] },
-    { id: "hotpot-promo", name: "超值套餐种草", slots: [["pot", "锅底", true], ["dish", "套餐菜品", true], ["menu", "菜单/价格", true], ["signature", "招牌标识", false]] },
-  ];
+import { industries, categoriesFor, genericDemo, catalogFixture } from "./slots.js";
+
+function buildMockRecommend(shop, list, generic) {
+  const config = industries.get(shop.category);
+  const interval = 5000;
+  const templates = generic && genericDemo.applicable.includes(shop.category) ? [genericDemo] : config.batch;
+  const defs = templates.map(t=>({...t,
+    slots:t.slots.map(id=>[id,config.categories.find(c=>c.id===id).label,true])
+  }));
   const recommendations = defs.map((def, index) => {
     const slots = def.slots.map(([slot, label, required], i) => {
       const matched = list.filter((p) => p.slot === slot);
       return {
         slot,
         label,
-        startMs: i * 4000,
-        endMs: (i + 1) * 4000,
+        startMs: i * interval,
+        endMs: (i + 1) * interval,
         required,
         available: matched.length > 0,
         missingReason: matched.length ? "" : `缺少${label}素材（slot=${slot}）`,
@@ -168,8 +184,8 @@ function buildMockRecommend(shop, list) {
       score: Math.round((100 * slots.filter((s) => s.available).length) / slots.length),
       duration_ms: slots.at(-1).endMs,
       aspect_ratio: "9:16",
-      min_photos: 3,
-      reasons: ["品类匹配：火锅（hotpot）"],
+      min_photos: slots.length,
+      reasons: [config.name+" · 合成空景 · 模拟/测试占位"],
       covered_slots: slots.filter((s) => s.available).map((s) => s.slot),
       missing_slots: missing.map((s) => s.slot),
       missing_hints: missing.map((s) => ({ kind: "slot", slot: s.slot, message: `缺少${s.label}槽位素材：请上传 slot=${s.slot}` })),
@@ -181,13 +197,13 @@ function buildMockRecommend(shop, list) {
   return {
     trace: "tr_mock",
     shop_id: shop.id,
-    category: "hotpot",
+    category: shop.category,
     has_video: false,
     video_status: "not_available",
     video_note: "显式模拟模式（?mock=1）：无视频处理能力",
     photo_count: list.length,
     photos: list,
-    missing_hints: list.length ? recommendations[0].missing_hints : [{ kind: "no_photos", message: "缺少原片：本店尚未上传任何照片" }],
+    missing_hints: list.length ? recommendations[0]?.missing_hints || [] : [{ kind: "no_photos", message: "缺少原片：本店尚未上传任何照片" }],
     original_preview: { has_video: false, video_status: "not_available", video: null, original: list[0]?.url || null, photos: list },
     recommendations,
   };

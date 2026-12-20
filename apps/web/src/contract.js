@@ -59,7 +59,7 @@ export function toIndustry(category) {
   if (category === "hotpot" || !isNonEmptyString(category)) {
     return "火锅";
   }
-  return category.trim();
+  return category.trim() === "bathhouse" ? "洗浴中心" : category.trim();
 }
 
 export function isValidCrop(crop) {
@@ -192,7 +192,8 @@ export function parseShop(payload) {
   return {
     id: payload.id.trim(),
     name: payload.name.trim(),
-    category: isNonEmptyString(payload.category) ? payload.category.trim() : DEFAULT_SHOP_CATEGORY,
+    category: isNonEmptyString(payload.category) ? payload.category.trim() : payload.tagId || DEFAULT_SHOP_CATEGORY,
+    tagId:payload.tagId,groupId:payload.groupId,catalogVersion:payload.catalogVersion,
     tenant: isNonEmptyString(payload.tenant) ? payload.tenant.trim() : DEFAULT_TENANT,
     owner: typeof payload.owner === "string" ? payload.owner : "",
     createdAt: Number.isInteger(payload.created_at) ? payload.created_at : 0,
@@ -214,6 +215,8 @@ export function parsePhoto(payload) {
     id: isNonEmptyString(payload.id) ? payload.id.trim() : `ph_${sha256.slice(0, 12)}_${slot}`,
     shopId: typeof payload.shop_id === "string" ? payload.shop_id : "",
     assetHash: sha256,
+    industry: payload.industry,
+    referenceOnly: payload.reference_only===true || payload.authorized===false,
     sha256,
     slot,
     category: slot,
@@ -310,6 +313,8 @@ function normalizeRecommendation(raw, index, warnings, topVideo) {
     originalVersion: Number.isInteger(raw.originalVersion) && raw.originalVersion >= 1 ? raw.originalVersion : 1,
     sourceHash: typeof raw.sourceHash === "string" ? raw.sourceHash : "",
     templateId,
+    authorized:raw.authorized,
+    referenceOnly:raw.reference_only===true,
     templateVersion,
     declaredDurationMs,
     durationMs: declaredDurationMs > 0 ? declaredDurationMs : Math.max(0, ...slots.map((s) => s.endMs)),
@@ -355,7 +360,7 @@ export function parseLocalRecommendResponse(payload) {
     trace: typeof payload.trace === "string" ? payload.trace : "",
     shopId: typeof payload.shop_id === "string" ? payload.shop_id : "",
     category: typeof payload.category === "string" ? payload.category : DEFAULT_SHOP_CATEGORY,
-    categoryLabel: typeof payload.category_label === "string" ? payload.category_label : "火锅",
+    categoryLabel: typeof payload.category_label === "string" ? payload.category_label : toIndustry(payload.category),
     photoCount: Number.isInteger(payload.photo_count) ? payload.photo_count : 0,
     photos: Array.isArray(payload.photos) ? payload.photos.map(parsePhoto) : [],
     missingHints: normalizeHints(payload.missing_hints),
@@ -392,6 +397,7 @@ export function parseRecommendResponse(payload) {
   });
   return {
     source: "v1",
+    category: payload.category || payload.industry,
     trace: typeof payload.trace === "string" ? payload.trace : "",
     hasVideo: topVideo.hasVideo,
     videoStatus: topVideo.videoStatus,

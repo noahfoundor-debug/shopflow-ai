@@ -153,17 +153,24 @@ export function createApiClient(getSettings, fetchImpl) {
     getHealth({ signal } = {}) {
       return request("/health", { signal });
     },
-    createShop({ name, category = "hotpot", signal }) {
+    getCatalog() {
+      return request("/api/industry-catalog",{parse:data=>data});
+    },
+    createShop({ name, category = "hotpot", signal, identity=false }) {
       return request("/api/shops", {
         method: "POST",
-        body: { name, category },
+        body: { name, ...(identity ? industryFields(category) : {category}) },
         idempotencyKey: newIdempotencyKey("shop"),
-        parse: parseShop,
+        parse: raw=>resolveShop(parseShop(raw)),
         signal,
       });
     },
+    correctMockShop(id,category) {
+      if (!getSettings().mock) throw Error("当前后端暂未开放行业纠正接口");
+      return request("/api/shops/"+encodeURIComponent(id),{method:"PATCH",body:industryFields(category),parse:raw=>resolveShop(parseShop(raw))});
+    },
     getShop(id, { signal } = {}) {
-      return request(`/api/shops/${encodeURIComponent(id)}`, { parse: parseShop, signal });
+      return request(`/api/shops/${encodeURIComponent(id)}`, { parse: raw=>resolveShop(parseShop(raw)), signal });
     },
     uploadShopPhoto({ shopId, slot, sha256, size, file, idempotencyKey, signal }) {
       const form = new FormData();
@@ -185,7 +192,7 @@ export function createApiClient(getSettings, fetchImpl) {
         signal,
       });
     },
-    getShopRecommendations(shopId, { photos, idempotencyKey, signal } = {}) {
+    getShopRecommendations(shopId, { photos, idempotencyKey, signal, generic=false } = {}) {
       if (Array.isArray(photos)) {
         return request(`/api/shops/${encodeURIComponent(shopId)}/recommend`, {
           method: "POST",
@@ -195,8 +202,13 @@ export function createApiClient(getSettings, fetchImpl) {
           signal,
         });
       }
-      return request(`/api/shops/${encodeURIComponent(shopId)}/recommend`, {
-        parse: parseLocalRecommendResponse,
+      const demo = getSettings().mock && generic;
+      return request(`/api/shops/${encodeURIComponent(shopId)}/recommend`+(demo ? "?generic=1" : ""), {
+        parse: payload=>{
+          const rec = parseLocalRecommendResponse(payload);
+          if (demo) for (const match of rec.matches) match.demoAuthorized = true;
+          return rec;
+        },
         signal,
       });
     },
@@ -377,8 +389,17 @@ export function decision(r, passed, reason) {
   return {attempt:r.attempt,outputHash:r.outputHash,passed,reason:reason.trim() || "OK"};
 }
 
-export function batchExclusion(match,bindings=[]) {
-  const duration = new Map([["hotpot-classic@1",15000],["hotpot-signature@1",20000]]);
+import {industryError, industries, industryFields, resolveShop} from "./slots.js";
+
+export function batchExclusion(match,bindings=[],category="hotpot") {
+  const mismatch = industryError(match,category);
+  if (mismatch) return mismatch;
+  if (!industries.get(category).legacy) {
+    const missing = match.slots.filter(s=>!bindings.some(b=>b.slot===s.slot && b.assetHash));
+    if (missing.length) return "缺少必选素材："+missing.map(s=>s.label || s.slot).join("、");
+    return bindings.length===match.slots.length ? "" : "存在多余或跨行业槽位";
+  }
+  const duration = new Map(industries.get(category).batch.map(t=>[t.id+"@1",t.ms]));
   if (!duration.has(match?.templateVersion) || match.aspectRatio !== "9:16" ||
       match.durationMs !== duration.get(match.templateVersion) ||
       bindings.some(b=>b.slot==="person") || match.slots?.some(s=>s.slot==="person" && s.required))
