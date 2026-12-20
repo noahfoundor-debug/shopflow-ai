@@ -162,7 +162,10 @@
             </div>
             <div class="video-toolbar">
               <p id="playbackStatus" class="muted small">完整播放原片后，将自动向服务端申请播放凭证。</p>
-              <button id="syntheticVideoButton" type="button" class="btn btn-small btn-ghost">查看本地测试占位画面</button>
+              <div class="row-actions">
+                <button id="replayVideoButton" type="button" class="btn btn-small" hidden>重新播放</button>
+                <button id="syntheticVideoButton" type="button" class="btn btn-small btn-ghost">查看本地测试占位画面</button>
+              </div>
             </div>
             <div id="originalPhotosWrap" class="original-photos-wrap" hidden>
               <h3>原片引用的本店真实照片</h3>
@@ -173,6 +176,7 @@
               <h3>模板时间轴与槽位</h3>
               <div id="timelineBar" class="timeline-bar"></div>
               <div id="timelineLabels" class="timeline-labels"></div>
+              <div id="playedRangesBar" class="played-ranges-bar" hidden></div>
             </div>
           </div>
 

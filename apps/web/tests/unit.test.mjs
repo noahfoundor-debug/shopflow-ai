@@ -21,6 +21,15 @@ import {
   toIndustry,
   validateImageFileMeta,
 } from "../src/contract.js";
+import {
+  checkVideoPlayable,
+  evaluatePlayedCoverage,
+  isPlaybackExpired,
+  mergePlayedRanges,
+  serializePlayedRangesHeader,
+  timeRangesToMs,
+  videoIdentity,
+} from "../src/playback.js";
 import { canonicalJson, computeParamsHash, sha256Bytes, sha256Text } from "../src/sha256.js";
 import {
   buildParams,
@@ -278,7 +287,15 @@ test("服务端缺项为准：上传候选后缺项消失，可选槽位不阻�
   assert.ok(noVideoGate.reasons.some((r) => r.includes("暂无视频（has_video=false）")));
   assert.ok(!noVideoGate.reasons.some((r) => r.includes("完整播放")));
 
-  const videoMatch = { ...fullRec, hasVideo: true, videoUrl: "/media/ad1.mp4" };
+  const videoMatch = {
+    ...fullRec,
+    hasVideo: true,
+    videoUrl: "/media/ad1.mp4",
+    originalId: "ad1",
+    originalVersion: 1,
+    sourceHash: "src-hash",
+    declaredDurationMs: 15000,
+  };
   const preview = { source: "v1", item: "i", revision: 2, sessionId: "s", confirmable: true, missingSlots: [], hasVideo: true };
   const playback = { playbackEvent: "evt", revision: 2, expiresMs: Date.now() + 60000 };
   const base = { shopReady: true, template: videoMatch, bindings, photos, preview, playback };
@@ -286,6 +303,112 @@ test("服务端缺项为准：上传候选后缺项消失，可选槽位不阻�
   assert.equal(evaluateConfirmGate({ ...base, previewDirty: true }).allowed, false);
   assert.equal(evaluateConfirmGate({ ...base, playback: { ...playback, revision: 1 } }).allowed, false);
   assert.equal(evaluateConfirmGate({ ...base, preview: { ...preview, confirmable: false } }).allowed, false);
+});
+
+test("X-Played-Ranges 纯逻辑：TimeRanges 合并、首尾+中间覆盖、帧误差容忍与跳播大空洞拦截", () => {
+  assert.deepEqual(
+    mergePlayedRanges([[5000, 8000], [0, 3000], [2500, 5000], [-10, 0], [100, 100], ["bad", 9]]),
+    [[0, 8000]],
+  );
+
+  const fakeTimeRanges = {
+    length: 3,
+    start: (i) => [0, 0.8, 1.25][i],
+    end: (i) => [1.0, 1.25, 5.0][i],
+  };
+  const fromMedia = timeRangesToMs(fakeTimeRanges, 5000);
+  assert.deepEqual(fromMedia, [[0, 5000]]);
+  assert.equal(serializePlayedRangesHeader(fromMedia), "[[0,5000]]");
+  assert.equal(evaluatePlayedCoverage(timeRangesToMs({ length: 2, start: (i) => [0, 1.2][i], end: (i) => [1.0, 5.0][i] }, 5000), 5000).covered, true);
+
+  const full = evaluatePlayedCoverage([[0, 15000]], 15000);
+  assert.equal(full.covered, true);
+  assert.equal(full.ratio, 1);
+
+  assert.equal(evaluatePlayedCoverage([[300, 15000]], 15000).covered, false, "片头空洞拦截");
+  assert.equal(evaluatePlayedCoverage([[0, 14700]], 15000).covered, false, "片尾空洞拦截");
+  assert.equal(evaluatePlayedCoverage([], 15000).covered, false);
+  assert.equal(evaluatePlayedCoverage([[0, 15000]], 0).covered, false, "无 duration_ms 拦截");
+
+  const frameGaps = evaluatePlayedCoverage([[0, 5000], [5120, 10000], [10200, 15000]], 15000);
+  assert.equal(frameGaps.covered, true, "≤250ms 帧误差空洞应容忍");
+  assert.deepEqual(frameGaps.mergedRanges, [[0, 5000], [5120, 10000], [10200, 15000]]);
+
+  const seekHole = evaluatePlayedCoverage([[0, 4000], [9000, 15000]], 15000);
+  assert.equal(seekHole.covered, false, "拖拽跳过的大段空洞必须拦截");
+  assert.deepEqual(seekHole.gaps, [[4000, 9000]]);
+  assert.ok(seekHole.reason.includes("跳播空洞"));
+});
+
+test("视频有效性与边界：缺 originalId/sourceHash/duration_ms 禁确认，版本切换与凭证过期失效", () => {
+  const valid = {
+    originalId: "ad1",
+    originalVersion: 1,
+    sourceHash: "src-1",
+    templateId: "hotpot-classic",
+    templateVersion: "hotpot-classic@1",
+    declaredDurationMs: 15000,
+    durationMs: 15000,
+    hasVideo: true,
+    videoUrl: "/media/ad1.mp4",
+  };
+  assert.equal(checkVideoPlayable(valid).ok, true);
+  assert.equal(checkVideoPlayable({ ...valid, hasVideo: false }).ok, false);
+  assert.equal(checkVideoPlayable({ ...valid, sourceHash: "" }).ok, false);
+  assert.equal(checkVideoPlayable({ ...valid, originalId: "" }).ok, false);
+  assert.equal(checkVideoPlayable({ ...valid, declaredDurationMs: 0 }).ok, false);
+
+  const parsedInvalid = parseLocalRecommendResponse({
+    trace: "tr",
+    has_video: true,
+    recommendations: [be02Recommendation({
+      has_video: true,
+      video: "/media/ad1.mp4",
+      originalId: "ad1",
+      sourceHash: "",
+      duration_ms: 15000,
+    })],
+  });
+  assert.equal(parsedInvalid.matches[0].hasVideo, false);
+  assert.ok(parsedInvalid.matches[0].videoInvalidReason.includes("sourceHash"));
+
+  const parsedPhotoAsVideo = parseLocalRecommendResponse({
+    trace: "tr",
+    has_video: true,
+    recommendations: [be02Recommendation({
+      has_video: true,
+      video: `/api/shops/sh_1/photos/${POT_SHA}/content`,
+      originalId: "ad1",
+      sourceHash: "src-1",
+      duration_ms: 15000,
+    })],
+  });
+  assert.equal(parsedPhotoAsVideo.matches[0].hasVideo, false, "照片 content URL 不得作为视频");
+
+  const id1 = videoIdentity(valid);
+  assert.notEqual(id1, videoIdentity({ ...valid, originalVersion: 2 }));
+  assert.notEqual(id1, videoIdentity({ ...valid, templateVersion: "hotpot-classic@2" }));
+  assert.notEqual(id1, videoIdentity({ ...valid, sourceHash: "src-2" }));
+
+  assert.equal(isPlaybackExpired({ expiresMs: Date.now() - 1 }), true);
+  const bindings = defaultBindingsForMatch(be02Recommendation({
+    missing_slots: [],
+    slots: [
+      be02Slot("pot", "锅底", true, true, [POT_SHA]),
+      be02Slot("dish", "招牌菜品", true, true, [DISH_SHA]),
+      be02Slot("storefront", "店面门头", true, true, [STORE_SHA]),
+    ],
+  }), [parsePhoto(be02Photo()), parsePhoto(be02Photo({ sha256: DISH_SHA, slot: "dish" })), parsePhoto(be02Photo({ sha256: STORE_SHA, slot: "storefront" }))]);
+  const gate = evaluateConfirmGate({
+    shopReady: true,
+    template: valid,
+    bindings,
+    photos: [],
+    preview: { source: "v1", revision: 1, confirmable: true, missingSlots: [], hasVideo: true },
+    playback: { playbackEvent: "evt", revision: 1, expiresMs: Date.now() - 1000 },
+  });
+  assert.equal(gate.allowed, false);
+  assert.ok(gate.reasons.some((r) => r.includes("播放凭证已过期")));
 });
 
 test("API 客户端：默认真实同源携带 X-Dev-User/X-Dev-Tenant，分类上传字段与错误映射正确", async () => {
@@ -352,6 +475,47 @@ test("API 客户端：默认真实同源携带 X-Dev-User/X-Dev-Tenant，分类�
     return err.status === 501 && info.title === "服务未开放";
   });
   await assert.rejects(client.getShop("sh_1"), (err) => describeApiError(err).message.includes("shop not found"));
+
+  await assert.rejects(
+    client.recommend({ tenant: "other", store: "sh_1", photos: [POT_SHA], industry: "火锅", idempotencyKey: "bad-tenant" }),
+    (err) => err.code === "TENANT_MISMATCH",
+  );
+
+  const pbClient = createApiClient(() => ({ devUser: "employee", tenant: "local", mock: false }), async (url, init) => {
+    calls.push({ url, init });
+    return new Response(JSON.stringify({ trace: "tr", playbackEvent: "evt-1", expiresMs: 2000000000000 }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+  await pbClient.playback(
+    {
+      tenant: "local",
+      store: "sh_1",
+      item: "i",
+      revision: 1,
+      originalId: "ad1",
+      originalVersion: 1,
+      sourceHash: "src",
+      templateVersion: "hotpot-classic@1",
+      sessionId: "play1",
+    },
+    { playedRanges: [[0, 5000], [5200, 15000]] },
+  );
+  const pbCall = calls.at(-1);
+  assert.equal(pbCall.url, "/v1/playback");
+  assert.equal(pbCall.init.headers.get("X-Played-Ranges"), "[[0,5000],[5200,15000]]");
+  assert.deepEqual(JSON.parse(pbCall.init.body), {
+    tenant: "local",
+    store: "sh_1",
+    item: "i",
+    revision: 1,
+    originalId: "ad1",
+    originalVersion: 1,
+    sourceHash: "src",
+    templateVersion: "hotpot-classic@1",
+    sessionId: "play1",
+  });
 });
 
 test("显式模拟模式仅在 mock=true 时启用，默认不触发模拟", async () => {

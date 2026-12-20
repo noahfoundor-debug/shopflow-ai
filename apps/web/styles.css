@@ -754,6 +754,40 @@ input:focus, select:focus, button:focus-visible, summary:focus-visible {
   margin-top: 4px;
 }
 
+.timeline-played-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  pointer-events: none;
+}
+
+.timeline-played-segment {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: #4ade80;
+  box-shadow: 0 0 4px rgb(74 222 128 / 0.8);
+}
+
+.played-ranges-bar {
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.played-ranges-bar.is-incomplete {
+  background: var(--warning-bg);
+  border-color: #fde68a;
+  color: var(--warning);
+}
+
 .slot-list {
   display: grid;
   gap: 10px;

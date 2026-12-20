@@ -78,8 +78,16 @@ export function createApiClient(getSettings, fetchImpl) {
   }
 
   async function request(path, options = {}) {
+    const settings = getSettings();
     const headers = buildHeaders(options);
     let body = options.body;
+    if (path.startsWith("/v1/") && isPlainObject(body) && body.tenant !== undefined && settings.tenant && body.tenant !== settings.tenant) {
+      throw new ApiError("请求体 tenant 必须与 X-Dev-Tenant 一致", {
+        kind: "contract",
+        code: "TENANT_MISMATCH",
+        path,
+      });
+    }
     if (isPlainObject(body) || Array.isArray(body)) {
       headers.set("Content-Type", "application/json; charset=utf-8");
       body = JSON.stringify(body);
@@ -254,10 +262,15 @@ export function createApiClient(getSettings, fetchImpl) {
         signal,
       });
     },
-    playback(payload, { signal } = {}) {
+    playback(payload, { playedRanges, signal } = {}) {
+      const headers = {};
+      if (playedRanges) {
+        headers["X-Played-Ranges"] = JSON.stringify(playedRanges);
+      }
       return request("/v1/playback", {
         method: "POST",
         body: payload,
+        headers,
         idempotencyKey: newIdempotencyKey("playback"),
         parse: parsePlaybackResponse,
         signal,
