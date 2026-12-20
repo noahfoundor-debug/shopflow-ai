@@ -42,3 +42,13 @@ FE02 36a422207f2c66e6a785a8983ff516ed267c079c 和 QA02 bd5ae37d1b8a47f5cc3ed0f30
 | Chrome 工作台 | 失败。PID 25344、端口 50639，styles.css 200 text/css，src/app.js 404 application/json。其余模块、页面建档刷新、分类落库、增选换选和无片禁用待测。截图在 %TEMP%/shopflow-evidence-qfg1juc9 |
 
 浏览器核对当前入口及六个依赖模块、样式响应的状态与 MIME。页面上传成功后还会只读检查临时 SQLite 内同店四张照片的分类与摘要。约定招牌为 signature，菜品为 dish，门店为 storefront。UI 依赖变动时同步维护模块清单。测试不记录媒体 URL、会话或凭证。
+
+## FE02 新版集成复测（6657d4f）
+
+合入 f3b728bf2ae14c580c4db1f8f9b7c3f18b9db189（父 36a4222，仅 apps/web，三张截图均为合成测试，未见凭据）。自有测试提交 ce83aa4 后统一复核，QA02 后继 e1fa98c59fb79d7172606dc70f635299f3310c13（父 bd5ae37，仅 tests/qa02）经审查合入。后端仍为 9ee6ab0c0822d9d3badefec847629dbdf56e4847。
+
+- apps/web/tests/http_test.py 固定 git archive 139ded6 并从导出目录启动服务，不计入集成验收。node --test apps/web/tests/unit.test.mjs 通过 7 项，一期 tests/check.py 通过。QA02 使用 --base-url 显式指向自启临时服务，5/6 通过，退出 1。第 4 项使用 src 和 food@1 作为摘要及版本，未绑定当前真实推荐，不能单凭此失败认定是缺项导致的拒绝。
+- python -B tests/integration/check_all.py 返回 1。前两套真实 HTTP 保留上一节结果，包括完整播放后换版 409、确认 200 和重复 403。照片误发证、视频推荐缺失、100 字节误发证、第二段 403 均重现。
+- 两套工作台测试分别可用 python -B tests/integration/start.py --accept 和追加 --video 运行。后者配置真实生成的 hotpot-classic.mp4。Chrome 连接照片服务 PID 45356 端口 61226、视频服务 PID 47224 端口 59033，健康检查通过，主模块都 404。截图位于 %TEMP%/shopflow-evidence-c_qgqb6z 和 %TEMP%/shopflow-evidence-3hznjvyw。
+- 独立临时实例 PID 44704 端口 50543 逐项 GET，/web/index.html 200 text/html，/web/styles.css 200 text/css。/web/src/ 下 app.js、api.js、contract.js、mock.js、placeholder.js、sha256.js、slots.js、store.js 全部 404 application/json。services/api/webstatic.py 阻止 src 路径。api.js 静态导入 mock.js，真实模式也依赖该文件。不启动替代静态服务。
+- 以下页面操作均待测。默认 X-Dev-User employee、X-Dev-Tenant local，令牌留空。门店 photos 接口上传 signature、dish、storefront，按 hotpot-classic@1 补 pot、增选和换回菜品，刷新检查回读及门店 photos、recommend 请求和槽位绑定。检查 SQLite 同店五张摘要、类别及店主。无片禁确认，视频模式跳至末尾不得申请凭证，完整播放后核对 X-Played-Ranges 与浏览器 played 并确认。追加 hotpot-promo@1 后要求两张卡同时已选。当前源码只维护一个 selectedKey，多模板能力未证实，若后续采用独立清单需对照其实际 DOM 更新断言。
