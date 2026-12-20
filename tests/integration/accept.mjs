@@ -219,4 +219,3 @@ await wait('studioSubtitle.innerText.includes("hotpot-classic") && document.quer
 if(mode==='video') assert(await js('!confirmResult.hidden && '+select+'.selectedOptions[0].text.includes("extra.png")'));
 console.log('PASS independent templates, switching and removal',mode);
 ws.close();
-
