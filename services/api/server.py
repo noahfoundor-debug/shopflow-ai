@@ -34,12 +34,13 @@ if str(API_DIR) not in sys.path:
 
 import db  # noqa: E402
 import media  # noqa: E402
+import mp4  # noqa: E402
 import recommend  # noqa: E402
 import webstatic  # noqa: E402
 import workflow  # noqa: E402
 
 SERVICE_NAME = "shopflow-api"
-SERVICE_VERSION = "0.2.0-be02.2"
+SERVICE_VERSION = "0.2.0-be02.3"
 DEFAULT_DATA_DIR = str(Path(tempfile.gettempdir()) / "shopflow-ai-api-data")
 DEFAULT_MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MULTIPART_OVERHEAD = 256 * 1024
@@ -51,6 +52,11 @@ DEFAULT_SESSION_TTL_MS = 1_800_000
 ALLOWED_PREVIEW_TEMPLATE_IDS = frozenset(t["template_id"] for t in db.TEMPLATES)
 MEDIA_PATH_RE = re.compile(r"^/v1/playback/media/([A-Za-z0-9_-]{20,128})$")
 MEDIA_URL_IN_TEXT_RE = re.compile(r"/v1/playback/media/[^/?#\s]+")
+PLAYBACK_TOLERANCE_MIN_MS = 150
+PLAYBACK_TOLERANCE_MAX_MS = 500
+PLAYBACK_TOLERANCE_RATIO = 0.02
+MIN_TRANSMISSION_COVERAGE = 0.99
+MAX_PLAYED_RANGES_HEADER_LEN = 8192
 
 USER_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 TENANT_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
@@ -65,6 +71,7 @@ API_PHOTO_RE = re.compile(r"^/api/shops/([^/]+)/photos/([^/]+)$")
 API_PHOTO_CONTENT_RE = re.compile(r"^/api/shops/([^/]+)/photos/([^/]+)/content$")
 API_RECOMMEND_RE = re.compile(r"^/api/shops/([^/]+)/recommend$")
 API_PREVIEW_RE = re.compile(r"^/api/shops/([^/]+)/preview$")
+API_PREVIEW_PLACEHOLDER_RE = re.compile(r"^/api/shops/([^/]+)/preview/placeholder$")
 API_TEMPLATES_RE = re.compile(r"^/api/shops/([^/]+)/templates$")
 
 PREVIEW_REQUEST_KEYS = frozenset({
@@ -524,14 +531,15 @@ class Handler(BaseHTTPRequestHandler):
                 "GET /api/shops/{id}/photos/{sha256}/content",
                 "GET|POST /api/shops/{id}/recommend",
                 "GET /api/shops/{id}/preview",
+                "GET|HEAD /api/shops/{id}/preview/placeholder (204 no-video placeholder)",
                 "GET /api/shops/{id}/templates",
                 "GET /api/shops/{id}/confirmations",
                 "GET /api/shops/{id}/confirmations/{item}",
                 "POST /v1/upload",
                 "POST /v1/recommend",
                 "POST /v1/preview",
-                "POST /v1/playback",
-                "GET|HEAD /v1/playback/media/{token} (Range supported)",
+                "POST /v1/playback (requires X-Played-Ranges header)",
+                "GET|HEAD /v1/playback/media/{token} (Range supported; repeatable)",
                 "POST /v1/confirm",
                 "GET /web/<whitelisted path> (read-only apps/web)",
             ],
@@ -596,6 +604,11 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST":
                 return self._handle_recommend_local(match.group(1), "POST")
             raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
+        match = API_PREVIEW_PLACEHOLDER_RE.fullmatch(path)
+        if match:
+            if effective != "GET":
+                raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
+            return self._handle_preview_placeholder(match.group(1))
         match = API_PREVIEW_RE.fullmatch(path)
         if match:
             if effective != "GET":
@@ -1025,6 +1038,7 @@ class Handler(BaseHTTPRequestHandler):
             key = self._idempotency_key(required=False)
             photos = self._select_photos_for_recommend(conn, shop, requested)
             templates = db.list_templates(conn, shop["category"])
+            videos = _template_video_map(self._config(), templates)
             digest = db.digest_json({
                 "mode": "all" if requested is None else "selected",
                 "photos": [p["sha256"] for p in photos],
@@ -1045,7 +1059,8 @@ class Handler(BaseHTTPRequestHandler):
                             existing["status_code"], existing["response_body"],
                             {"Idempotent-Replay": "true"},
                         )
-                    payload = recommend.build_local_recommendation(shop, photos, templates, self.trace)
+                    payload = recommend.build_local_recommendation(
+                        shop, photos, templates, self.trace, videos=videos)
                     body_text = db.canonical_json(payload)
                     db.idem_put(conn, shop["tenant"], shop["id"], shop["owner"],
                                 "recommend_local", key, digest, 200, body_text)
@@ -1057,10 +1072,21 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:
                         pass
                     raise
-            payload = recommend.build_local_recommendation(shop, photos, templates, self.trace)
+            payload = recommend.build_local_recommendation(
+                shop, photos, templates, self.trace, videos=videos)
         finally:
             conn.close()
         self._send_json(200, payload)
+
+    def _handle_preview_placeholder(self, shop_id):
+        # Placeholder preview for shops/templates without a valid real video.
+        # No media bytes and no credentials/shop tokens are exposed; 204 tells
+        # HTMLMediaElement/probe that there is no playable original.
+        return self._send_raw(204, b"", "text/plain; charset=utf-8", {
+            "Cache-Control": "no-store",
+            "X-Has-Video": "false",
+            "X-Video-Status": "not_available",
+        })
 
     def _handle_preview(self, shop_id):
         conn = db.connect(self._config().db_path)
@@ -1251,6 +1277,8 @@ class Handler(BaseHTTPRequestHandler):
                                    "photos references an unknown asset for this store")
                 photo_rows.append(db.serialize_photo(row))
             templates = db.list_templates(conn, shop["category"])
+            cfg = self._config()
+            videos = _template_video_map(cfg, templates)
             digest = db.digest_json({
                 "tenant": tenant, "store": store,
                 "photos": sorted(requested_hashes),
@@ -1270,8 +1298,27 @@ class Handler(BaseHTTPRequestHandler):
                         existing["status_code"], existing["response_body"],
                         {"Idempotent-Replay": "true"},
                     )
+                video_urls = {}
+                now = db.now_ms()
+                expires_ms = now + cfg.media_ttl_ms
+                for template_id, info in videos.items():
+                    if not info.get("available"):
+                        continue
+                    token_value = "mt_" + secrets.token_urlsafe(32)
+                    conn.execute(
+                        "INSERT INTO template_media_tokens(token_hash, tenant, shop_id, actor,"
+                        " template_id, template_version, source_hash, expires_ms, created_at)"
+                        " VALUES(?,?,?,?,?,?,?,?,?)",
+                        (
+                            db.hash_token(token_value), shop["tenant"], shop["id"], shop["owner"],
+                            template_id, "%s@%d" % (template_id, int(info.get("version", 1))),
+                            info["sha256"], expires_ms, now,
+                        ),
+                    )
+                    video_urls[template_id] = "/v1/playback/media/" + token_value
                 payload = recommend.build_contract_recommendation(
-                    shop, photo_rows, templates, self.trace)
+                    shop, photo_rows, templates, self.trace,
+                    videos=videos, video_urls=video_urls)
                 body_text = db.canonical_json(payload)
                 db.idem_put(conn, shop["tenant"], shop["id"], shop["owner"],
                             "recommend", key, digest, 200, body_text)
@@ -1294,7 +1341,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json(max_bytes=256 * 1024)
         key = self._idempotency_key(required=True)
         fields = _validate_preview_body(body)
-        conn = db.connect(self._config().db_path)
+        cfg = self._config()
+        conn = db.connect(cfg.db_path)
         status_code = 200
         body_text = None
         replay = False
@@ -1326,14 +1374,7 @@ class Handler(BaseHTTPRequestHandler):
                 "templateVersion": fields["templateVersion"],
                 "bindings": bindings, "paramsHash": fields["paramsHash"],
             })
-            cfg = self._config()
-            video_path = _resolve_preview_video(cfg, template["template_id"])
-            video_sha = None
-            if video_path is not None:
-                try:
-                    video_sha = _sha256_file(video_path)
-                except OSError:
-                    video_path = None
+            video_info = _inspect_template_video(cfg, template["template_id"])
             conn.execute("BEGIN IMMEDIATE")
             try:
                 existing = db.idem_get(conn, tenant, store, actor, "preview", key)
@@ -1361,19 +1402,28 @@ class Handler(BaseHTTPRequestHandler):
                             "expectedRevision %d does not match current revision %d"
                             % (fields["expectedRevision"], current_rev),
                         )
-                    has_video = video_path is not None and fields["sourceHash"] == video_sha
-                    if not has_video and fields["sourceHash"] not in photo_hashes:
-                        conn.rollback()
-                        raise ApiError(
-                            422, "INVALID",
-                            "sourceHash does not match any photo of this shop or the preview video digest",
-                        )
+                    if video_info.get("available"):
+                        # A real template video exists: photo/other digest downgrade is blocked.
+                        if fields["sourceHash"] != video_info["sha256"]:
+                            conn.rollback()
+                            raise ApiError(
+                                409, "CONFLICT",
+                                "sourceHash does not match the template video digest; "
+                                "downgrading to a photo original is not allowed",
+                            )
+                        has_video = True
+                    else:
+                        # Missing/invalid/non-whitelisted template video: placeholder preview only.
+                        has_video = False
                     new_rev = current_rev + 1
                     snapshot = workflow.make_snapshot(
                         tenant, store, fields["item"], new_rev, template,
                         fields["originalId"], fields["originalVersion"], fields["sourceHash"],
                         fields["templateVersion"], bindings, fields["paramsHash"],
-                        has_video, template["template_id"] if has_video else "",
+                        has_video,
+                        template["template_id"] if has_video else "",
+                        video_info.get("duration_ms", 0) if has_video else 0,
+                        "available" if has_video else "not_available",
                     )
                     snapshot_json = db.canonical_json(snapshot)
                     snapshot_hash = workflow.hash_snapshot(snapshot)
@@ -1432,8 +1482,9 @@ class Handler(BaseHTTPRequestHandler):
                         original_url = "/v1/playback/media/" + original_token
                         preview_url = "/v1/playback/media/" + preview_token
                     else:
-                        original_url = "/api/shops/%s/photos/%s/content" % (store, fields["sourceHash"])
-                        preview_url = original_url
+                        placeholder_url = "/api/shops/%s/preview/placeholder" % store
+                        original_url = placeholder_url
+                        preview_url = placeholder_url
                     response_obj = {
                         "trace": self.trace,
                         "item": fields["item"],
@@ -1466,6 +1517,25 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json(max_bytes=256 * 1024)
         key = self._idempotency_key(required=True)
         fields = _validate_playback_body(body)
+        played_raw = self.headers.get("X-Played-Ranges")
+        try:
+            played_merged = workflow.parse_played_ranges(
+                played_raw, max_length=MAX_PLAYED_RANGES_HEADER_LEN)
+        except ValueError as err:
+            raise ApiError(422, "INVALID", str(err))
+        ended_raw = self.headers.get("X-Played-Ended")
+        ended_flag = None
+        if ended_raw is not None and ended_raw.strip() != "":
+            normalized_ended = ended_raw.strip().lower()
+            if normalized_ended in ("true", "1", "yes", "ended"):
+                ended_flag = True
+            elif normalized_ended in ("false", "0", "no"):
+                ended_flag = False
+            else:
+                raise ApiError(422, "INVALID", "X-Played-Ended must be true or false")
+        played_for_digest = [
+            [round(float(start), 3), round(float(end), 3)] for start, end in played_merged
+        ]
         conn = db.connect(self._config().db_path)
         status_code = 200
         body_text = None
@@ -1480,6 +1550,7 @@ class Handler(BaseHTTPRequestHandler):
                 "revision": fields["revision"], "originalId": fields["originalId"],
                 "originalVersion": fields["originalVersion"], "sourceHash": fields["sourceHash"],
                 "templateVersion": fields["templateVersion"], "sessionId": fields["sessionId"],
+                "playedRanges": played_for_digest, "playedEnded": ended_flag,
             })
             cfg = self._config()
             conn.execute("BEGIN IMMEDIATE")
@@ -1524,6 +1595,16 @@ class Handler(BaseHTTPRequestHandler):
                         conn.rollback()
                         raise ApiError(409, "CONFLICT", "playback request does not match preview snapshot")
                     snapshot = json.loads(latest["snapshot_json"])
+                    has_video = bool(snapshot.get("hasVideo"))
+                    if not has_video:
+                        missing = snapshot.get("missingSlots") or []
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "no playable video original for this preview; placeholder preview only",
+                            headers={"X-Video-Status": "not_available",
+                                     **({"X-Missing-Slots": ",".join(missing)} if missing else {})},
+                        )
                     if not snapshot.get("confirmable"):
                         missing = snapshot.get("missingSlots") or []
                         conn.rollback()
@@ -1532,27 +1613,96 @@ class Handler(BaseHTTPRequestHandler):
                             "preview snapshot is incomplete; missing required slots",
                             headers={"X-Missing-Slots": ",".join(missing)} if missing else None,
                         )
-                    has_video = bool(snapshot.get("hasVideo"))
-                    if has_video:
-                        video_path = _resolve_preview_video(
-                            cfg, snapshot.get("videoTemplateId") or latest["template_id"])
-                        if video_path is None:
-                            conn.rollback()
-                            raise ApiError(409, "CONFLICT", "preview video is not available")
-                        try:
-                            actual_sha = _sha256_file(video_path)
-                        except OSError:
-                            conn.rollback()
-                            raise ApiError(409, "CONFLICT", "preview video cannot be read")
-                        if actual_sha != fields["sourceHash"]:
-                            conn.rollback()
-                            raise ApiError(409, "CONFLICT", "preview video digest mismatch")
-                        if session["played_at"] is None:
-                            conn.rollback()
-                            raise ApiError(
-                                409, "CONFLICT",
-                                "original video has not been fully played; play the original URL first",
-                            )
+                    video_path = _resolve_preview_video(
+                        cfg, snapshot.get("videoTemplateId") or latest["template_id"])
+                    if video_path is None:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "preview video is not available")
+                    try:
+                        video_meta = mp4.inspect_video_file(video_path)
+                    except (OSError, mp4.Mp4Error):
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "preview video cannot be read")
+                    if (video_meta["sha256"] != fields["sourceHash"]
+                            or video_meta["sha256"] != snapshot.get("sourceHash")):
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "preview video digest mismatch")
+                    duration_ms = int(snapshot.get("videoDurationMs") or 0)
+                    if duration_ms <= 0:
+                        duration_ms = int(video_meta["duration_ms"])
+                    if int(video_meta["duration_ms"]) != duration_ms:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "preview video duration metadata changed")
+                    tolerance_ms = _playback_tolerance_ms(duration_ms)
+                    try:
+                        clipped_ranges = workflow.clip_and_validate_played_intervals(
+                            played_merged, duration_ms, tolerance_ms)
+                    except ValueError as err:
+                        conn.rollback()
+                        raise ApiError(422, "INVALID", str(err))
+                    if ended_flag is False:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "playback did not reach ended")
+                    played_cov = workflow.coverage_summary(clipped_ranges, duration_ms, tolerance_ms)
+                    if not played_cov["complete"]:
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "X-Played-Ranges does not cover head, middle and tail of the original video",
+                        )
+                    # Server-recorded actual transmission coverage takes precedence over client claims.
+                    range_rows = db.list_media_ranges(conn, session["session_hash"])
+                    if not range_rows:
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "original video was not fetched with GET; HEAD or preview URL does not count",
+                        )
+                    byte_intervals = [
+                        (int(row["start_byte"]), int(row["end_byte"]) + 1) for row in range_rows
+                    ]
+                    byte_merged = workflow.merge_intervals(byte_intervals)
+                    try:
+                        total_bytes = int(video_meta.get("size") or video_path.stat().st_size)
+                    except OSError:
+                        total_bytes = 0
+                    if total_bytes <= 0:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "preview video is empty")
+                    covered_bytes = 0
+                    for byte_start, byte_end in byte_merged:
+                        clip_s = max(0.0, min(byte_start, float(total_bytes)))
+                        clip_e = max(0.0, min(byte_end, float(total_bytes)))
+                        if clip_e > clip_s:
+                            covered_bytes += clip_e - clip_s
+                    if (byte_merged[0][0] > 0 or byte_merged[-1][1] < total_bytes
+                            or covered_bytes / float(total_bytes) < MIN_TRANSMISSION_COVERAGE):
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "server-side original transmission coverage is incomplete",
+                        )
+                    first_get = session["first_original_get_ms"]
+                    if first_get is None or int(session["original_get_count"] or 0) <= 0:
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "original video was not fetched with GET; HEAD alone is not playback",
+                        )
+                    elapsed_ms = now - int(first_get)
+                    required_elapsed = max(0.0, float(duration_ms) - float(tolerance_ms))
+                    if elapsed_ms + 1e-6 < required_elapsed:
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "playback time is too short for the original video duration",
+                        )
+                    if played_cov["covered_ms"] > elapsed_ms + tolerance_ms:
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "played ranges exceed elapsed playback time",
+                        )
                     if db.get_event_by_session(conn, session["session_hash"]) is not None:
                         conn.rollback()
                         raise ApiError(409, "CONFLICT",
@@ -1596,7 +1746,8 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_json(max_bytes=256 * 1024)
         key = self._idempotency_key(required=True)
         fields = _validate_confirm_body(body)
-        conn = db.connect(self._config().db_path)
+        cfg = self._config()
+        conn = db.connect(cfg.db_path)
         status_code = 200
         body_text = None
         replay = False
@@ -1631,9 +1782,64 @@ class Handler(BaseHTTPRequestHandler):
                 "templateVersion": fields["templateVersion"], "bindings": bindings,
                 "paramsHash": fields["paramsHash"], "playbackEvent": fields["playbackEvent"],
             })
-            cfg = self._config()
             conn.execute("BEGIN IMMEDIATE")
             try:
+                latest = db.get_latest_revision(conn, tenant, store, fields["item"])
+                if latest is None:
+                    conn.rollback()
+                    raise ApiError(409, "CONFLICT", "no preview revision exists for this item")
+                current_snapshot = json.loads(latest["snapshot_json"])
+                if not current_snapshot.get("hasVideo"):
+                    missing_list = current_snapshot.get("missingSlots") or []
+                    conn.rollback()
+                    raise ApiError(
+                        409, "CONFLICT",
+                        "no playable video original for this preview; placeholder preview only",
+                        headers={"X-Video-Status": "not_available",
+                                 **({"X-Missing-Slots": ",".join(missing_list)} if missing_list else {})},
+                    )
+                if not current_snapshot.get("confirmable") or current_snapshot.get("missingSlots"):
+                    missing_list = current_snapshot.get("missingSlots") or []
+                    conn.rollback()
+                    raise ApiError(
+                        422, "INVALID", "preview snapshot is incomplete",
+                        headers={"X-Missing-Slots": ",".join(missing_list)} if missing_list else None,
+                    )
+                if int(latest["revision"]) != fields["revision"]:
+                    conn.rollback()
+                    raise ApiError(409, "CONFLICT", "revision changed; re-preview required")
+                request_snapshot = workflow.make_snapshot(
+                    tenant, store, fields["item"], fields["revision"], template,
+                    fields["originalId"], fields["originalVersion"], fields["sourceHash"],
+                    fields["templateVersion"], bindings, fields["paramsHash"],
+                    True,
+                    current_snapshot.get("videoTemplateId", ""),
+                    current_snapshot.get("videoDurationMs", 0),
+                    current_snapshot.get("videoStatus", "available"),
+                )
+                if request_snapshot != current_snapshot:
+                    conn.rollback()
+                    raise ApiError(
+                        409, "CONFLICT",
+                        "same-version snapshot mismatch; confirmation rejected",
+                    )
+                video_path = _resolve_preview_video(
+                    cfg, current_snapshot.get("videoTemplateId") or latest["template_id"])
+                if video_path is None:
+                    conn.rollback()
+                    raise ApiError(409, "CONFLICT", "preview video is not available")
+                try:
+                    video_meta = mp4.inspect_video_file(video_path)
+                except (OSError, mp4.Mp4Error):
+                    conn.rollback()
+                    raise ApiError(409, "CONFLICT", "preview video cannot be read")
+                if (video_meta["sha256"] != fields["sourceHash"]
+                        or video_meta["sha256"] != current_snapshot.get("sourceHash")):
+                    conn.rollback()
+                    raise ApiError(409, "CONFLICT", "preview video digest mismatch")
+                if int(video_meta["duration_ms"]) != int(current_snapshot.get("videoDurationMs") or 0):
+                    conn.rollback()
+                    raise ApiError(409, "CONFLICT", "preview video duration metadata changed")
                 existing = db.idem_get(conn, tenant, store, actor, "confirm", key)
                 if existing:
                     if existing["request_hash"] != digest:
@@ -1645,8 +1851,7 @@ class Handler(BaseHTTPRequestHandler):
                     if isinstance(stored, dict) and isinstance(stored.get("confirmation"), str):
                         confirmation_row = db.get_confirmation_by_token_hash(
                             conn, db.hash_token(stored["confirmation"]))
-                    latest = db.get_latest_revision(conn, tenant, store, fields["item"])
-                    if (confirmation_row is not None and latest is not None
+                    if (confirmation_row is not None
                             and int(confirmation_row["revision"]) == int(latest["revision"])
                             and confirmation_row["snapshot_hash"] == latest["snapshot_hash"]
                             and confirmation_row["invalidated_at"] is None):
@@ -1678,10 +1883,6 @@ class Handler(BaseHTTPRequestHandler):
                     if int(event["expires_ms"]) <= now:
                         conn.rollback()
                         raise ApiError(409, "CONFLICT", "playback credential has expired")
-                    latest = db.get_latest_revision(conn, tenant, store, fields["item"])
-                    if latest is None:
-                        conn.rollback()
-                        raise ApiError(409, "CONFLICT", "no preview revision exists for this item")
                     if (event["item"] != fields["item"]
                             or int(event["revision"]) != fields["revision"]
                             or int(latest["revision"]) != fields["revision"]
@@ -1695,41 +1896,6 @@ class Handler(BaseHTTPRequestHandler):
                             409, "CONFLICT",
                             "confirmation request does not match the current revision snapshot",
                         )
-                    current_snapshot = json.loads(latest["snapshot_json"])
-                    request_snapshot = workflow.make_snapshot(
-                        tenant, store, fields["item"], fields["revision"], template,
-                        fields["originalId"], fields["originalVersion"], fields["sourceHash"],
-                        fields["templateVersion"], bindings, fields["paramsHash"],
-                        bool(current_snapshot.get("hasVideo")),
-                        current_snapshot.get("videoTemplateId", ""),
-                    )
-                    if request_snapshot != current_snapshot:
-                        conn.rollback()
-                        raise ApiError(
-                            409, "CONFLICT",
-                            "same-version snapshot mismatch; confirmation rejected",
-                        )
-                    if not current_snapshot.get("confirmable"):
-                        missing_list = current_snapshot.get("missingSlots") or []
-                        conn.rollback()
-                        raise ApiError(
-                            422, "INVALID", "preview snapshot is incomplete",
-                            headers={"X-Missing-Slots": ",".join(missing_list)} if missing_list else None,
-                        )
-                    if current_snapshot.get("hasVideo"):
-                        video_path = _resolve_preview_video(
-                            cfg, current_snapshot.get("videoTemplateId") or latest["template_id"])
-                        if video_path is None:
-                            conn.rollback()
-                            raise ApiError(409, "CONFLICT", "preview video is not available")
-                        try:
-                            actual_sha = _sha256_file(video_path)
-                        except OSError:
-                            conn.rollback()
-                            raise ApiError(409, "CONFLICT", "preview video cannot be read")
-                        if actual_sha != fields["sourceHash"]:
-                            conn.rollback()
-                            raise ApiError(409, "CONFLICT", "preview video digest mismatch")
                     cursor = conn.execute(
                         "UPDATE playback_events SET used_at=? WHERE event_hash=? AND used_at IS NULL",
                         (now, event["event_hash"]),
@@ -1778,7 +1944,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             row = db.get_media_token(conn, token_hash)
             if row is None:
-                raise ApiError(403, "DENIED", "invalid or tampered playback URL")
+                return self._serve_template_media(conn, token, cfg)
             shop = db.get_shop(conn, row["shop_id"])
             if shop is None or shop["tenant"] != row["tenant"] or row["actor"] != shop["owner"]:
                 raise ApiError(403, "DENIED", "playback URL is not valid for this store")
@@ -1807,8 +1973,6 @@ class Handler(BaseHTTPRequestHandler):
                     or latest["source_hash"] != row["source_hash"]):
                 raise ApiError(409, "CONFLICT",
                                "preview revision or template version changed; re-preview required")
-            if row["used_at"] is not None:
-                raise ApiError(403, "DENIED", "playback URL has already been used")
             video_path = _resolve_preview_video(cfg, row["template_id"])
             if video_path is None:
                 raise ApiError(409, "CONFLICT", "preview video is not available")
@@ -1836,22 +2000,28 @@ class Handler(BaseHTTPRequestHandler):
                 start, end = 0, total - 1
             payload = data[start:end + 1]
             is_get = getattr(self, "_method", "GET") == "GET"
-            if is_get:
+            # Media URLs stay repeatable during the short preview session: repeated
+            # GET Range/HEAD and seeking never consume the media token. Single-use
+            # consumption belongs to the /v1/playback credential (playbackEvent).
+            # Here we only record server-side actual GET transmission coverage and
+            # timing for the original media so /v1/playback can validate completion.
+            if is_get and row["kind"] == "original":
                 conn.execute("BEGIN IMMEDIATE")
                 try:
-                    cursor = conn.execute(
-                        "UPDATE media_tokens SET used_at=? WHERE token_hash=? AND used_at IS NULL",
-                        (now, token_hash),
+                    conn.execute(
+                        "UPDATE preview_sessions SET"
+                        " first_original_get_ms=COALESCE(first_original_get_ms, ?),"
+                        " last_original_get_ms=?,"
+                        " original_get_count=original_get_count+1,"
+                        " played_at=COALESCE(played_at, ?)"
+                        " WHERE session_hash=?",
+                        (now, now, now, row["session_hash"]),
                     )
-                    if cursor.rowcount != 1:
-                        conn.rollback()
-                        raise ApiError(403, "DENIED", "playback URL has already been used")
-                    if row["kind"] == "original":
-                        conn.execute(
-                            "UPDATE preview_sessions SET played_at=?"
-                            " WHERE session_hash=? AND played_at IS NULL",
-                            (now, row["session_hash"]),
-                        )
+                    conn.execute(
+                        "INSERT INTO media_ranges(session_hash, token_hash, start_byte, end_byte, created_at)"
+                        " VALUES(?,?,?,?,?)",
+                        (row["session_hash"], token_hash, start, end, now),
+                    )
                     conn.commit()
                 except Exception:
                     try:
@@ -1861,6 +2031,62 @@ class Handler(BaseHTTPRequestHandler):
                     raise
         finally:
             conn.close()
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store"}
+        if status == 206:
+            headers["Content-Range"] = "bytes %d-%d/%d" % (start, end, total)
+        return self._send_raw(
+            status, payload, "video/mp4", headers,
+            head_only=(getattr(self, "_method", "GET") != "GET"),
+        )
+
+    def _serve_template_media(self, conn, token, cfg):
+        """Serve a recommend-stage template video capability URL (Range/repeatable)."""
+        token_hash = db.hash_token(token)
+        template_row = db.get_template_media_token(conn, token_hash)
+        if template_row is None:
+            raise ApiError(403, "DENIED", "invalid or tampered playback URL")
+        shop = db.get_shop(conn, template_row["shop_id"])
+        if (shop is None or shop["tenant"] != template_row["tenant"]
+                or template_row["actor"] != shop["owner"]):
+            raise ApiError(403, "DENIED", "playback URL is not valid for this store")
+        if self._has_any_credential():
+            if not self._authorize_shop(shop):
+                raise ApiError(403, "DENIED", "credentials do not grant access to this store")
+        now = db.now_ms()
+        if int(template_row["expires_ms"]) <= now:
+            raise ApiError(410, "EXPIRED", "playback URL has expired")
+        try:
+            template = workflow.parse_template_version(
+                template_row["template_version"], db.list_templates(conn))
+        except ValueError:
+            raise ApiError(409, "CONFLICT", "template version changed; re-preview required")
+        if template["category"] != shop["category"]:
+            raise ApiError(409, "CONFLICT", "template version changed; re-preview required")
+        video_info = _inspect_template_video(cfg, template["template_id"])
+        if not video_info.get("available") or video_info.get("sha256") != template_row["source_hash"]:
+            raise ApiError(409, "CONFLICT", "preview video digest mismatch")
+        try:
+            data = Path(video_info["path"]).read_bytes()
+        except OSError:
+            raise ApiError(409, "CONFLICT", "preview video cannot be read")
+        if hashlib.sha256(data).hexdigest() != template_row["source_hash"]:
+            raise ApiError(409, "CONFLICT", "preview video digest mismatch")
+        total = len(data)
+        if total <= 0:
+            raise ApiError(409, "CONFLICT", "preview video is empty")
+        status = 200
+        start, end = 0, total - 1
+        range_header = self.headers.get("Range")
+        if range_header is not None:
+            parsed = _parse_range(range_header, total)
+            if parsed is None:
+                raise ApiError(
+                    416, "RANGE_NOT_SATISFIABLE", "invalid or unsatisfiable Range",
+                    headers={"Content-Range": "bytes */%d" % total, "Accept-Ranges": "bytes"},
+                )
+            start, end = parsed
+            status = 206
+        payload = data[start:end + 1]
         headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store"}
         if status == 206:
             headers["Content-Range"] = "bytes %d-%d/%d" % (start, end, total)
@@ -2007,6 +2233,48 @@ def _resolve_preview_video(cfg, template_id):
         return resolved
     except (FileNotFoundError, RuntimeError, OSError, ValueError):
         return None
+
+
+def _inspect_template_video(cfg, template_id):
+    """Inspect a whitelisted preview video: returns availability, sha256 and real duration_ms."""
+    path = _resolve_preview_video(cfg, template_id)
+    if path is None:
+        reason = "not_configured" if cfg.preview_dir is None else "not_available"
+        return {"available": False, "reason": reason, "template_id": template_id}
+    try:
+        info = mp4.inspect_video_file(path)
+    except (OSError, mp4.Mp4Error):
+        return {"available": False, "reason": "invalid_video", "template_id": template_id}
+    return {
+        "available": True,
+        "reason": "",
+        "template_id": template_id,
+        "sha256": info["sha256"],
+        "duration_ms": int(info["duration_ms"]),
+        "size": int(info["size"]),
+        "path": str(path),
+        "original_id": "video:" + template_id,
+    }
+
+
+def _template_video_map(cfg, templates):
+    result = {}
+    for template in templates:
+        info = _inspect_template_video(cfg, template["template_id"])
+        version = int(template.get("version", 1))
+        info["version"] = version
+        info["template_version"] = "%s@%d" % (template["template_id"], version)
+        info["original_id"] = "video:" + template["template_id"]
+        result[template["template_id"]] = info
+    return result
+
+
+def _playback_tolerance_ms(duration_ms):
+    return max(
+        PLAYBACK_TOLERANCE_MIN_MS,
+        min(PLAYBACK_TOLERANCE_MAX_MS,
+            int(round(float(duration_ms) * PLAYBACK_TOLERANCE_RATIO))),
+    )
 
 
 def _sha256_file(path):

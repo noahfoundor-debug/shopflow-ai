@@ -1,60 +1,39 @@
-"""Read-only static file whitelist for apps/web (BE02 phase 2).
+"""Read-only static file whitelist for apps/web (BE02).
 
-Only workbench files explicitly whitelisted here are served. Test scripts,
-hidden files, dependency/script directories and path traversal attempts are
-never served.
+Whitelist is derived from the actual workbench page modules in frontend
+commit 36a4222 (apps/web/index.html, apps/web/styles.css and the exact
+modules imported by index.html -> src/app.js -> ./api.js/contract.js/
+placeholder.js/sha256.js/slots.js/store.js). Everything else (README.md,
+package.json, tests/**, unlisted src files, assets, hidden files and
+dependency directories) is never served.
 """
 import re
 from pathlib import Path
 from urllib.parse import unquote
 
-# Exact relative paths allowed at the root of apps/web.
-# The current apps/web tree only contains README.md; the remaining names are
-# the conventional workbench entry files and are harmless if absent.
-STATIC_EXACT_WHITELIST = frozenset({
-    "README.md",
+# Exact relative paths referenced/loaded by the 36a4222 workbench page.
+STATIC_WHITELIST = frozenset({
     "index.html",
-    "app.js",
     "styles.css",
-    "style.css",
-    "favicon.ico",
-    "manifest.json",
-    "robots.txt",
-})
-
-ASSET_DIR = "assets"
-ASSET_EXTS = frozenset({
-    ".css", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".gif",
-    ".ico", ".woff", ".woff2", ".ttf",
-})
-BLOCKED_SEGMENTS = frozenset({
-    "scripts", "script", "node_modules", ".git", "tests", "test",
-    "dist", "src", "__pycache__",
+    "src/app.js",
+    "src/api.js",
+    "src/contract.js",
+    "src/placeholder.js",
+    "src/sha256.js",
+    "src/slots.js",
+    "src/store.js",
 })
 
 
 def is_whitelisted(relative_path):
-    """Return True only for an explicitly allowed relative workbench path."""
+    """Return True only for an explicitly whitelisted workbench file."""
     if not isinstance(relative_path, str) or not relative_path:
         return False
     if "\\" in relative_path or "\x00" in relative_path or relative_path.startswith("/"):
         return False
-    parts = relative_path.split("/")
-    if any(part in ("", ".", "..") for part in parts):
+    if relative_path not in STATIC_WHITELIST:
         return False
-    if any(part.startswith(".") for part in parts):
-        return False
-    lowered = [part.lower() for part in parts]
-    if any(part in BLOCKED_SEGMENTS for part in lowered):
-        return False
-    if any("test" in part for part in lowered):
-        return False
-    if len(parts) == 1:
-        return parts[0] in STATIC_EXACT_WHITELIST
-    if parts[0] == ASSET_DIR and len(parts) >= 2:
-        filename = parts[-1]
-        return Path(filename).suffix.lower() in ASSET_EXTS
-    return False
+    return True
 
 
 def _is_traversal(raw_rest):
