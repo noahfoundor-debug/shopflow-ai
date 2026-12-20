@@ -1,7 +1,8 @@
 """QA06 cross-industry acceptance. Stdlib only. No port 8765.
 
 Without --commit, live cases print 待验 and the process exits 2.
-A commit runs an isolated server from that tree and judges HTTP responses.
+Catalog load, search, and save/readback are measured from commit d0729d7
+via git show. A --commit runs an isolated server and judges HTTP responses.
 Unrun cases are never printed as 通过.
 """
 import hashlib
@@ -19,6 +20,7 @@ from pathlib import Path
 from urllib.parse import quote
 from uuid import uuid4
 
+import catalog
 import checks
 import samples
 
@@ -340,6 +342,46 @@ def case_cross(api, hotpot_shop, holder):
         if placeholder(cross_status, cross_payload):
             raise checks.Refusal("待验 预览路由未实现")
         checks.assert_cross_industry(same_status, cross_status, cross_payload, cross_raw)
+        shared_slots = ("storefront", "interior")
+        shared = [
+            {"slot": slot, "assetHash": same_hash[slot], "crop": samples.CROP}
+            for slot in shared_slots
+        ]
+        (shared_status, shared_payload, shared_raw), _ = preview(
+            api, shop, user, "shared-" + other_version, other_version, shared,
+            source_for(other_version), "video:" + other_version.split("@")[0])
+        if placeholder(shared_status, shared_payload):
+            raise checks.Refusal("待验 预览路由未实现")
+        checks.assert_shared_slot_cross(
+            same_status, shared_status, shared_payload, shared_raw, shared_slots)
+        read_status, read_back, _ = api.get("/api/shops/%s" % quote(shop["id"]), dev_headers(user))
+        if read_status != 200:
+            raise checks.Refusal("错配后店铺不可回读")
+        checks.assert_shop_unchanged(shop, read_back)
+    photo = next(iter(bath_hash.values()))
+    for alias in ("huoguo", "火锅", "hot_pot", "火锅店"):
+        status, payload, raw = api.post_json("/v1/recommend", {
+            "tenant": bath["tenant"],
+            "store": bath["id"],
+            "photos": [photo],
+            "industry": alias,
+        }, dev_headers("qa06-a"))
+        if placeholder(status, payload):
+            raise checks.Refusal("待验 推荐路由未实现")
+        checks.assert_alias_not_bypass(status, payload, raw)
+    unknown_status, unknown_payload, unknown_raw = api.post_json("/v1/recommend", {
+        "tenant": bath["tenant"],
+        "store": bath["id"],
+        "photos": [photo],
+        "industry": "博物馆",
+    }, dev_headers("qa06-a"))
+    if placeholder(unknown_status, unknown_payload):
+        raise checks.Refusal("待验 推荐路由未实现")
+    checks.assert_unknown_not_hotpot(unknown_status, unknown_payload, unknown_raw)
+    read_status, read_back, _ = api.get("/api/shops/%s" % quote(bath["id"]), dev_headers("qa06-a"))
+    if read_status != 200:
+        raise checks.Refusal("别名错配后店铺不可回读")
+    checks.assert_shop_unchanged(bath, read_back)
     hot_versions = {item.get("template_version") for item in templates_for(api, shop=hotpot_shop, user="qa06-a")}
     bath_versions = {item.get("template_version") for item in templates_for(api, shop=bath, user="qa06-a")}
     if "bathhouse-tour@1" in hot_versions or "hotpot-classic@1" in bath_versions:
@@ -520,6 +562,27 @@ def clip_from_recommend(api, shop, user, version):
     return None
 
 
+def case_catalog_api(api):
+    try:
+        blobs = catalog.load_blobs(ROOT)
+        index = catalog.parse(blobs)
+    except OSError:
+        raise checks.Refusal("待验 正式目录提交不可读")
+    except ValueError as exc:
+        raise checks.Refusal(str(exc))
+    status, payload, raw = api.get("/api/industry-catalog", dev_headers("qa06-a"))
+    if placeholder(status, payload):
+        raise checks.Refusal("待验 行业目录路由未实现")
+    if checks.looks_like_media(raw):
+        raise checks.Refusal("行业目录返回了媒体")
+    checks.assert_catalog_http(status, payload, index)
+    return "pass", "catalogVersion=1"
+
+
+def case_five(_api):
+    raise checks.Refusal("待验 未取得火锅店、洗浴汤泉、奶茶店、电影院、博物馆的成片字节")
+
+
 def case_clips(api, bath_shop):
     if bath_shop is None:
         raise checks.Refusal("待验 洗浴店不存在，两片未读取")
@@ -598,6 +661,8 @@ def live(commit):
             ("改图失效", changed),
             ("无授权及撤权拒下载", auth),
             ("两片摘要和时长", clips),
+            ("行业目录接口", lambda: case_catalog_api(api)),
+            ("五例出片", case_five),
         ):
             outcomes.append(judge(name, func))
         labels = {"pass": "通过", "fail": "失败", "pending": "待验"}
@@ -605,9 +670,10 @@ def live(commit):
         for name, kind, detail in outcomes:
             print(labels[kind], name, detail)
             seen.append(kind)
+        expected = len(checks.CASES) + 2
         if "fail" in seen:
             return 1
-        if "pending" in seen or len(outcomes) != len(checks.CASES):
+        if "pending" in seen or len(outcomes) != expected:
             return 2
         return 0
     finally:
@@ -621,6 +687,7 @@ def main(argv):
         checks.selftest()
         conflicts = checks.contract_conflicts(ROOT)
         limits = checks.limit_notes(ROOT)
+        catalog_rows = catalog.evaluate(ROOT)
     except (checks.Refusal, OSError, ValueError) as exc:
         print("失败 校验器", exc)
         return 1
@@ -628,12 +695,21 @@ def main(argv):
         print(line)
     for line in limits:
         print(line)
+    labels = {"pass": "通过", "fail": "失败", "pending": "待验", "info": "统计"}
+    kinds = []
+    for kind, name, detail in catalog_rows:
+        print(labels[kind], name, detail)
+        kinds.append(kind)
+    if "fail" in kinds:
+        return 1
+    if len(argv) == 2 and argv[0] == "--commit" and COMMIT_RE.fullmatch(argv[1]):
+        return live(argv[1].lower())
     if not argv:
         for name in checks.CASES:
             print("待验", name, "未指定后端提交")
+        print("待验", "行业目录接口", "未指定后端提交")
+        print("待验", "五例出片", "未联调，火锅店、洗浴汤泉、奶茶店、电影院、博物馆均无成片")
         return 2
-    if len(argv) == 2 and argv[0] == "--commit" and COMMIT_RE.fullmatch(argv[1]):
-        return live(argv[1].lower())
     print("用法 python -B tests/qa06/run.py [--commit <sha>]")
     return 1
 

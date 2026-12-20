@@ -2,6 +2,7 @@
 import json
 import re
 
+import catalog
 import samples
 
 CASES = (
@@ -315,6 +316,52 @@ def contract_conflicts(root):
     return findings
 
 
+def assert_shared_slot_cross(same_status, cross_status, cross_payload, cross_raw, bound_slots):
+    expect(set(bound_slots) >= {"storefront", "interior"}, "shared slots missing")
+    assert_cross_industry(same_status, cross_status, cross_payload, cross_raw)
+
+
+def assert_shop_unchanged(before, after):
+    expect(isinstance(after, dict), "shop reread")
+    for key in ("id", "name", "category"):
+        expect(after.get(key) == before.get(key), "mismatch changed " + key)
+
+
+def assert_alias_not_bypass(status, payload, raw):
+    expect(status != 200, "alias accepted on another industry")
+    expect(not looks_like_media(raw), "alias media")
+    expect(isinstance(payload, dict) and payload.get("code") in {"INVALID", "CONFLICT"}, "alias code")
+    expect(payload.get("confirmable") is not True, "alias confirmable")
+    text = json.dumps(payload, ensure_ascii=False)
+    expect("hotpot-classic@1" not in text and "hotpot-signature@1" not in text, "alias returned hotpot template")
+
+
+def assert_unknown_not_hotpot(status, payload, raw):
+    expect(not looks_like_media(raw), "unknown media")
+    expect(isinstance(payload, dict), "unknown body")
+    text = json.dumps(payload, ensure_ascii=False)
+    expect("hotpot-classic@1" not in text and "hotpot-signature@1" not in text, "unknown used hotpot template")
+    if status == 200:
+        rows = payload.get("recommendations") or payload.get("matches") or []
+        expect(not rows, "unknown returned templates")
+    else:
+        expect(payload.get("code") in {"INVALID", "CONFLICT"}, "unknown code")
+
+
+def assert_catalog_http(status, payload, index):
+    expect(status == 200 and isinstance(payload, dict), "catalog status")
+    expect(set(payload) == {"catalogVersion", "catalog", "identity"}, "catalog keys")
+    expect(payload.get("catalogVersion") == 1, "catalogVersion")
+    expect(payload.get("catalog") == index.catalog, "catalog array")
+    expect(payload.get("identity") == index.identity, "identity map")
+    raw = json.dumps(payload, ensure_ascii=False)
+    expect("contracts/" not in raw and "catalog.platform" not in raw, "contracts path leaked")
+    expect("mappings" not in payload and "platform" not in payload, "platform mapping leaked")
+    legacy = payload["identity"].get("legacy") or {}
+    expect(legacy.get("hotpot") and legacy.get("bathhouse"), "legacy ids")
+    expect(len(payload["identity"].get("groups") or {}) == len(index.groups), "catalog coverage")
+
+
 def _negative(func, *args):
     try:
         func(*args)
@@ -393,7 +440,21 @@ def selftest():
     expect(category_enum_sites(both) == [(1, ["bathhouse", "hotpot"])], "enum both")
     plain = '"category": "hotpot"'
     expect(category_enum_sites(plain) == [], "enum example")
-    print("校验器自检 样本与 7 类断言的正反例通过，未连接服务")
+    index = catalog.selftest()
+    body = {"catalogVersion": 1, "catalog": index.catalog, "identity": index.identity}
+    assert_catalog_http(200, body, index)
+    leaked = dict(body, mappings=[])
+    _negative(assert_catalog_http, 200, leaked, index)
+    assert_shared_slot_cross(200, 422, {"code": "INVALID", "retryable": False}, b"{}", ("storefront", "interior"))
+    _negative(assert_shared_slot_cross, 200, 200, {"confirmable": True}, b"", ("storefront", "interior"))
+    assert_shop_unchanged(shop, dict(shop))
+    drifted = dict(shop, category="bathhouse")
+    _negative(assert_shop_unchanged, shop, drifted)
+    assert_alias_not_bypass(422, {"code": "INVALID", "retryable": False, "message": "expected hotpot"}, b"{}")
+    _negative(assert_alias_not_bypass, 200, {"matches": [{"templateVersion": "hotpot-classic@1"}]}, b"{}")
+    assert_unknown_not_hotpot(422, {"code": "INVALID", "message": "expected hotpot"}, b"{}")
+    _negative(assert_unknown_not_hotpot, 200, {"matches": [{"templateVersion": "hotpot-classic@1"}]}, b"{}")
+    print("校验器自检 样本、目录断言与 7 类断言的正反例通过，未连接服务")
 
 
 def hashlib_hex(text):
