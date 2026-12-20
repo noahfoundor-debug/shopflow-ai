@@ -140,18 +140,36 @@ API 不领取任务。暂停时不要启动 worker，或等单次命令结束。
 
 | 路径 | 另需字段 | 200 响应（均含 trace） |
 |---|---|---|
-| /v1/batch | items 数组，每项 item、revision、confirmation | batch 和按输入顺序的 lines，每行 item、revision、lineId、attempt、state |
-| /v1/status | batch | 最新 lines，每行另有 reason |
+| /v1/batch | items 数组，每项 item、revision、confirmation | batch 和按输入顺序的 lines，每行 item、revision、lineId、attempt、state、reason=NONE |
+| /v1/status | batch | 最新 lines，每行必有实时 reason |
 | /v1/cancel | attempt | state=cancelled，只取消当前 queued 单项 |
 | /v1/retry | batch、lineId、attempt | 原 lineId、新 attempt、parent、item、revision、state=queued |
 
 BEGIN IMMEDIATE 串行化写入与领取。先鉴权，按租户、店、主体、操作、键查摘要。成功写入同体回放前复核授权、确认和媒体，返回原响应及 Idempotent-Replay: true。异体 409，失败事务不占键。status 仅存摘要，始终读最新进度。撤权后店主仍可读进度。下载一律拒绝，review、deliver、revoke 尚未实现。
 
-沿用 57990b7 四接口请求和成功结构。按补充细则扩展 403 REVOKED、409 STALE_CONFIRMATION，超出该提交错误码单值枚举。畸形 JSON 为 400，字段错误 422，越权 403 DENIED。无异常 reason 为 NONE，取消 CANCELLED，仅 failed 且 TIMEOUT、WORKER_LOST、RENDER_ERROR 可派生唯一子尝试。授权要求 authorization.status=active、revoked_at 为空、expires_ms 晚于当前时间。检查最新修订、失效标记、快照摘要、模板版本、视频与照片文件摘要和照片有效期。
+按本地冻结终稿 27fa150 返回 403 REVOKED、409 STALE_CONFIRMATION。首次建批及同键回放均返回初始 queued 和 NONE，旧库缺字段的回放也会补齐。畸形 JSON 为 400，字段错误 422，越权 403 DENIED。无异常 reason 为 NONE，取消 CANCELLED，仅 failed 且 TIMEOUT、WORKER_LOST、RENDER_ERROR 可派生唯一子尝试。授权要求 authorization.status=active、revoked_at 为空、expires_ms 晚于当前时间。检查最新修订、失效标记、快照摘要、模板版本、视频与照片文件摘要和照片有效期。
 
 ### QA03 双店夹具
 
-在根目录运行 python -B -i services/api/tests/batch_fixture.py 后输入下列 Python，末尾空行执行。上下文生成临时 SQLite、视频、随机回环端口、两店各两条已确认记录及一小时授权，退出后停服清理。B 和 A 结构相同。不要打印 auth 或 body。没有测试 HTTP 管理接口。
+根目录一键验证用 python -B services/api/tests/batch_fixture.py。自动启动临时 API、初始化两店、建批、模拟单条 TIMEOUT、领取第二条后停续租、重启服务、等待租约过期并启动一次真实 worker，再核对回放和最新状态，最后验证撤权、过期与旧确认。无需手工启动第二个服务。
+
+手工联调用 python -B services/api/tests/batch_fixture.py --interactive。启动后已暂停领取，可在提示符逐行执行下列命令。cmd 为打印出的单次 worker 命令，重启后用 f.port 查看新端口。用 Ctrl+Z 后回车退出并清理。
+
+~~~python
+shop, body, auth = A
+result = f.post("batch", body, key="qa", auth=auth).json()
+f.timeout_once()
+job = worker.claim(f.cfg)
+f.restart()
+time.sleep(1.1)
+run = subprocess.run(cmd, check=True)
+f.authorize(shop, "revoked")
+f.authorize(shop, "expired")
+f.authorize(shop, "active")
+f.stale(shop, "a")
+~~~
+
+也可在根目录运行 python -B -i -c "import sys; sys.path.insert(0, 'services/api/tests'); from batch_fixture import isolated, worker" 后输入下列 Python，末尾空行执行。上下文生成临时 SQLite、视频、随机回环端口、两店各两条已确认记录及一小时授权，退出后停服清理。B 和 A 结构相同。不要打印 auth 或 body。没有测试 HTTP 管理接口。
 
 ~~~python
 with isolated() as (f, A, B):

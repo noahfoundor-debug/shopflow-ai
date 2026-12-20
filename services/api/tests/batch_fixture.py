@@ -86,3 +86,56 @@ def isolated():
         yield fixture, fixture.prepare("A"), fixture.prepare("B")
     finally:
         BatchFixture.tearDownClass()
+
+
+def main():
+    import argparse
+    import code
+    import subprocess
+    import time
+
+    parser = argparse.ArgumentParser(description="QA03 disposable two-store HTTP fixture")
+    parser.add_argument("--interactive", action="store_true", help="keep the fixture open in Python")
+    args = parser.parse_args()
+    with isolated() as (f, A, B):
+        shop, body, auth = A
+        cmd = [sys.executable, "-B", worker.__file__, "--data-dir", f.tmpdir,
+               "--preview-dir", f.preview_dir, "--once"]
+        print("API", f.port, "SQLite", f.cfg.db_path)
+        print("Worker", subprocess.list2cmdline(cmd))
+        if args.interactive:
+            code.interact("QA03: f, A, B, worker, cmd. Exit to clean up.", local=dict(locals(), worker=worker))
+            return
+        result = f.post("batch", body, key="first", auth=auth).json()
+        query = dict(tenant=shop["tenant"], store=shop["id"], batch=result["batch"])
+
+        def reasons(data):
+            return [row["reason"] for row in data["lines"]]
+
+        f.assertEqual(reasons(result), ["NONE", "NONE"])
+        print("batch", reasons(result))
+        f.assertTrue(f.timeout_once())
+        f.assertTrue(worker.claim(f.cfg))
+        f.restart()
+        time.sleep(1.1)
+        subprocess.run(cmd, check=True, timeout=30)
+        replay = f.post("batch", body, key="first", auth=auth).json()
+        f.assertEqual(replay, result)
+        print("replay", reasons(replay))
+        latest = f.post("status", query, auth=auth).json()
+        f.assertEqual(reasons(latest), ["TIMEOUT", "RENDERER_UNAVAILABLE"])
+        print("status", reasons(latest))
+        for state in ("revoked", "expired"):
+            f.authorize(shop, state)
+            error = f.post("batch", body, 403, key="first", auth=auth).json()
+            f.assertEqual(error["code"], "REVOKED")
+            print(state, 403, error["code"])
+        f.authorize(shop)
+        f.stale(shop, "a")
+        error = f.post("batch", body, 409, key="first", auth=auth).json()
+        f.assertEqual(error["code"], "STALE_CONFIRMATION")
+        print("stale", 409, error["code"])
+
+
+if __name__ == "__main__":
+    main()
