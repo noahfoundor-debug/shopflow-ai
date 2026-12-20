@@ -54,6 +54,7 @@ class BatchFixture(unittest.TestCase):
             result = render.render(job, digest, preview)
             self.fixtures[template] = dict(size=preview.stat().st_size, sha256=result["sha256"],
                                            duration_ms=result["seconds"]*1000)
+            conn.execute("INSERT INTO reviewers VALUES(?,?)", (store, "inspector"))
             conn.execute("INSERT INTO synthetic_profiles VALUES(?,?,?,?,?,?)",
                          (store, version, json.dumps({n:n for n in slots}), json.dumps(audio),
                           result["sha256"], digest))

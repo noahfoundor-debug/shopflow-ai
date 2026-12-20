@@ -126,7 +126,7 @@ contracts/build.py 生成 openapi.local.json，包含视频状态、必需的 X-
 - 未做 EXIF/定位清除、真实商用凭证/授权链/肖像同意审核、429 限流退避、媒体加密；本地店铺 token 明文；WebP 仅结构校验；Windows 下符号链接用例跳过（代码有 `is_symlink`/`resolve().relative_to()` 防护，非 Windows 测试覆盖）。
 - 用量：本任务未调用付费 API、GPU 或模型下载；实际额度消耗未知或 0 可见（无外部计量）。
 
-## BE03 本地批次（SQLite v4）
+## Historical BE03 本地批次（SQLite v4）
 
 仓库根目录运行，先启动 API。普通店及旧店默认没有商用授权。仅隔离测试夹具模拟授权。
 
@@ -222,3 +222,57 @@ enqueue. Claims and commits recheck the current job and files. FFmpeg decodes
 the full H.264/AAC 360x640 candidate before atomic BLOB and render_results
 commit. Status stays within INT06 (queued, running, checking or failed).
 No commercial authorization, paid API, model download or GPU is involved.
+
+## BE05 B8 local review and delivery (INT06, SQLite v5)
+
+This section supersedes the historical BE03 download restriction. Run the B7
+demo above. It automatically reviews and delivers one result per store using
+synthetic fixtures, prints the ticket, manifest and revoke body, and leaves
+the real worker running until Enter. Use a new batch key with the printed body
+to exercise manual review. Never expose development identities outside loopback.
+
+* Use the printed X-Shop-Token or Bearer shop token as the submitting owner
+  (alice). The fixture assigns inspector to each shop in reviewers. Authenticate
+  separately with X-Dev-User inspector and X-Dev-Tenant local. Do not send an
+  owner token with that identity. No role is accepted in request bodies.
+* GET /api/shops/{store}/attempts/{attempt}/result returns attempt, outputHash,
+  autoReview, humanReview, previewUrl, deliveryId, canDownload and issues.
+  Fetch the relative previewUrl with reviewer headers on the same origin
+  within 60 seconds. The decision closes preview access. This full MP4 can be
+  fetched as a Blob by a browser client. The URL alone grants no access.
+* All four POST operations need tenant, store and an Idempotency-Key. For
+  /v1/review send attempt, outputHash, passed (boolean), reason (OK or BLUR)
+  as inspector. Server checks must pass first. A rejection blocks delivery.
+  As owner POST /v1/deliver with attempt for a five-minute ticket. A fresh key
+  renews the ticket while retaining deliveryId. POST /v1/download with ticket
+  for MP4 or use Accept application/json and a distinct key for the manifest
+  (deliveryId, attempt, outputHash).
+* As owner POST /v1/revoke with the printed input assetHash to invalidate
+  derived media in that store. Replays check current access and file hashes.
+  The revoke call itself can be replayed. Repeat the demo for fresh assets.
+  Synthetic grants expire after one hour. No external usage meter is available.
+
+### Offline upgrade and verification
+
+Stop all old workers, wait for exits, stop the old API and back up the entire
+data directory including SQLite sidecars and media. Start the new API first,
+wait for LISTENING, then start only matching v5 workers. Keep pinned paths
+unchanged. Do not run an old worker against an upgraded database. Old binaries
+lack the version guard and can claim a new job without its render checks.
+Old queued jobs without pins fail closed. Historical statuses remain readable.
+No reviewer, submission identity, grant or render digest is inferred for old data.
+
+Run python -B services/api/tests/upgrade_check.py with FFmpeg on PATH in a
+checkout containing fcba205 and 9a3d6d7. The script exports only historical
+code into temporary directories, creates six synthetic photos and one HTTP
+confirmation per version, stops each server and upgrades a private copy.
+It checks v3 and v4 to v5 twice, photo metadata and bytes, confirmation
+equality, pending_jobs index, render_results columns, foreign keys and integrity.
+The v4 worker exits after one claim and its RENDERER_UNAVAILABLE status survives.
+
+Schema creation runs at API startup. A running old API does not add tables
+when worker source changes. A new unguarded claim against v4 reproduces
+sqlite3.OperationalError (no such table revoked_assets). The original
+interrupted mixed-version run retained only the child exit error, so its
+exact missing table is unconfirmed. The new CLI exits with code 2 before
+claiming when PRAGMA user_version differs. Restart the matching API first.

@@ -1,5 +1,6 @@
 """Local B7 worker. A renderer writes only to its private staging path."""
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import subprocess
@@ -145,6 +146,10 @@ def main():
                           db_path=args.data_dir / "shopflow.sqlite3", lease_ms=args.lease_ms)
     if not cfg.db_path.is_file():
         parser.error("start the API first")
+    with closing(db.connect(cfg.db_path)) as conn:
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version != db.SCHEMA_VERSION:
+            parser.error(f"schema {version}, expected {db.SCHEMA_VERSION}; stop old workers and restart API first")
     while True:
         worked = run_once(cfg)
         if args.once:

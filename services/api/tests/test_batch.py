@@ -126,7 +126,7 @@ class BatchTests(BatchFixture):
         self.authorize(self.shop, "revoked")
         self.assertEqual(self.post("batch", body, 403, "same").json()["code"], "REVOKED")
         self.post("cancel", cancel, 403)
-        self.post("download", query, 403)
+        self.post("download", dict(scope, ticket="invalid"), 403)
         self.assertEqual(status()[0]["reason"], "CANCELLED")
         self.authorize(self.shop)
         query["batch"] = self.post("batch", dict(scope, items=[b])).json()["batch"]

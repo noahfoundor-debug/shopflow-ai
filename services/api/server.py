@@ -33,6 +33,7 @@ if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
 import batch_queue
+import delivery
 import db  # noqa: E402
 import media  # noqa: E402
 import mp4  # noqa: E402
@@ -468,6 +469,19 @@ class Handler(BaseHTTPRequestHandler):
                 if method not in ("GET", "HEAD"):
                     raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
                 return self._handle_root()
+            result = re.fullmatch(r"/api/shops/([^/]+)/attempts/([^/]+)/(?:result|preview/([^/]+))", path)
+            if result:
+                self._contract = True
+                if method != "GET":
+                    raise ApiError(405, "METHOD_NOT_ALLOWED")
+                self._reject_missing_credentials()
+                try:
+                    value = delivery.get(self, *result.groups())
+                except batch_queue.Rejected as err:
+                    raise ApiError(err.status, err.reason)
+                if isinstance(value, bytes):
+                    return self._send_raw(200, value, "video/mp4", {"Cache-Control": "no-store"})
+                return self._send_json(200, value)
             if path.startswith("/api/"):
                 return self._route_api(method, path)
             if path.startswith("/v1/"):
@@ -972,6 +986,9 @@ class Handler(BaseHTTPRequestHandler):
             row = db.get_photo_by_sha(conn, shop_id, sha256)
             if row is None:
                 raise ApiError(404, "NOT_FOUND", "photo not found")
+            if conn.execute("SELECT 1 FROM revoked_assets WHERE shop_id=? AND asset_hash=?",
+                            (shop_id, sha256)).fetchone():
+                raise ApiError(403, "REVOKED")
             photo = dict(row)
         finally:
             conn.close()
@@ -1188,9 +1205,20 @@ class Handler(BaseHTTPRequestHandler):
                         "UNSUPPORTED_RENDER_INPUT: require authorized portrait classic@1 (15s) or signature@1 (20s), no person"})
                 raise ApiError(err.status, err.reason)
             return self._send_raw_json(200, result, {"Idempotent-Replay": "true"} if replay else None)
-        if path == "/v1/download":
+        if path in {"/v1/download", "/v1/revoke", "/v1/deliver", "/v1/review"}:
+            if method != "POST":
+                raise ApiError(405, "METHOD_NOT_ALLOWED")
             self._reject_missing_credentials()
-            raise ApiError(403, "DENIED")
+            try:
+                value, replay = delivery.post(self, path[4:], self._read_json(),
+                                              self._idempotency_key(required=True))
+            except batch_queue.Rejected as err:
+                raise ApiError(err.status, err.reason)
+            headers = {"Cache-Control": "no-store"}
+            if replay:
+                headers["Idempotent-Replay"] = "true"
+            return self._send_raw(200, value, "video/mp4" if isinstance(value, bytes)
+                                  else "application/json; charset=utf-8", headers)
         if path in UNIMPLEMENTED_V1:
             raise ApiError(501, "NOT_IMPLEMENTED",
                            "endpoint %s is outside BE02 phase 2 scope and not implemented" % path)
@@ -1993,6 +2021,10 @@ class Handler(BaseHTTPRequestHandler):
                     or latest["source_hash"] != row["source_hash"]):
                 raise ApiError(409, "CONFLICT",
                                "preview revision or template version changed; re-preview required")
+            for binding in json.loads(latest["snapshot_json"])["bindings"]:
+                if conn.execute("SELECT 1 FROM revoked_assets WHERE shop_id=? AND asset_hash=?",
+                                (row["shop_id"], binding["assetHash"])).fetchone():
+                    raise ApiError(403, "REVOKED")
             video_path = _resolve_preview_video(cfg, row["template_id"])
             if video_path is None:
                 raise ApiError(409, "CONFLICT", "preview video is not available")
