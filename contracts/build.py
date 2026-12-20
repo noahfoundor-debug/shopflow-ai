@@ -197,28 +197,40 @@ lp["/v1/playback/media/{token}"] = {
         responses={str(k):dict(description=v) for k,v in [(200,"MP4"),(206,"Partial MP4"),(403,"Denied"),(416,"Unsatisfiable")]})
     for method in ("get","head")}
 # Local batch fixtures share the baseline request shapes.
+schemes["ShopToken"] = {"type":"apiKey", "in":"header", "name":"X-Shop-Token"}
 batch_ops = {
     "batch": "Submit distinct confirmed items from one store at current revisions. Preserve input order.",
-    "status": "Read current attempts by batch after refresh or restart. Use a fresh key per read. "
-              "The reason is nonempty. No fixture grants review or download access.",
+    "status": "Always read latest attempts even for the same key and body after refresh or restart. "
+              "Do not cache responses. Store access permits redacted progress after revocation, never download.",
     "cancel": "Cancel only a current queued attempt. Read status again after mutation.",
-    "retry": "Retry only a current failed attempt. Keep lineId, link parent to the old attempt "
-             "and allocate a new queued attempt. Recheck revision and grants.",
+    "retry": "Only current failed TIMEOUT, WORKER_LOST or RENDER_ERROR may spawn one queued child. "
+             "Keep lineId and set parent to the old attempt. Replay the same child for the same key. "
+             "A second derivation with another key conflicts (409). Refresh status after mutation.",
 }
 for name, description in batch_ops.items():
     endpoint = lp["/v1/"+name]["post"]
-    endpoint["security"] = dev + [{"session":[]}]
-    endpoint["description"] = (description + " Require matching tenant and store ownership. "
-        "Replay identical keyed writes without duplicating work. Changed body under the same key "
-        "conflicts (409). Never bypass revocation. After an ambiguous failure repeat the original "
-        "key and body, then read status with a new key.")
+    endpoint["security"] = dev + [{"ShopToken":[]}, {"session":[]}]
+    endpoint["description"] = (description + " Authenticate before key lookup using development headers "
+        "or shop token (X-Shop-Token or Bearer). Scope keys by tenant, store, principal and operation. "
+        "Changed body conflicts (409). Recheck access, grants and versions before replaying committed "
+        "writes, including after restart. Async failure never recreates a batch. Uncommitted validation "
+        "failures, rollbacks and transient 5xx are uncached. Repeat original key and body after transport "
+        "failure. Only explicit fixtures simulate grants. B7 review and B8 download remain separate.")
     for code, reason in (("400","INVALID"), ("404","NOT_FOUND")):
         endpoint["responses"][code] = dict(description=reason, content=content(
             dict(trace="tr", code=reason, retryable=False)))
     for code, response in endpoint["responses"].items():
         if code != "200":
             error = response["content"]["application/json"]
-            error["schema"]["properties"]["code"]["enum"] = [error["example"]["code"]]
+            codes = [error["example"]["code"]]
+            if name != "status" and code in ("403", "409"):
+                codes.append({"403":"REVOKED", "409":"STALE_CONFIRMATION"}[code])
+                response["description"] += (" or REVOKED (revoked or expired grant)" if code == "403"
+                    else " or STALE_CONFIRMATION (old revision, changed snapshot or template)")
+                error["examples"] = {c:dict(value=dict(error["example"], code=c)) for c in codes}
+                del error["example"]
+            error["schema"]["properties"]["code"]["enum"] = codes
+            error["schema"]["properties"]["retryable"]["enum"] = [code in ("429","503")]
 
 def batch_example(name, request=False):
     post = lp["/v1/"+name]["post"]
@@ -228,6 +240,19 @@ def batch_example(name, request=False):
 batch_example("batch", True)["items"].append(dict(item="j", revision=2, confirmation="d"))
 second = dict(item="j", revision=2, lineId="l2", attempt="a2", state="queued")
 batch_example("batch")["lines"].append(second)
-batch_example("status")["lines"].append(dict(second, reason="QUEUED"))
+batch_example("status")["lines"].append(dict(second, reason="NONE"))
+for name in ("batch", "status"):
+    media = lp["/v1/"+name]["post"]["responses"]["200"]["content"]["application/json"]
+    fields = media["schema"]["properties"]["lines"]["items"]
+    if name == "batch":
+        fields["required"].append("reason")
+        for entry in media["example"]["lines"]:
+            entry["reason"] = "NONE"
+    fields["properties"]["reason"] = dict(type="string", minLength=1,
+        description="Nonempty machine code. NONE for normal progress, CANCELLED for cancellation. "
+                    "Only failed TIMEOUT, WORKER_LOST and RENDER_ERROR permit retry.")
 batch_example("cancel", True)["attempt"] = "a2"
+for name, state in (("cancel","cancelled"), ("retry","queued")):
+    result = lp["/v1/"+name]["post"]["responses"]["200"]["content"]["application/json"]
+    result["schema"]["properties"]["state"]["enum"] = [state]
 (root/"openapi.local.json").write_bytes((json.dumps(local, ensure_ascii=False, indent=2)+"\n").encode())

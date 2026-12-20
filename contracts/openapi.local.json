@@ -24,6 +24,11 @@
         "type": "apiKey",
         "in": "header",
         "name": "X-Dev-Tenant"
+      },
+      "ShopToken": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Shop-Token"
       }
     }
   },
@@ -2512,7 +2517,8 @@
                           "revision",
                           "lineId",
                           "attempt",
-                          "state"
+                          "state",
+                          "reason"
                         ],
                         "additionalProperties": false,
                         "properties": {
@@ -2543,6 +2549,11 @@
                               "blocked",
                               "delivered"
                             ]
+                          },
+                          "reason": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Nonempty machine code. NONE for normal progress, CANCELLED for cancellation. Only failed TIMEOUT, WORKER_LOST and RENDER_ERROR permit retry."
                           }
                         }
                       }
@@ -2558,14 +2569,16 @@
                       "revision": 1,
                       "lineId": "l",
                       "attempt": "a",
-                      "state": "queued"
+                      "state": "queued",
+                      "reason": "NONE"
                     },
                     {
                       "item": "j",
                       "revision": 2,
                       "lineId": "l2",
                       "attempt": "a2",
-                      "state": "queued"
+                      "state": "queued",
+                      "reason": "NONE"
                     }
                   ]
                 }
@@ -2597,7 +2610,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -2610,7 +2626,7 @@
             }
           },
           "403": {
-            "description": "DENIED",
+            "description": "DENIED or REVOKED (revoked or expired grant)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2630,24 +2646,39 @@
                       "type": "string",
                       "minLength": 1,
                       "enum": [
-                        "DENIED"
+                        "DENIED",
+                        "REVOKED"
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "DENIED",
-                  "retryable": false
+                "examples": {
+                  "DENIED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "DENIED",
+                      "retryable": false
+                    }
+                  },
+                  "REVOKED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "REVOKED",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "CONFLICT",
+            "description": "CONFLICT or STALE_CONFIRMATION (old revision, changed snapshot or template)",
             "content": {
               "application/json": {
                 "schema": {
@@ -2667,18 +2698,33 @@
                       "type": "string",
                       "minLength": 1,
                       "enum": [
-                        "CONFLICT"
+                        "CONFLICT",
+                        "STALE_CONFIRMATION"
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "CONFLICT",
-                  "retryable": false
+                "examples": {
+                  "CONFLICT": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "CONFLICT",
+                      "retryable": false
+                    }
+                  },
+                  "STALE_CONFIRMATION": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "STALE_CONFIRMATION",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
@@ -2708,7 +2754,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -2745,7 +2794,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -2782,7 +2834,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -2819,7 +2874,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -2856,7 +2914,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -2944,10 +3005,13 @@
             "Tenant": []
           },
           {
+            "ShopToken": []
+          },
+          {
             "session": []
           }
         ],
-        "description": "Submit distinct confirmed items from one store at current revisions. Preserve input order. Require matching tenant and store ownership. Replay identical keyed writes without duplicating work. Changed body under the same key conflicts (409). Never bypass revocation. After an ambiguous failure repeat the original key and body, then read status with a new key."
+        "description": "Submit distinct confirmed items from one store at current revisions. Preserve input order. Authenticate before key lookup using development headers or shop token (X-Shop-Token or Bearer). Scope keys by tenant, store, principal and operation. Changed body conflicts (409). Recheck access, grants and versions before replaying committed writes, including after restart. Async failure never recreates a batch. Uncommitted validation failures, rollbacks and transient 5xx are uncached. Repeat original key and body after transport failure. Only explicit fixtures simulate grants. B7 review and B8 download remain separate."
       }
     },
     "/v1/status": {
@@ -3027,7 +3091,8 @@
                           },
                           "reason": {
                             "type": "string",
-                            "minLength": 1
+                            "minLength": 1,
+                            "description": "Nonempty machine code. NONE for normal progress, CANCELLED for cancellation. Only failed TIMEOUT, WORKER_LOST and RENDER_ERROR permit retry."
                           }
                         }
                       }
@@ -3051,7 +3116,7 @@
                       "lineId": "l2",
                       "attempt": "a2",
                       "state": "queued",
-                      "reason": "QUEUED"
+                      "reason": "NONE"
                     }
                   ]
                 }
@@ -3083,7 +3148,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3120,7 +3188,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3157,7 +3228,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3194,7 +3268,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3231,7 +3308,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -3268,7 +3348,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -3305,7 +3388,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3342,7 +3428,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3396,10 +3485,13 @@
             "Tenant": []
           },
           {
+            "ShopToken": []
+          },
+          {
             "session": []
           }
         ],
-        "description": "Read current attempts by batch after refresh or restart. Use a fresh key per read. The reason is nonempty. No fixture grants review or download access. Require matching tenant and store ownership. Replay identical keyed writes without duplicating work. Changed body under the same key conflicts (409). Never bypass revocation. After an ambiguous failure repeat the original key and body, then read status with a new key."
+        "description": "Always read latest attempts even for the same key and body after refresh or restart. Do not cache responses. Store access permits redacted progress after revocation, never download. Authenticate before key lookup using development headers or shop token (X-Shop-Token or Bearer). Scope keys by tenant, store, principal and operation. Changed body conflicts (409). Recheck access, grants and versions before replaying committed writes, including after restart. Async failure never recreates a batch. Uncommitted validation failures, rollbacks and transient 5xx are uncached. Repeat original key and body after transport failure. Only explicit fixtures simulate grants. B7 review and B8 download remain separate."
       }
     },
     "/v1/retry": {
@@ -3458,13 +3550,7 @@
                     "state": {
                       "type": "string",
                       "enum": [
-                        "queued",
-                        "running",
-                        "checking",
-                        "failed",
-                        "cancelled",
-                        "blocked",
-                        "delivered"
+                        "queued"
                       ]
                     },
                     "parent": {
@@ -3510,7 +3596,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3523,7 +3612,7 @@
             }
           },
           "403": {
-            "description": "DENIED",
+            "description": "DENIED or REVOKED (revoked or expired grant)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3543,24 +3632,39 @@
                       "type": "string",
                       "minLength": 1,
                       "enum": [
-                        "DENIED"
+                        "DENIED",
+                        "REVOKED"
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "DENIED",
-                  "retryable": false
+                "examples": {
+                  "DENIED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "DENIED",
+                      "retryable": false
+                    }
+                  },
+                  "REVOKED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "REVOKED",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "CONFLICT",
+            "description": "CONFLICT or STALE_CONFIRMATION (old revision, changed snapshot or template)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3580,18 +3684,33 @@
                       "type": "string",
                       "minLength": 1,
                       "enum": [
-                        "CONFLICT"
+                        "CONFLICT",
+                        "STALE_CONFIRMATION"
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "CONFLICT",
-                  "retryable": false
+                "examples": {
+                  "CONFLICT": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "CONFLICT",
+                      "retryable": false
+                    }
+                  },
+                  "STALE_CONFIRMATION": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "STALE_CONFIRMATION",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
@@ -3621,7 +3740,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3658,7 +3780,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -3695,7 +3820,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -3732,7 +3860,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3769,7 +3900,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3835,10 +3969,13 @@
             "Tenant": []
           },
           {
+            "ShopToken": []
+          },
+          {
             "session": []
           }
         ],
-        "description": "Retry only a current failed attempt. Keep lineId, link parent to the old attempt and allocate a new queued attempt. Recheck revision and grants. Require matching tenant and store ownership. Replay identical keyed writes without duplicating work. Changed body under the same key conflicts (409). Never bypass revocation. After an ambiguous failure repeat the original key and body, then read status with a new key."
+        "description": "Only current failed TIMEOUT, WORKER_LOST or RENDER_ERROR may spawn one queued child. Keep lineId and set parent to the old attempt. Replay the same child for the same key. A second derivation with another key conflicts (409). Refresh status after mutation. Authenticate before key lookup using development headers or shop token (X-Shop-Token or Bearer). Scope keys by tenant, store, principal and operation. Changed body conflicts (409). Recheck access, grants and versions before replaying committed writes, including after restart. Async failure never recreates a batch. Uncommitted validation failures, rollbacks and transient 5xx are uncached. Repeat original key and body after transport failure. Only explicit fixtures simulate grants. B7 review and B8 download remain separate."
       }
     },
     "/v1/cancel": {
@@ -3876,13 +4013,7 @@
                     "state": {
                       "type": "string",
                       "enum": [
-                        "queued",
-                        "running",
-                        "checking",
-                        "failed",
-                        "cancelled",
-                        "blocked",
-                        "delivered"
+                        "cancelled"
                       ]
                     }
                   }
@@ -3919,7 +4050,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -3932,7 +4066,7 @@
             }
           },
           "403": {
-            "description": "DENIED",
+            "description": "DENIED or REVOKED (revoked or expired grant)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3952,24 +4086,39 @@
                       "type": "string",
                       "minLength": 1,
                       "enum": [
-                        "DENIED"
+                        "DENIED",
+                        "REVOKED"
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "DENIED",
-                  "retryable": false
+                "examples": {
+                  "DENIED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "DENIED",
+                      "retryable": false
+                    }
+                  },
+                  "REVOKED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "REVOKED",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "CONFLICT",
+            "description": "CONFLICT or STALE_CONFIRMATION (old revision, changed snapshot or template)",
             "content": {
               "application/json": {
                 "schema": {
@@ -3989,18 +4138,33 @@
                       "type": "string",
                       "minLength": 1,
                       "enum": [
-                        "CONFLICT"
+                        "CONFLICT",
+                        "STALE_CONFIRMATION"
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "CONFLICT",
-                  "retryable": false
+                "examples": {
+                  "CONFLICT": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "CONFLICT",
+                      "retryable": false
+                    }
+                  },
+                  "STALE_CONFIRMATION": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "STALE_CONFIRMATION",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
@@ -4030,7 +4194,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -4067,7 +4234,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -4104,7 +4274,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -4141,7 +4314,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -4178,7 +4354,10 @@
                       ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -4232,10 +4411,13 @@
             "Tenant": []
           },
           {
+            "ShopToken": []
+          },
+          {
             "session": []
           }
         ],
-        "description": "Cancel only a current queued attempt. Read status again after mutation. Require matching tenant and store ownership. Replay identical keyed writes without duplicating work. Changed body under the same key conflicts (409). Never bypass revocation. After an ambiguous failure repeat the original key and body, then read status with a new key."
+        "description": "Cancel only a current queued attempt. Read status again after mutation. Authenticate before key lookup using development headers or shop token (X-Shop-Token or Bearer). Scope keys by tenant, store, principal and operation. Changed body conflicts (409). Recheck access, grants and versions before replaying committed writes, including after restart. Async failure never recreates a batch. Uncommitted validation failures, rollbacks and transient 5xx are uncached. Repeat original key and body after transport failure. Only explicit fixtures simulate grants. B7 review and B8 download remain separate."
       }
     },
     "/v1/review": {

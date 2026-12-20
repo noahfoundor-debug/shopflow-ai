@@ -13,3 +13,4 @@ BE02,msg_9e1809d8accb,,已派单
 QA02,msg_40374ac55255,,已派单
 INT02,ctx_948726e679fb,,离线工具已实现待联调
 INT03,ctx_14bb6459290b,,用户确认无可复用旧版。独立开发。集成复测见 docs/phase2/handoff.md
+INT04,ctx_8c35cf556a8e,msg_3c306d253415,总工冻结批次规则。契约组维护生成与离线测试。联调待验见 docs/phase2/batch.md

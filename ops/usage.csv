@@ -8,3 +8,4 @@ domain,tenant,store,stage,charge,attempt,unit,qty,measurement,cny,billing,source
 开发,internal,team,phase2,AI,msg_9e1809d8accb,AI额度,,未知,,未知,BE02无账单
 开发,internal,team,phase2,AI,msg_40374ac55255,AI额度,,未知,,未知,QA02无账单
 开发,internal,team,phase2,AI,ctx_948726e679fb,AI额度,,未知,,未知,INT02无账单
+开发,internal,team,phase2,AI,ctx_8c35cf556a8e,AI额度,,未知,,未知,INT04无账单

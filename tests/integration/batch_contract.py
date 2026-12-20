@@ -1,5 +1,6 @@
 """Offline example and regeneration checks. No server or media required."""
 import json
+import re
 from pathlib import Path
 from shutil import copyfile
 import subprocess
@@ -31,6 +32,7 @@ for name in ("batch", "status", "cancel", "retry"):
     path = "/v1/" + name
     op = paths[path]["post"]
     assert {"User": [], "Tenant": []} in op["security"]
+    assert {"ShopToken": []} in op["security"] and {"session": []} in op["security"]
     assert op["parameters"][0]["name"] == "Idempotency-Key"
     assert op["parameters"][0]["required"]
     req = op["requestBody"]["content"]["application/json"]
@@ -40,14 +42,22 @@ for name in ("batch", "status", "cancel", "retry"):
     reject(dict(req["example"], extra=True), req["schema"])
     for code, response in op["responses"].items():
         media = response["content"]["application/json"]
-        validate(media["example"], media["schema"])
-        if code != "200":
-            reject(dict(media["example"], code="UNKNOWN"), media["schema"])
+        samples = [media["example"]] if "example" in media else [
+            e["value"] for e in media["examples"].values()]
+        for value in samples:
+            validate(value, media["schema"])
+            if code != "200":
+                reject(dict(value, code="UNKNOWN"), media["schema"])
+                reject(dict(value, retryable=not value["retryable"]), media["schema"])
+        if name != "status" and code in ("403", "409"):
+            assert {v["code"] for v in samples} == {
+                "403":{"DENIED","REVOKED"}, "409":{"CONFLICT","STALE_CONFIRMATION"}}[code]
     ok = op["responses"]["200"]["content"]["application/json"]
     examples[name] = req["example"], ok["example"]
     if name == "batch":
         reject(dict(req["example"], items=[]), req["schema"])
         reject(dict(req["example"], items=[{"item":"i","revision":1}]), req["schema"])
+        assert all(x["reason"] == "NONE" for x in ok["example"]["lines"])
     if name == "status":
         line = ok["schema"]["properties"]["lines"]["items"]
         sample = ok["example"]["lines"][0]
@@ -71,7 +81,11 @@ for sent, created, current in zip(request["items"], batch["lines"], status["line
 failed, queued = status["lines"][:2]
 retry, child = examples["retry"]
 assert failed["state"] == "failed" and queued["state"] == "queued"
+assert failed["reason"] == "TIMEOUT" and queued["reason"] == "NONE"
 assert retry["attempt"] == failed["attempt"] == child["parent"] != child["attempt"]
 assert retry["lineId"] == failed["lineId"] == child["lineId"]
 assert examples["cancel"][0]["attempt"] == queued["attempt"]
+doc = (root.parent / "docs/phase2/batch.md").read_text(encoding="utf8")
+assert [json.loads(block) for block in re.findall(r"```json\n(.*?)\n```", doc, re.S)] == [
+    body for pair in examples.values() for body in pair]
 print("PASS regeneration, four POST contracts, negative schemas and fixture lineage")
