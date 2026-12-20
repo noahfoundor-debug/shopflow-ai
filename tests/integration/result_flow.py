@@ -331,11 +331,11 @@ def isolated_delivery():
         RenderQueue.tearDownClass()
 
 
-def full_run(f,tmp):
+def full_run(f,tmp,demo=False):
     import time
     with subprocess.Popen(["node",str(Path(__file__).with_name("accept.mjs")),
             f"http://127.0.0.1:{f.client.port}/web/index.html",str(tmp),str(f.evidence),
-            "portrait","full"]) as node:
+            "portrait","full","demo" if demo else "accept"]) as node:
         try:
             for signal, action, ack in [("uploaded",grant,"authorized"),("submitted.json",consume,"rendered")]:
                 deadline = time.monotonic()+150
@@ -348,6 +348,8 @@ def full_run(f,tmp):
         finally:
             if node.poll() is None:
                 node.terminate()
+    if demo:
+        return
     batch = json.loads((tmp/"submitted.json").read_bytes())
     seen = set()
     with closing(sqlite3.connect(f.cfg.db_path.as_uri()+"?mode=ro",uri=True)) as db:
@@ -365,7 +367,7 @@ def full_run(f,tmp):
     assert seen==set(templates)
 
 
-def workbench(f,full=False):
+def workbench(f,full=False,demo=False):
     chrome = os.getenv("CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
     tmp = f.preview_dir.parent
     with subprocess.Popen([chrome,"--headless","--no-first-run","--disable-background-networking",
@@ -373,7 +375,7 @@ def workbench(f,full=False):
                            "about:blank"]) as browser:
         try:
             if full:
-                return full_run(f,tmp)
+                return full_run(f,tmp,demo)
             process = subprocess.run(["node",str(Path(__file__).with_name("accept.mjs")),
                 f"http://127.0.0.1:{f.client.port}/web/index.html",str(tmp),str(f.evidence),
                 "portrait",f.shop["id"]], timeout=140)
@@ -396,6 +398,7 @@ def main():
     mode.add_argument("--stale", action="store_true")
     mode.add_argument("--trial", action="store_true")
     mode.add_argument("--full", action="store_true")
+    mode.add_argument("--demo", action="store_true")
     mode.add_argument("--workbench", action="store_true")
     mode.add_argument("--queue-only", action="store_true")
     mode.add_argument("--isolated-delivery", action="store_true")
@@ -434,11 +437,22 @@ def main():
                     consume(f)
                     input("Press Enter to stop and discard trial data. ")
                 return
-            if args.full:
+            if args.full or args.demo:
                 f.evidence = Path(os.environ["LOCALAPPDATA"])/"ShopFlowEvidence/INT09"/uuid4().hex
                 f.evidence.mkdir(parents=True)
                 print("Evidence",f.evidence,flush=True)
-                workbench(f,True)
+                workbench(f,True,args.demo)
+                if args.demo:
+                    import time
+                    url = f"http://127.0.0.1:{server.port}/web/index.html#center"
+                    chrome = os.getenv("CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+                    with subprocess.Popen([chrome,"--no-first-run","--disable-sync","--disable-background-networking",
+                            "--user-data-dir="+str(Path(tmp)/"profile"),url]) as visible:
+                        print("Demo",url,"Close this dedicated Chrome window to stop",flush=True)
+                        while visible.poll() is None and not (f.evidence/"STOP").exists():
+                            time.sleep(1)
+                        if visible.poll() is None:
+                            visible.terminate()
                 return
             seed(f)
             f.evidence = Path(os.environ["LOCALAPPDATA"])/"ShopFlowEvidence/INT08"/uuid4().hex

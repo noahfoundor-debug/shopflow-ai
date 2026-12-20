@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import {existsSync,writeFileSync} from 'node:fs';
+import {existsSync,writeFileSync,readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
 
@@ -97,8 +98,17 @@ export async function finish({js,wait,tmp,send,url,events,playedHeaders},batch){
     }
     console.log('PASS owner downloads',i);
   }
+  const pot=createHash('sha256').update(readFileSync(join(tmp,'photos','pot.png'))).digest('hex');
+  assert(await js(`(${panel}.querySelector("select").value="${pot}",${panel}.querySelector("select").value!=="")`));
   await click('撤销素材授权');
-  await wait(panel+'.innerText.includes("撤销") && !'+btn('下载 MP4')+'?.matches(":enabled")');
+  await wait(panel+'.innerText.includes("授权已撤销")');
   assert(events.some(([p,s])=>p==='/v1/revoke' && s===200));
+  for(let i=0;i<2;i++){
+    await open(i);
+    await wait(panel+'.innerText.includes("授权已撤销")');
+    for(const label of ['下载 MP4','下载 JSON 清单']){
+      await wait(btn(label)+'?.disabled===true');
+    }
+  }
   console.log('PASS revoke');
 }

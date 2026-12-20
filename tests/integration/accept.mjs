@@ -47,7 +47,8 @@ ws.onmessage=({data})=>{
     const path=new URL(address).pathname;
     if(!path.startsWith('/web/') || /\.(js|css)$/.test(path)) {
       events.push([path,status,params.response.mimeType]);
-      console.log(path.includes('/media/')?'media':path,status,params.response.mimeType);
+      const safe=path.replace(/\/(shops|attempts|confirmations|photos|preview)\/[^/]+/g,'/$1/…');
+      console.log(path.includes('/media/')?'media':safe,status,params.response.mimeType);
     }
   }
 };
@@ -106,7 +107,20 @@ if(mode==='portrait'){
   const {portrait}=await import('./portrait.mjs');
   const batch=await portrait({shopId:process.argv[6],send,js,wait,shot,events,batchRequests});
   writeFileSync(join(tmp,'submitted.json'),JSON.stringify(batch));
-  if(full) await (await import('./full.mjs')).finish(ctx,batch);
+  if(full && process.argv[7]==='demo'){
+    for(let n=0;n<600 && !existsSync(join(tmp,'rendered'));n++) await sleep(200);
+    assert(existsSync(join(tmp,'rendered')));
+    await send('Page.reload',{ignoreCache:true});
+    await sleep(2200);
+    await wait('lines.children.length===2 && !refreshBatch.disabled');
+    assert.equal(await js('batchId.value'),batch.batch);
+    assert(await js('!shopSummary.hidden && photoList.innerText.includes("interior.png")'));
+    for(let i=0;i<2;i++){
+      await js(`lines.children[${i}].querySelector("button:last-child").click()`);
+      await wait('document.querySelector("section.panel.f5 strong")?.textContent.includes("人工审核 待审核")');
+    }
+    console.log('PASS demo restored both pending reviews');
+  } else if(full) await (await import('./full.mjs')).finish(ctx,batch);
   await send('Browser.close');
   ws.close();
   process.exit(0);

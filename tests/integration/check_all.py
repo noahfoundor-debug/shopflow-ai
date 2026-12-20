@@ -9,6 +9,7 @@ for name, script, flags in [
     ("HTTP native video", "smoke.py", ["--workflow","video"]),
     ("workbench photo", "start.py", ["--accept"]),
     ("workbench video", "start.py", ["--accept","--video"]),
+    ("Chrome synthetic delivery", "result_flow.py", ["--full"]),
 ]:
     print("RUN",name,flush=True)
     try:
