@@ -16,9 +16,8 @@ class IndustryContract(unittest.TestCase):
     def test_categories(self):
         shop = api["paths"]["/api/shops"]["post"]["requestBody"]
         fields = shop["content"]["application/json"]["schema"]["properties"]
-        self.assertCountEqual(fields["category"]["enum"], [
-            "hotpot", "bathhouse", "bbq", "chinese_restaurant", "cafe_drinks",
-            "ktv", "billiards", "board_games"])
+        self.assertNotIn("enum", fields["category"])
+        self.assertEqual(fields["category"]["x-catalog-ref"], "catalog.identity.json#/tags")
         shared = json.loads((ROOT / "contracts/industry-catalog.json").read_bytes())
         self.assertEqual(shared["industries"], api["x-industry-catalog"])
         self.assertEqual(shared["templates"], profiles)

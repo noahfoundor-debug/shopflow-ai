@@ -6273,16 +6273,8 @@
                     "category": {
                       "type": "string",
                       "minLength": 1,
-                      "enum": [
-                        "hotpot",
-                        "bathhouse",
-                        "bbq",
-                        "chinese_restaurant",
-                        "cafe_drinks",
-                        "ktv",
-                        "billiards",
-                        "board_games"
-                      ]
+                      "description": "Resolve active tagId or legacy key against catalog.identity.json. No default.",
+                      "x-catalog-ref": "catalog.identity.json#/tags"
                     },
                     "id": {
                       "type": "string",
@@ -6322,6 +6314,18 @@
                     "auth_note": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "groupId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tagId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "catalogVersion": {
+                      "type": "integer",
+                      "minimum": 1
                     }
                   }
                 },
@@ -6380,16 +6384,20 @@
                   "category": {
                     "type": "string",
                     "minLength": 1,
-                    "enum": [
-                      "hotpot",
-                      "bathhouse",
-                      "bbq",
-                      "chinese_restaurant",
-                      "cafe_drinks",
-                      "ktv",
-                      "billiards",
-                      "board_games"
-                    ]
+                    "description": "Resolve active tagId or legacy key against catalog.identity.json. No default.",
+                    "x-catalog-ref": "catalog.identity.json#/tags"
+                  },
+                  "groupId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "tagId": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "catalogVersion": {
+                    "type": "integer",
+                    "minimum": 1
                   }
                 }
               },
@@ -6450,16 +6458,8 @@
                     "category": {
                       "type": "string",
                       "minLength": 1,
-                      "enum": [
-                        "hotpot",
-                        "bathhouse",
-                        "bbq",
-                        "chinese_restaurant",
-                        "cafe_drinks",
-                        "ktv",
-                        "billiards",
-                        "board_games"
-                      ]
+                      "description": "Resolve active tagId or legacy key against catalog.identity.json. No default.",
+                      "x-catalog-ref": "catalog.identity.json#/tags"
                     },
                     "id": {
                       "type": "string",
@@ -6491,6 +6491,18 @@
                     "trace": {
                       "type": "string",
                       "minLength": 1
+                    },
+                    "groupId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tagId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "catalogVersion": {
+                      "type": "integer",
+                      "minimum": 1
                     }
                   }
                 },
@@ -6534,6 +6546,179 @@
             "Tenant": []
           }
         ]
+      }
+    },
+    "/api/industry-catalog": {
+      "get": {
+        "operationId": "readIndustryCatalog",
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Operational catalog and internal identities",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "catalogVersion",
+                    "catalog",
+                    "identity"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "catalogVersion": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "catalog": {
+                      "type": "array",
+                      "minItems": 1,
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "group",
+                          "tags",
+                          "hook",
+                          "guide",
+                          "style"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "group": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "tags": {
+                            "type": "array",
+                            "minItems": 1,
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "hook": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "guide": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "style": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    },
+                    "identity": {
+                      "type": "object",
+                      "required": [
+                        "version",
+                        "sourceSha256",
+                        "groups",
+                        "tags",
+                        "legacy"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "version": {
+                          "type": "integer",
+                          "minimum": 1
+                        },
+                        "sourceSha256": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{64}$"
+                        },
+                        "groups": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "aliases",
+                              "active"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "aliases": {
+                                "type": "array",
+                                "minItems": 0,
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "active": {
+                                "type": "boolean"
+                              }
+                            }
+                          }
+                        },
+                        "tags": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "required": [
+                              "id",
+                              "aliases",
+                              "active",
+                              "groupId"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "aliases": {
+                                "type": "array",
+                                "minItems": 0,
+                                "items": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              },
+                              "active": {
+                                "type": "boolean"
+                              },
+                              "groupId": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            }
+                          }
+                        },
+                        "legacy": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing identity"
+          },
+          "403": {
+            "description": "Forbidden"
+          }
+        }
       }
     },
     "/api/shops/{id}/photos": {
@@ -7600,6 +7785,12 @@
       "shopEnabled": false
     }
   },
+  "x-operational-catalog": {
+    "source": "catalog.json",
+    "identities": "catalog.identity.json",
+    "platform": "catalog.platform.json",
+    "category": "active tagId or resolved legacy key"
+  },
   "x-video-intake-draft": {
     "schema": {
       "type": "object",
@@ -7617,7 +7808,8 @@
         "review",
         "history",
         "authorization",
-        "templates"
+        "templates",
+        "usage"
       ],
       "additionalProperties": false,
       "properties": {
@@ -7821,6 +8013,14 @@
                 "type": "string",
                 "minLength": 1
               }
+            },
+            "channels": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           }
         },
@@ -7849,6 +8049,13 @@
               }
             }
           }
+        },
+        "usage": {
+          "type": "string",
+          "enum": [
+            "reference",
+            "production"
+          ]
         }
       }
     },
@@ -7911,6 +8118,9 @@
         "scopes": [
           "ingest",
           "generate"
+        ],
+        "channels": [
+          "local"
         ]
       },
       "templates": [
@@ -7920,7 +8130,225 @@
             "bathhouse"
           ]
         }
-      ]
+      ],
+      "usage": "production"
+    }
+  },
+  "x-production-draft": {
+    "merchant": {
+      "type": "object",
+      "required": [
+        "name",
+        "groupId",
+        "tagId",
+        "catalogVersion"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "groupId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "tagId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "catalogVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "offer": {
+          "type": "object",
+          "required": [
+            "kind",
+            "title",
+            "sellingPoints",
+            "priceLimits"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "type": "string",
+              "minLength": 1,
+              "enum": [
+                "product",
+                "service",
+                "package",
+                "ticket",
+                "event"
+              ]
+            },
+            "title": {
+              "type": "string",
+              "minLength": 1
+            },
+            "sellingPoints": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "priceLimits": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        },
+        "assets": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "assetHash",
+              "mediaType",
+              "grantId"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "assetHash": {
+                "type": "string",
+                "minLength": 1
+              },
+              "mediaType": {
+                "type": "string",
+                "minLength": 1
+              },
+              "grantId": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    },
+    "template": {
+      "type": "object",
+      "required": [
+        "templateVersion",
+        "mode",
+        "applicableTagIds",
+        "channels",
+        "objectives",
+        "costMinor",
+        "grantId",
+        "slots"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "templateVersion": {
+          "type": "string",
+          "minLength": 1
+        },
+        "mode": {
+          "type": "string",
+          "minLength": 1,
+          "enum": [
+            "specific",
+            "cross",
+            "generic"
+          ]
+        },
+        "applicableTagIds": {
+          "type": "array",
+          "minItems": 0,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "channels": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "objectives": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "costMinor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "grantId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "slots": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "slot",
+              "required",
+              "mediaType",
+              "replacement",
+              "startMs",
+              "endMs",
+              "missing"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "slot": {
+                "type": "string",
+                "minLength": 1
+              },
+              "required": {
+                "type": "boolean"
+              },
+              "mediaType": {
+                "type": "string",
+                "minLength": 1
+              },
+              "replacement": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "crop",
+                  "fit",
+                  "overlay"
+                ]
+              },
+              "startMs": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "endMs": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "missing": {
+                "type": "string",
+                "minLength": 1,
+                "enum": [
+                  "block",
+                  "omit",
+                  "keep_authorized_original"
+                ]
+              }
+            }
+          }
+        }
+      }
     }
   }
 }

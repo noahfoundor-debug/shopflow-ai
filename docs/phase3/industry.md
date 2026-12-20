@@ -23,13 +23,9 @@ openapi.local.json 的 x-render-profiles 仅列出无人物 9:16 渲染模板。
 
 运行 python tests/integration/industry_contract.py 验证本地契约和按行业筛选后的工作流快照。测试不启动 HTTP 服务，不验证实际授权来源或渲染。
 
-## 分批接入行业（本地契约）
+## 兼容边界
 
-首批契约包含餐饮 food_service（hotpot、bbq、chinese_restaurant、cafe_drinks）与休闲娱乐 leisure（bathhouse、ktv、billiards、board_games）。category 和 industry 始终传细分 ID。实际服务接入需单独验收。
-
-前后端可读取生成的 contracts/industry-catalog.json。industries 按细分 ID 索引，提供 label、group 和 shopEnabled。templates 按含版本的完整 ID 索引。按店型检查 applicableCategories，不能按大类、名称前缀或相同槽位推断适用性。未知店型返回空候选。示例见 tests/integration/video_intake_contract.py 的 test_all_store_types。
-
-目标覆盖全部本地生活行业。contracts/build.py 中 industries 是识别目录，输出为 x-industry-catalog。键为稳定细分 ID，group 为大类。新增细分只需加一条配置，例如 hotel 属于 lodging。shopEnabled 控制本地门店契约枚举，酒店示例为 false。识别目录不代表业务服务已接入。启用门店也不会自动获得渲染能力，必须有匹配的 x-render-profiles 版本。无模板时返回空候选，禁止回退到其他行业。历史行业 ID 不变。
+上表为历史模板声明。以 scope.md 的完整运营目录为准。industry-catalog.json 与 x-industry-catalog 中的 shopEnabled 仅记录旧批次状态，不参与当前建档。旧 category 和 industry 可经 legacy 查回标签，未知值提示搜索或人工修正。下述入库示例保留旧键用于回归，新记录使用稳定标识。
 
 ## 视频入库草案（尚无服务端接口）
 

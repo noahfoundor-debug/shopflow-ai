@@ -3,7 +3,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 import unittest
-from unittest.mock import patch
+
 
 from contract_schema import validate
 
@@ -11,6 +11,8 @@ api = json.loads((Path(__file__).resolve().parents[2] / "contracts/openapi.local
 catalog = api["x-industry-catalog"]
 profiles = api["x-render-profiles"]
 draft = api["x-video-intake-draft"]
+identity = json.loads((Path(__file__).resolve().parents[2] / "contracts/catalog.identity.json").read_bytes())
+active = {row["id"] for row in identity["tags"].values() if row["active"]}
 shop = dict(tenant="t", category="bathhouse")
 
 
@@ -21,7 +23,8 @@ def candidates(record, store, now=1800000001):
     grant = record["authorization"]
     if (record["tenant"] != store["tenant"] or record["review"] != "approved"
             or catalog.get(src["category"], {}).get("group") != src["group"]
-            or not catalog.get(category, {}).get("shopEnabled")
+            or identity["legacy"].get(category, category) not in active
+            or record["usage"] != "production" or "local" not in grant.get("channels", [])
             or grant["status"] != "active" or not grant.get("grantId")
             or grant.get("expires", 0) <= now
             or not {"ingest", "generate"}.issubset(grant.get("scopes", []))):
@@ -46,9 +49,6 @@ class Intake(unittest.TestCase):
         self.assertFalse(any(p["category"] == "hotel" for p in profiles.values()))
         self.video["sourceIndustry"] = dict(group="lodging", category="hotel")
         self.video["templates"][0]["applicableCategories"] = ["hotel"]
-        # Even early shop enrollment cannot confer renderer support.
-        with patch.dict(catalog["hotel"], shopEnabled=True):
-            self.assertEqual(candidates(self.video, dict(shop, category="hotel")), [])
         self.assertEqual(candidates(self.video, dict(shop, category="hotel")), [])
         self.assertEqual(candidates(self.video, shop), [])
 

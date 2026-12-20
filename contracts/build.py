@@ -110,7 +110,7 @@ for template_id, slots in (
         originalId="video:" + template_id,
         originalVersion=1, requiredSlots=slots, duration_ms=5000 * len(slots),
         aspect_ratio="9:16", requiresPerson=False)
-# Classification can expand before shops or renderer support a category.
+# Historical profile aliases only. shopEnabled describes the old rollout.
 industries = local["x-industry-catalog"] = {
     "hotpot": dict(label="火锅", group="food_service", shopEnabled=True),
     "bathhouse": dict(label="洗浴中心", group="leisure", shopEnabled=True),
@@ -122,8 +122,8 @@ industries = local["x-industry-catalog"] = {
     "board_games": dict(label="棋牌室", group="leisure", shopEnabled=True),
     "hotel": dict(label="酒店住宿", group="lodging", shopEnabled=False),
 }
-shop_categories = [key for key, row in industries.items() if row["shopEnabled"]]
-assert all(p["category"] in shop_categories for p in profiles.values())
+local["x-operational-catalog"] = dict(source="catalog.json", identities="catalog.identity.json",
+    platform="catalog.platform.json", category="active tagId or resolved legacy key")
 
 catalog = dict(industries=industries, templates=profiles)
 (root / "industry-catalog.json").write_bytes(
@@ -156,10 +156,39 @@ for tag in fields["tags"]["properties"].values():
     tag["minItems"] = 0
 local["x-video-intake-draft"] = dict(schema=draft, example=example)
 
+# Offline proposals, independent of the frozen API paths.
+merchant = schema(dict(name="shop", groupId="g", tagId="t", catalogVersion=1,
+    offer=dict(kind="service", title="tour", sellingPoints=["guided"], priceLimits=["weekday"]),
+    assets=[dict(assetHash="h", mediaType="image", grantId="grant")]))
+merchant["required"] = ["name", "groupId", "tagId", "catalogVersion"]
+merchant["properties"]["offer"]["properties"]["kind"]["enum"] = [
+    "product", "service", "package", "ticket", "event"]
+template = schema(dict(templateVersion="demo@1", mode="specific", applicableTagIds=["t"],
+    channels=["local"], objectives=["visit"], costMinor=1, grantId="grant",
+    slots=[dict(slot="venue", required=True, mediaType="image", replacement="crop",
+                startMs=0, endMs=5000, missing="block")]))
+tp = template["properties"]
+tp["mode"]["enum"] = ["specific", "cross", "generic"]
+tp["applicableTagIds"]["minItems"] = 0
+tp["costMinor"]["minimum"] = 0
+sp = tp["slots"]["items"]["properties"]
+sp["replacement"]["enum"] = ["crop", "fit", "overlay"]
+sp["missing"]["enum"] = ["block", "omit", "keep_authorized_original"]
+local["x-production-draft"] = dict(merchant=merchant, template=template)
+fields["authorization"]["properties"]["channels"] = dict(type="array", minItems=1, items=schema("local"))
+fields["usage"] = dict(type="string", enum=["reference", "production"])
+draft["required"].append("usage")
+example.update(usage="production")
+example["authorization"]["channels"] = ["local"]
+
 shop = dict(name="测试门店", category="hotpot")
 def shop_content(value):
     body = content(value)
-    body["application/json"]["schema"]["properties"]["category"]["enum"] = shop_categories
+    body["application/json"]["schema"]["properties"]["category"].update(
+        description="Resolve active tagId or legacy key against catalog.identity.json. No default.",
+        **{"x-catalog-ref": "catalog.identity.json#/tags"})
+    props = body["application/json"]["schema"]["properties"]
+    props.update(groupId=schema("group"), tagId=schema("tag"), catalogVersion=schema(1))
     return body
 
 responses = dict(local["paths"]["/v1/upload"]["post"]["responses"])
@@ -176,6 +205,25 @@ for label in ("User", "Tenant"):
     schemes[label] = {"type":"apiKey", "in":"header", "name":"X-Dev-"+label}
 dev = [{"User":[], "Tenant":[]}]
 lp = local["paths"]
+# Same-origin, development identity only. No platform mapping or static file route.
+def lookup(item):
+    return dict(type="object", additionalProperties=item)
+
+def identity_entry(**extra):
+    entry = schema(dict(id="id", aliases=["alias"], active=True, **extra))
+    entry["properties"]["aliases"]["minItems"] = 0
+    return entry
+
+directory = schema(dict(catalogVersion=1, catalog=[dict(group="group", tags=["tag"],
+    hook="hook", guide="guide", style="style")], identity=dict(version=1, sourceSha256="hash",
+    groups={}, tags={}, legacy={})))
+directory["properties"]["identity"]["properties"].update(
+    groups=lookup(identity_entry()), tags=lookup(identity_entry(groupId="g")),
+    legacy=lookup(schema("tagId")), sourceSha256=dict(type="string", pattern="^[0-9a-f]{64}$"))
+lp["/api/industry-catalog"] = dict(get=dict(operationId="readIndustryCatalog", security=dev,
+    responses={"200":dict(description="Operational catalog and internal identities",
+                          content={"application/json":dict(schema=directory)}),
+               "401":dict(description="Missing identity"), "403":dict(description="Forbidden")}))
 video = dict(has_video=False, video_status="not_available")
 record = dict(shop, id="A", tenant="t", owner="tester", created_at=1, photo_count=0, **video)
 for path, method, status, extra in [
