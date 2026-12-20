@@ -45,4 +45,4 @@ node --test apps/web/tests/unit.test.mjs 通过 25/25。上表工作台成功记
 - Chrome 使用默认开发身份新建一店并上传四图。七槽非默认裁剪，15 秒和 20 秒从头播完，双确认、双回读、双击仅一次入批。真实 worker 两次消费，刷新恢复，复制仅 store 和 attempt 的链接，独立页面 inspector 逐片播完并提交通过，店主恢复后分别签发并下载两组 MP4 和 JSON。共享锅底图撤权后两条结果均提示撤销，四个下载按钮禁用。
 - 仓外 INT09/e3f91717a17a48f58d40c10b0ef359de 保存三张截图和两条下载片，full4.log 记录全解码。15 秒摘要 c01e6f31c8fd0828035ddfa7e3d24ed25693fbb9003d2dae39427e51a9b9911f，20 秒摘要 03524b8ff2db2cbefae931d14141a58c4f806437e0c19d82ba7cafa87d00f8a9。
 - 五组分开运行通过（原 check_all.py 四组与 --full），现在 check_all.py 收录第五组。前端 31/31，tests/check.py、batch_contract.py、result_contract.py、--stale 通过。接口 QA04 --b8 默认归档 c0d9c26，另以 b8.REV 指向 e1d5770 独立复测通过。取消、重试、票据过期重签、跨店与混用身份拒绝、撤权旧票拒取均为接口证据。
-- --trial 实测启动与空回车退出。另可运行 python -B tests/integration/result_flow.py --demo，显式授权并用同一 Chrome 流程准备两条待审成片，自动打开专用窗口。只在该窗口操作，默认浏览器没有此店会话。授权自登记起一小时，关闭专用浏览器全部窗口以结束服务，或在本次终端所示证据目录创建空文件 STOP。无生产登录及授权。
+- --trial 实测启动与空回车退出。另可运行 python -B tests/integration/result_flow.py --demo，显式授权并用同一 Chrome 流程准备两条待审成片，自动打开专用窗口。只在该窗口操作，默认浏览器没有此店会话。授权自登记起一小时，服务自准备完成后最多运行 55 分钟。提前结束时关闭专用窗口，在本次终端所示证据目录创建空文件 STOP。无生产登录及授权。

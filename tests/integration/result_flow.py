@@ -448,8 +448,9 @@ def main():
                     chrome = os.getenv("CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
                     with subprocess.Popen([chrome,"--no-first-run","--disable-sync","--disable-background-networking",
                             "--user-data-dir="+str(Path(tmp)/"profile"),url]) as visible:
-                        print("Demo",url,"Close this dedicated Chrome window to stop",flush=True)
-                        while visible.poll() is None and not (f.evidence/"STOP").exists():
+                        print("Demo",url,"Create STOP in evidence directory to stop",flush=True)
+                        deadline = time.monotonic()+3300
+                        while time.monotonic()<deadline and not (f.evidence/"STOP").exists():
                             time.sleep(1)
                         if visible.poll() is None:
                             visible.terminate()
