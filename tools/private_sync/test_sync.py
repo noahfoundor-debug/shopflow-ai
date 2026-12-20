@@ -1,4 +1,4 @@
-﻿import unittest
+import unittest
 from unittest.mock import patch
 import sync
 
@@ -23,11 +23,32 @@ class Tests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 sync.private()
 
-    def test_preview(self):
-        with patch.object(sync, "private", return_value=1), patch.object(sync, "target", return_value="origin"), patch.object(sync, "network", return_value="") as net, patch.object(sync, "audit") as audit, patch.object(sync, "git", side_effect=["a"*40, "false", "", ""]):
-            sync.sync("a"*40, False)
-            audit.assert_called_once_with("a"*40)
-            net.assert_called_once_with("ls-remote", "--heads", "origin")
+    def test_records(self):
+        for field in ("shop_name", "address", "shopName"):
+            data = sync.json.dumps([{"nested": {field: "example"}}]).encode()
+            self.assertEqual(sync.inspect(data, "data.json"), "merchant record")
+        schema = b'{"properties":{"shop_name":{"type":"string"},"address":{"type":"string"}}}'
+        self.assertIsNone(sync.inspect(schema, "schema.json"))
+        self.assertIsNone(sync.inspect(b"export default 1", "unit.mjs"))
+        self.assertTrue(sync.inspect(b"api_key=" + b"x"*12, "unit.mjs"))
+        self.assertTrue(sync.inspect(b"\x00", "unit.mjs"))
+
+    def test_exact_images(self):
+        self.assertEqual(len(sync.IMAGES), 19)
+        name = "tests/a.png"
+        data = b"\x89PNG"
+        oid = sync.hashlib.sha1(b"blob 4\0" + data).hexdigest()
+        with patch.object(sync, "IMAGES", {(name, oid)}):
+            self.assertIsNone(sync.inspect(data, name))
+            self.assertTrue(sync.inspect(data + b"x", name))
+            self.assertTrue(sync.inspect(data, "other.png"))
+
+    def test_wrong_id(self):
+        data = dict(full_name=sync.REPO, private=True, id=1, permissions={"push": True},
+                    archived=False, clone_url=sync.URL)
+        with patch.object(sync, "run", return_value=sync.json.dumps(data)):
+            with self.assertRaises(RuntimeError):
+                sync.private()
 
 
 if __name__ == "__main__":

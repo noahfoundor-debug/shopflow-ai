@@ -42,7 +42,7 @@ def network(*args):
 
 def private():
     data = json.loads(run("gh", "api", "--hostname", "github.com", "repos/" + REPO))
-    require(data["full_name"] == REPO and data["private"] is True
+    require(data["full_name"] == REPO and data["private"] is True and data["id"] == REPO_ID
             and data["permissions"]["push"] is True and not data["archived"]
             and data["clone_url"] == URL, "repository identity/privacy/access")
     return data["id"]
@@ -81,29 +81,100 @@ PATTERN = re.compile(r"""(?ix)
 RISK = re.compile(r"(?i)(?:^|/)(?:\.env|\.ssh|\.aws|id_rsa|\.gitmodules|\.github/workflows|ops/(usage|progress)\.csv)|credential|secret|merchant|customer|私钥|商家素材")
 
 
-REVIEWED = {
-    "ee45a97720d9b1dedaebd4cccbb529050c33a22f",
-    "defa0d4174eb5e6fd236ec5778394fb32fa72fd3",
-    "998ad9ea2690000d0c04c223cd057150a7313f19",
-    "180625b78e61161ab10d59f21d10a731dd5b3105",
-    "9cebb1af6b47930a9cd635edf17fb36eaa9242f9",
-    "b785402dbe9bbcb7d54ec1ccd8d9b8b4d8a0e1f4",
-    "2f5d1deaa9cc7a8b2138539df40c2445a323ed0f",
-    "2b721103689578550162a559074005cc73157f41",
+IMAGES = {
+    ("apps/web/tests/fixtures/storefront.png", "002a9de78b031720584a2a535cf105ed6ba4dcd9"),
+    ("apps/web/tests/screenshots/02-studio-video-timeline-slots.png", "0e840a0aee38537c2c35feb583f9187c7fa52783"),
+    ("apps/web/tests/fixtures/logo.png", "0eba7052dd28518a514795287dc6aa945f0ba761"),
+    ("apps/web/tests/fixtures/dish.png", "134d4b04f1939cb5eb31ba0e07502c74c80fbb0f"),
+    ("apps/web/tests/screenshots/03-synthetic-placeholder.png", "2a19a2e570d03d1b358935723080d6bea0578282"),
+    ("apps/web/tests/screenshots/03-real-no-video-confirm-blocked.png", "3b2c131c753ff7b634fbb4213f95249332d42ade"),
+    ("apps/web/tests/fixtures/pot.png", "4cc5f6989704a8600993f8b18efc46e11da7b341"),
+    ("apps/web/tests/screenshots/02-real-recommendations.png", "4eb8e7f8b7abb3e3643f22f6969034ae0360ebf8"),
+    ("apps/web/tests/fixtures/interior.png", "5e0e688c4cd4e8704210efd311ae1f42ee695d66"),
+    ("apps/web/tests/screenshots/01-real-shop-and-uploads.png", "63f8bc01cd754e2f48fcc115f6d2d0cd67471310"),
+    ("apps/web/tests/fixtures/dish_alt.png", "92d5e0a3b2a55a04171529e65dfdf336e7f3d83a"),
+    ("apps/web/tests/fixtures/person.png", "a659bfb95f0475124e30a63e70f34e6146c4362a"),
+    ("apps/web/tests/fixtures/dish.png", "aa4566e93dfb054162dd59cb52d6be0be3c59a27"),
+    ("apps/web/tests/fixtures/menu.png", "ad2e2e393998e788e2c17dfa804b64b35872152c"),
+    ("apps/web/tests/screenshots/05-template-confirmed-no-generation.png", "aed497abb884ec0727da4bbc81b39c9e74c6d5ff"),
+    ("apps/web/tests/screenshots/01-recommend-missing-and-no-video.png", "b5ce4f08d1ef1db667bd8b1b607e8d05f3c4a39e"),
+    ("apps/web/tests/fixtures/dish_alt.png", "cde3a88ac65df17d43554c1a1f293baa35520d6e"),
+    ("apps/web/tests/screenshots/04-no-video-confirm-blocked.png", "ec561572a3519ea43ae4d40999e36b47e4eb22d5"),
+    ("apps/web/tests/fixtures/signboard.png", "f533f01573c9730a06fe730f7c6bf3d54af18cb0"),
+}
+
+LEDGERS = {
+    ("ops/progress.csv", "180625b78e61161ab10d59f21d10a731dd5b3105"),
+    ("ops/usage.csv", "1b7d61d66405bb7f88ea326ba0d82a4b74459b6f"),
+    ("ops/usage.csv", "2b721103689578550162a559074005cc73157f41"),
+    ("ops/progress.csv", "2f5d1deaa9cc7a8b2138539df40c2445a323ed0f"),
+    ("ops/usage.csv", "998ad9ea2690000d0c04c223cd057150a7313f19"),
+    ("ops/usage.csv", "9cebb1af6b47930a9cd635edf17fb36eaa9242f9"),
+    ("ops/example.csv", "b785402dbe9bbcb7d54ec1ccd8d9b8b4d8a0e1f4"),
+    ("ops/progress.csv", "d7763c5e7b15182211ccf07a307339b66910c4c1"),
+    ("ops/progress.csv", "defa0d4174eb5e6fd236ec5778394fb32fa72fd3"),
+    ("ops/example.csv", "ee45a97720d9b1dedaebd4cccbb529050c33a22f"),
+}
+
+TOKEN_FIXTURES = {
+    ("apps/web/src/store.js", "022a0e8eae904779b17225cdee86eb41226487bc"),
+    ("apps/web/src/store.js", "2907c15cc59262bb9bb075f81c36b8f8f9df4c05"),
+    ("apps/web/tests/serve.py", "2dca9ac6f0ddf0e9fc08a6e4349e970825084923"),
+    ("contracts/openapi.local.json", "40ab13009e035c71f6b1e7a40567cea4c345cccc"),
+    ("tests/qa02/test_http.py", "52700ac12c7c595bb59d7760722212a5f9d86265"),
+    ("services/api/tests/manual_http_check.py", "52d9f809b35b30a5b81e281fe07efe7283f9902c"),
+    ("apps/web/src/mock.js", "59ad706edfb04dcba154e63c4bea3713c98878ae"),
+    ("services/api/tests/manual_http_check.py", "64319daa5ef0d3237c1738d8dd29b79ea5812aac"),
+    ("contracts/build.py", "645741ab3fed48a5052b88dffc9b121e3538b9bc"),
+    ("services/api/server.py", "8b6bf9cc6764d63ebaa11c2f4b3fbb1b39ccf4ce"),
+    ("apps/web/tests/unit.test.mjs", "bd8be218b57ee1848962b2174af79725e104958e"),
+    ("services/api/tests/test_api.py", "ca0ffe653b936577319ad0a86111f6a461d0b76f"),
+    ("apps/web/src/app.js", "d6c73c1ed118b43aff759a21a979e599ed3cace8"),
+    ("services/api/tests/test_api.py", "d7734ee2d8e21ab63c0997083510af56fe6074c4"),
+    ("services/api/server.py", "efef78eb2aaf353ca4eedfe4b4abe632b691f5b1"),
+    ("apps/web/src/app.js", "fa839a52b8fadb11f623829cb1007c54531da82c"),
 }
 
 
+def merchant_record(value):
+    if isinstance(value, list):
+        return any(map(merchant_record, value))
+    if not isinstance(value, dict):
+        return False
+    for key, item in value.items():
+        field = key.lower().replace("_", "").replace("-", "")
+        if field in {"shopname", "storename", "address", "shopaddress", "storeaddress",
+                     "contact", "phone", "mobile", "??", "??", "????"}:
+            if isinstance(item, (str, int, float)) and str(item).strip():
+                return True
+        if merchant_record(item):
+            return True
+    return False
+
+
 def inspect(data, path=""):
-    if path and (RISK.search(path) or PATTERN.search(path) or
-                 not re.search(r"(?:\.(?:py|md|json|sql|txt|ts|tsx|js|css|html|yaml|yml)|^\.gitignore)$", path)):
+    oid = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+    pair = (path, oid)
+    if pair in IMAGES:
+        return
+    if path and pair not in LEDGERS and (RISK.search(path) or PATTERN.search(path) or
+                 not re.search(r"(?:\.(?:py|md|json|sql|txt|ts|tsx|mjs|js|css|html|yaml|yml)|^\.gitignore)$", path)):
         return "restricted path"
     try:
         content = data.decode()
     except UnicodeError:
         return "binary"
-    if b"\0" in data or len(data) > 2000000:
+    if len(data) > 2000000 or re.search(rb"[\x00-\x08\x0b\x0e-\x1f\x7f]", data):
         return "binary/large"
-    if PATTERN.search(content):
+    if path.endswith(".json"):
+        try:
+            if merchant_record(json.loads(content)):
+                return "merchant record"
+        except (ValueError, RecursionError):
+            return "invalid JSON"
+    for match in PATTERN.finditer(content):
+        if pair in TOKEN_FIXTURES and match.group().lower().startswith("token"):
+            continue
         return "sensitive pattern"
 
 
@@ -117,13 +188,13 @@ def audit(revision):
         for row in run("git", "ls-tree", "-rz", sha).split(b"\0")[:-1]:
             meta, name = row.split(b"\t", 1)
             mode, _, oid = meta.decode().split()
-            if (oid, name) in seen:
+            if (oid, name, mode) in seen:
                 continue
-            seen.add((oid, name))
+            seen.add((oid, name, mode))
             path = name.decode()
             issue = "link/submodule"
             if mode in ("100644", "100755"):
-                issue = inspect(run("git", "cat-file", "blob", oid), "" if oid in REVIEWED and path in ("ops/example.csv", "ops/progress.csv", "ops/usage.csv") else path)
+                issue = inspect(run("git", "cat-file", "blob", oid), path)
             if issue:
                 risks.add((path if path in ("ops/usage.csv", "ops/progress.csv")
                            else "blob-" + oid[:9], issue))
@@ -138,34 +209,36 @@ def accepted(sha):
             "accepted SHA differs from main")
 
 
-def sync(sha, apply):
+def check_target(sha):
     accepted(sha)
+    require(target() == "origin" and private() == REPO_ID, "repository changed")
+    require(git("rev-parse", "--symbolic-full-name", "main@{u}") == TRACK,
+            "unexpected upstream")
+
+
+def sync(sha, apply):
     require(git("rev-parse", "--is-shallow-repository") == "false", "shallow")
-    dest = target()
-    identity = private()
-    old = remote(dest)
-    if old:
-        git("merge-base", "--is-ancestor", old, sha)
-    for key, expected in [("remote", "origin"), ("merge", MAIN)]:
-        require(git("config", "--get-all", "branch.main." + key, optional=True)
-                in ("", expected), "tracking conflict")
-    audit(old + ".." + sha if old else sha)
+    check_target(sha)
+    old = remote("origin")
+    require(old and re.fullmatch("[0-9a-f]{40}", old), "missing remote main")
+    tracked = git("rev-parse", TRACK)
+    git("merge-base", "--is-ancestor", tracked, old)
+    git("merge-base", "--is-ancestor", old, sha)
+    audit(old + ".." + sha)
     print("private", old, "->", sha)
     if not apply:
         return
-    require(dest == target() and identity == private() and remote(dest) == old,
+    require(remote("origin") == old and git("rev-parse", TRACK) == tracked,
             "target changed")
-    accepted(sha)
-    if dest == URL:
-        git("remote", "add", "origin", URL)
-    require(target() == "origin", "origin changed")
-    network("push", "--no-follow-tags", "--recurse-submodules=no",
-            "origin", sha + ":" + MAIN)
-    require(remote("origin") == sha and private() == identity, "verification failed")
-    accepted(sha)
+    check_target(sha)
+    if old != sha:
+        network("push", "--no-follow-tags", "--recurse-submodules=no",
+                "origin", sha + ":" + MAIN)
+    require(remote("origin") == sha, "verification failed")
+    check_target(sha)
+    if tracked != sha and git("rev-parse", TRACK) == tracked:
+        git("update-ref", "--no-deref", TRACK, sha, tracked)
     require(git("rev-parse", TRACK) == sha, "tracking SHA mismatch")
-    git("branch", "--set-upstream-to=origin/main", "main")
-    require(git("rev-parse", "--symbolic-full-name", "main@{u}") == TRACK, "tracking")
     print("verified private origin/main", sha)
 
 
@@ -184,8 +257,7 @@ def api(path, body=None, method="GET"):
 
 
 def guard(sha):
-    accepted(sha)
-    require(target() == "origin" and private() == REPO_ID, "repository changed")
+    check_target(sha)
     ref = api("ref/heads/main")
     require(ref["ref"] == MAIN and ref["object"]["type"] == "commit",
             "missing main commit")
@@ -269,7 +341,7 @@ def rest_sync(sha, apply):
         require(guard(sha) == old, "target changed before upload")
         for oid, (path, body) in objects.items():
             require(api(path, body, "POST")["sha"] == oid, "REST object mismatch " + oid)
-        require(guard(sha) == old, "target changed before update")
+        require(guard(sha) == old and git("rev-parse", TRACK) == tracked, "target changed before update")
         result = api("refs/heads/main", dict(sha=sha, force=False), "PATCH")
         require(result["ref"] == MAIN and result["object"]["sha"] == sha, "update mismatch")
     require(guard(sha) == sha, "remote verification failed")
@@ -290,4 +362,3 @@ if __name__ == "__main__":
         (rest_sync if args.rest else sync)(args.sha, args.apply)
     except Exception as error:
         sys.exit(str(error) if isinstance(error, RuntimeError) else type(error).__name__)
-

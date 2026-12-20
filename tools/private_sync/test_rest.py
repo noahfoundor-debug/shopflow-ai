@@ -1,4 +1,4 @@
-﻿import os
+import os
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -21,6 +21,9 @@ class RestTests(unittest.TestCase):
         self.sha = self.commit("next")
         self.guard = self.mock("guard", return_value=self.old)
         self.api = self.mock("api")
+        self.private = self.mock("private", return_value=s.REPO_ID)
+        self.remote = self.mock("remote", return_value=self.old)
+        self.network = self.mock("network")
 
     def mock(self, name, **kwargs):
         p = patch.object(s, name, **kwargs)
@@ -33,6 +36,44 @@ class RestTests(unittest.TestCase):
         s.git("add", name + ".md")
         s.git("commit", "-m", name)
         return s.git("rev-parse", "HEAD")
+
+    def test_git_empty(self):
+        self.remote.return_value = self.sha
+        s.sync(self.sha, True)
+        self.network.assert_not_called()
+
+    def test_git_preview_and_push(self):
+        s.sync(self.sha, False)
+        self.network.assert_not_called()
+        self.remote.side_effect = [self.old, self.old, self.sha]
+        s.sync(self.sha, True)
+        self.network.assert_called_once_with("push", "--no-follow-tags",
+            "--recurse-submodules=no", "origin", self.sha + ":" + s.MAIN)
+        self.assertEqual(s.git("rev-parse", s.TRACK), self.sha)
+
+    def test_git_identity_race(self):
+        self.private.side_effect = [s.REPO_ID, 1]
+        with self.assertRaises(RuntimeError):
+            s.sync(self.sha, True)
+        self.network.assert_not_called()
+
+    def test_git_head_race(self):
+        self.remote.side_effect = [self.old, self.sha]
+        with self.assertRaises(RuntimeError):
+            s.sync(self.sha, True)
+        self.network.assert_not_called()
+
+    def test_git_upstream(self):
+        s.git("branch", "--unset-upstream", "main")
+        with self.assertRaises(RuntimeError):
+            s.sync(self.sha, True)
+        self.network.assert_not_called()
+
+    def test_git_wrong_id(self):
+        self.private.return_value = 1
+        with self.assertRaises(RuntimeError):
+            s.sync(self.sha, True)
+        self.network.assert_not_called()
 
     def test_diverged(self):
         s.git("switch", "-c", "side", self.old)
