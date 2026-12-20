@@ -238,6 +238,9 @@ REVIEW_MATCHES = {
     ("tests/qa04/b8.py", "fbeada07c115299233f9ab0337911f0ef1023176"): {
         (1130, 1144)
     },
+    ("tests/integration/result_flow.py", "279f67d766628eec450d6e561bfa3307a9633c69"): {(1697, 1710)},
+    ("tests/integration/result_flow.py", "2c968e6752dc84efdec570f23b88924b5543d0f9"): {(1697, 1710)},
+    ("tests/integration/result_flow.py", "47d13d98a56900118553f288ca94cc36f551a19f"): {(1697, 1710)},
 }
 
 
