@@ -35,14 +35,22 @@ if str(API_DIR) not in sys.path:
 import db  # noqa: E402
 import media  # noqa: E402
 import recommend  # noqa: E402
+import webstatic  # noqa: E402
+import workflow  # noqa: E402
 
 SERVICE_NAME = "shopflow-api"
-SERVICE_VERSION = "0.2.0-be02"
+SERVICE_VERSION = "0.2.0-be02.2"
 DEFAULT_DATA_DIR = str(Path(tempfile.gettempdir()) / "shopflow-ai-api-data")
 DEFAULT_MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 MULTIPART_OVERHEAD = 256 * 1024
 DRAIN_CAP = 64 * 1024 * 1024
 JSON_BODY_LIMIT = 2 * 1024 * 1024
+DEFAULT_PLAYBACK_TTL_MS = 300_000
+DEFAULT_MEDIA_TTL_MS = 300_000
+DEFAULT_SESSION_TTL_MS = 1_800_000
+ALLOWED_PREVIEW_TEMPLATE_IDS = frozenset(t["template_id"] for t in db.TEMPLATES)
+MEDIA_PATH_RE = re.compile(r"^/v1/playback/media/([A-Za-z0-9_-]{20,128})$")
+MEDIA_URL_IN_TEXT_RE = re.compile(r"/v1/playback/media/[^/?#\s]+")
 
 USER_RE = re.compile(r"^[A-Za-z0-9_.-]{1,64}$")
 TENANT_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
@@ -50,6 +58,8 @@ SLOT_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
 
 API_SHOP_RE = re.compile(r"^/api/shops/([^/]+)$")
+API_CONFIRMATIONS_RE = re.compile(r"^/api/shops/([^/]+)/confirmations$")
+API_CONFIRMATION_RE = re.compile(r"^/api/shops/([^/]+)/confirmations/([^/]+)$")
 API_PHOTOS_RE = re.compile(r"^/api/shops/([^/]+)/photos$")
 API_PHOTO_RE = re.compile(r"^/api/shops/([^/]+)/photos/([^/]+)$")
 API_PHOTO_CONTENT_RE = re.compile(r"^/api/shops/([^/]+)/photos/([^/]+)/content$")
@@ -57,29 +67,48 @@ API_RECOMMEND_RE = re.compile(r"^/api/shops/([^/]+)/recommend$")
 API_PREVIEW_RE = re.compile(r"^/api/shops/([^/]+)/preview$")
 API_TEMPLATES_RE = re.compile(r"^/api/shops/([^/]+)/templates$")
 
+PREVIEW_REQUEST_KEYS = frozenset({
+    "tenant", "store", "item", "expectedRevision", "originalId", "originalVersion",
+    "sourceHash", "templateVersion", "bindings", "paramsHash",
+})
+PLAYBACK_REQUEST_KEYS = frozenset({
+    "tenant", "store", "item", "revision", "originalId", "originalVersion",
+    "sourceHash", "templateVersion", "sessionId",
+})
+CONFIRM_REQUEST_KEYS = frozenset({
+    "tenant", "store", "item", "revision", "originalId", "originalVersion",
+    "sourceHash", "templateVersion", "bindings", "paramsHash", "playbackEvent",
+})
+
 UNIMPLEMENTED_V1 = {
-    "/v1/preview", "/v1/playback", "/v1/confirm", "/v1/batch", "/v1/status",
-    "/v1/retry", "/v1/cancel", "/v1/review", "/v1/deliver", "/v1/download",
-    "/v1/revoke",
+    "/v1/batch", "/v1/status", "/v1/retry", "/v1/cancel", "/v1/review",
+    "/v1/deliver", "/v1/download", "/v1/revoke",
 }
 
 
 class ApiError(Exception):
-    def __init__(self, status, code, message="", details=None):
+    def __init__(self, status, code, message="", details=None, headers=None):
         super().__init__(message or code)
         self.status = int(status)
         self.code = code
         self.message = message
         self.details = details
+        self.headers = headers
 
 
 class Config:
-    def __init__(self, data_dir, db_path, web_root, max_upload_bytes, access_log=False):
+    def __init__(self, data_dir, db_path, web_root, max_upload_bytes, access_log=False,
+                 preview_dir=None, playback_ttl_ms=DEFAULT_PLAYBACK_TTL_MS,
+                 media_ttl_ms=DEFAULT_MEDIA_TTL_MS, session_ttl_ms=DEFAULT_SESSION_TTL_MS):
         self.data_dir = data_dir
         self.db_path = db_path
         self.web_root = web_root
         self.max_upload_bytes = max_upload_bytes
         self.access_log = access_log
+        self.preview_dir = preview_dir
+        self.playback_ttl_ms = int(playback_ttl_ms)
+        self.media_ttl_ms = int(media_ttl_ms)
+        self.session_ttl_ms = int(session_ttl_ms)
 
 
 class ShopFlowHTTPServer(ThreadingHTTPServer):
@@ -95,10 +124,27 @@ class Handler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
     # Low-level helpers
     # ------------------------------------------------------------------
+    def _redact_log_text(self, text):
+        text = MEDIA_URL_IN_TEXT_RE.sub("/v1/playback/media/[redacted]", text)
+        text = re.sub(r"(?i)(authorization|x-shop-token|x-dev-user|x-dev-tenant)[:=][^,\s]+",
+                      r"\1:[redacted]", text)
+        text = re.sub(r"\b(mt|evt|cf|sess)_[A-Za-z0-9_-]{16,}", r"\1_[redacted]", text)
+        return text
+
     def log_message(self, fmt, *args):
         cfg = getattr(self.server, "config", None)
         if cfg and cfg.access_log:
-            sys.stderr.write("%s - %s\n" % (self.address_string(), fmt % args))
+            text = self._redact_log_text(fmt % args)
+            sys.stderr.write("%s - %s\n" % (self.address_string(), text))
+
+    def log_request(self, code="-", size="-"):
+        cfg = getattr(self.server, "config", None)
+        if not cfg or not cfg.access_log:
+            return
+        path = getattr(self, "path", "-")
+        safe = self._redact_log_text(path)
+        sys.stderr.write("%s - %s %s %s\n" % (
+            self.address_string(), getattr(self, "command", "-"), safe, code))
 
     def _config(self):
         return self.server.config
@@ -157,7 +203,7 @@ class Handler(BaseHTTPRequestHandler):
             if err.details:
                 payload["details"] = err.details
         try:
-            self._send_json(err.status, payload)
+            self._send_json(err.status, payload, getattr(err, "headers", None))
         except Exception:
             self.close_connection = True
 
@@ -450,7 +496,8 @@ class Handler(BaseHTTPRequestHandler):
             "version": SERVICE_VERSION,
             "time": db.now_ms(),
             "max_upload_bytes": cfg.max_upload_bytes,
-            "static_root": "apps/web",
+            "static_root": "apps/web (whitelist)",
+            "preview_dir_configured": bool(cfg.preview_dir),
             "has_video": False,
             "video_status": "not_available",
         })
@@ -478,56 +525,28 @@ class Handler(BaseHTTPRequestHandler):
                 "GET|POST /api/shops/{id}/recommend",
                 "GET /api/shops/{id}/preview",
                 "GET /api/shops/{id}/templates",
+                "GET /api/shops/{id}/confirmations",
+                "GET /api/shops/{id}/confirmations/{item}",
                 "POST /v1/upload",
                 "POST /v1/recommend",
-                "GET /web/<path> (read-only apps/web)",
+                "POST /v1/preview",
+                "POST /v1/playback",
+                "GET|HEAD /v1/playback/media/{token} (Range supported)",
+                "POST /v1/confirm",
+                "GET /web/<whitelisted path> (read-only apps/web)",
             ],
             "has_video": False,
             "video_status": "not_available",
         })
 
     # ------------------------------------------------------------------
-    # Static files: apps/web only, read-only, traversal protected
+    # Static files: read-only whitelist under apps/web, traversal protected
     # ------------------------------------------------------------------
     def _handle_static(self, raw_path):
-        prefix = "/web/"
-        if not raw_path.startswith(prefix):
-            raise ApiError(404, "NOT_FOUND", "static resource not found")
-        raw_rest = raw_path[len(prefix):]
-        if not raw_rest or raw_rest.endswith("/"):
-            raise ApiError(404, "NOT_FOUND", "static resource not found")
-        if "\\" in raw_rest or "\x00" in raw_rest:
+        status, resolved = webstatic.resolve_web_path(self._config().web_root, raw_path)
+        if status == 403:
             raise ApiError(403, "DENIED", "path traversal is not allowed")
-        decoded = raw_rest
-        for _ in range(3):
-            next_value = unquote(decoded)
-            if next_value == decoded:
-                break
-            decoded = next_value
-        if "\\" in decoded or "\x00" in decoded:
-            raise ApiError(403, "DENIED", "path traversal is not allowed")
-        if decoded.startswith("/") or re.match(r"^[A-Za-z]:", decoded):
-            raise ApiError(403, "DENIED", "absolute paths are not allowed")
-        segments = decoded.split("/")
-        for seg in segments:
-            if seg == ".." or ":" in seg:
-                raise ApiError(403, "DENIED", "path traversal is not allowed")
-        parts = [seg for seg in segments if seg not in ("", ".")]
-        if not parts:
-            raise ApiError(404, "NOT_FOUND", "static resource not found")
-        web_root = self._config().web_root
-        if not web_root.exists():
-            raise ApiError(404, "NOT_FOUND", "static resource not found")
-        candidate = web_root.joinpath(*parts)
-        try:
-            resolved = candidate.resolve(strict=True)
-        except (FileNotFoundError, RuntimeError, OSError):
-            raise ApiError(404, "NOT_FOUND", "static resource not found")
-        try:
-            resolved.relative_to(web_root)
-        except ValueError:
-            raise ApiError(403, "DENIED", "path traversal is not allowed")
-        if not resolved.is_file():
+        if status != 200 or resolved is None:
             raise ApiError(404, "NOT_FOUND", "static resource not found")
         try:
             data = resolved.read_bytes()
@@ -582,6 +601,16 @@ class Handler(BaseHTTPRequestHandler):
             if effective != "GET":
                 raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
             return self._handle_preview(match.group(1))
+        match = API_CONFIRMATIONS_RE.fullmatch(path)
+        if match:
+            if effective != "GET":
+                raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
+            return self._handle_list_confirmations(match.group(1))
+        match = API_CONFIRMATION_RE.fullmatch(path)
+        if match:
+            if effective != "GET":
+                raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
+            return self._handle_confirmation_status(match.group(1), unquote(match.group(2)))
         match = API_TEMPLATES_RE.fullmatch(path)
         if match:
             if effective != "GET":
@@ -1055,8 +1084,40 @@ class Handler(BaseHTTPRequestHandler):
             "note": "本地开发服务未接入视频生成/播放能力，无视频原片；当前仅返回真实上传照片的原片预览。",
         })
 
+    def _handle_list_confirmations(self, shop_id):
+        conn = db.connect(self._config().db_path)
+        try:
+            shop = self._require_shop(conn, shop_id)
+            rows = db.list_confirmations(conn, shop["tenant"], shop["id"])
+            items = []
+            for row in rows:
+                status = _serialize_confirmation(conn, shop, row)
+                status["trace"] = self.trace
+                items.append(status)
+        finally:
+            conn.close()
+        self._send_json(200, {
+            "trace": self.trace,
+            "shop_id": shop["id"],
+            "count": len(items),
+            "confirmations": items,
+        })
+
+    def _handle_confirmation_status(self, shop_id, item):
+        conn = db.connect(self._config().db_path)
+        try:
+            shop = self._require_shop(conn, shop_id)
+            row = db.get_latest_confirmation(conn, shop["tenant"], shop["id"], item)
+            if row is None:
+                raise ApiError(404, "NOT_FOUND", "confirmation not found for item")
+            status = _serialize_confirmation(conn, shop, row)
+        finally:
+            conn.close()
+        status["trace"] = self.trace
+        self._send_json(200, status)
+
     # ------------------------------------------------------------------
-    # /v1 contract routes implemented by BE02 (upload, recommend)
+    # /v1 contract routes implemented by BE02
     # ------------------------------------------------------------------
     def _route_v1(self, method, path):
         if path == "/v1/upload":
@@ -1067,9 +1128,26 @@ class Handler(BaseHTTPRequestHandler):
             if method != "POST":
                 raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
             return self._handle_v1_recommend()
+        if path == "/v1/preview":
+            if method != "POST":
+                raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
+            return self._handle_v1_preview()
+        if path == "/v1/playback":
+            if method != "POST":
+                raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
+            return self._handle_v1_playback()
+        match = MEDIA_PATH_RE.fullmatch(path)
+        if match:
+            if method not in ("GET", "HEAD"):
+                raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
+            return self._handle_v1_media(match.group(1))
+        if path == "/v1/confirm":
+            if method != "POST":
+                raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
+            return self._handle_v1_confirm()
         if path in UNIMPLEMENTED_V1:
             raise ApiError(501, "NOT_IMPLEMENTED",
-                           "endpoint %s is outside BE02 scope and not implemented" % path)
+                           "endpoint %s is outside BE02 phase 2 scope and not implemented" % path)
         raise ApiError(404, "NOT_FOUND", "contract route not found")
 
     def _handle_v1_upload(self):
@@ -1208,6 +1286,589 @@ class Handler(BaseHTTPRequestHandler):
             conn.close()
         return self._send_raw_json(200, body_text)
 
+    # ------------------------------------------------------------------
+    # /v1/preview, /v1/playback, media URL, /v1/confirm (phase 2)
+    # ------------------------------------------------------------------
+    def _handle_v1_preview(self):
+        self._reject_missing_credentials()
+        body = self._read_json(max_bytes=256 * 1024)
+        key = self._idempotency_key(required=True)
+        fields = _validate_preview_body(body)
+        conn = db.connect(self._config().db_path)
+        status_code = 200
+        body_text = None
+        replay = False
+        has_video = False
+        headers = {}
+        try:
+            shop = self._resolve_v1_shop(conn, fields["tenant"], fields["store"])
+            tenant = shop["tenant"]
+            store = shop["id"]
+            actor = shop["owner"]
+            templates = db.list_templates(conn)
+            try:
+                template = workflow.parse_template_version(fields["templateVersion"], templates)
+            except ValueError as err:
+                raise ApiError(422, "INVALID", str(err))
+            if template["category"] != shop["category"]:
+                raise ApiError(422, "INVALID", "template category does not match shop category")
+            photo_hashes = {row["sha256"] for row in db.list_photos(conn, store)}
+            try:
+                bindings = workflow.normalize_bindings(fields["bindings"], template, photo_hashes)
+            except ValueError as err:
+                raise ApiError(422, "INVALID", str(err))
+            digest = db.digest_json({
+                "op": "preview", "tenant": tenant, "store": store, "item": fields["item"],
+                "expectedRevision": fields["expectedRevision"],
+                "originalId": fields["originalId"],
+                "originalVersion": fields["originalVersion"],
+                "sourceHash": fields["sourceHash"],
+                "templateVersion": fields["templateVersion"],
+                "bindings": bindings, "paramsHash": fields["paramsHash"],
+            })
+            cfg = self._config()
+            video_path = _resolve_preview_video(cfg, template["template_id"])
+            video_sha = None
+            if video_path is not None:
+                try:
+                    video_sha = _sha256_file(video_path)
+                except OSError:
+                    video_path = None
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                existing = db.idem_get(conn, tenant, store, actor, "preview", key)
+                if existing:
+                    if existing["request_hash"] != digest:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT",
+                                       "Idempotency-Key was reused with a different request")
+                    conn.commit()
+                    status_code = existing["status_code"]
+                    body_text = existing["response_body"]
+                    replay = True
+                    try:
+                        stored = json.loads(body_text)
+                        has_video = "/v1/playback/media/" in str(stored.get("original", ""))
+                    except Exception:
+                        has_video = False
+                else:
+                    latest = db.get_latest_revision(conn, tenant, store, fields["item"])
+                    current_rev = int(latest["revision"]) if latest is not None else 0
+                    if fields["expectedRevision"] != current_rev:
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "expectedRevision %d does not match current revision %d"
+                            % (fields["expectedRevision"], current_rev),
+                        )
+                    has_video = video_path is not None and fields["sourceHash"] == video_sha
+                    if not has_video and fields["sourceHash"] not in photo_hashes:
+                        conn.rollback()
+                        raise ApiError(
+                            422, "INVALID",
+                            "sourceHash does not match any photo of this shop or the preview video digest",
+                        )
+                    new_rev = current_rev + 1
+                    snapshot = workflow.make_snapshot(
+                        tenant, store, fields["item"], new_rev, template,
+                        fields["originalId"], fields["originalVersion"], fields["sourceHash"],
+                        fields["templateVersion"], bindings, fields["paramsHash"],
+                        has_video, template["template_id"] if has_video else "",
+                    )
+                    snapshot_json = db.canonical_json(snapshot)
+                    snapshot_hash = workflow.hash_snapshot(snapshot)
+                    now = db.now_ms()
+                    conn.execute(
+                        "INSERT INTO revisions(tenant, shop_id, item, revision, snapshot_json, snapshot_hash,"
+                        " template_id, template_version, original_id, original_version, source_hash, params_hash,"
+                        " has_video, confirmable, missing_slots_json, actor, created_at)"
+                        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            tenant, store, fields["item"], new_rev, snapshot_json, snapshot_hash,
+                            template["template_id"], fields["templateVersion"], fields["originalId"],
+                            fields["originalVersion"], fields["sourceHash"], fields["paramsHash"],
+                            1 if has_video else 0, 1 if snapshot["confirmable"] else 0,
+                            db.canonical_json(snapshot["missingSlots"]), actor, now,
+                        ),
+                    )
+                    conn.execute(
+                        "UPDATE confirmations SET invalidated_at=?, invalidated_reason=?"
+                        " WHERE tenant=? AND shop_id=? AND item=? AND invalidated_at IS NULL",
+                        (now, "superseded_by_revision_%d" % new_rev, tenant, store, fields["item"]),
+                    )
+                    session_id = "sess_" + secrets.token_urlsafe(24)
+                    session_hash = db.hash_token(session_id)
+                    session_expires = now + cfg.session_ttl_ms
+                    conn.execute(
+                        "INSERT INTO preview_sessions(session_hash, tenant, shop_id, actor, item, revision,"
+                        " snapshot_hash, original_id, original_version, source_hash, template_version,"
+                        " has_video, played_at, expires_ms, created_at)"
+                        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            session_hash, tenant, store, actor, fields["item"], new_rev, snapshot_hash,
+                            fields["originalId"], fields["originalVersion"], fields["sourceHash"],
+                            fields["templateVersion"], 1 if has_video else 0, None, session_expires, now,
+                        ),
+                    )
+                    if has_video:
+                        media_expires = now + cfg.media_ttl_ms
+                        original_token = "mt_" + secrets.token_urlsafe(32)
+                        preview_token = "mt_" + secrets.token_urlsafe(32)
+                        for token_value, token_kind in (
+                            (original_token, "original"), (preview_token, "preview")
+                        ):
+                            conn.execute(
+                                "INSERT INTO media_tokens(token_hash, kind, tenant, shop_id, actor, item,"
+                                " revision, snapshot_hash, session_hash, template_id, template_version,"
+                                " source_hash, expires_ms, used_at, created_at)"
+                                " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                (
+                                    db.hash_token(token_value), token_kind, tenant, store, actor,
+                                    fields["item"], new_rev, snapshot_hash, session_hash,
+                                    template["template_id"], fields["templateVersion"],
+                                    fields["sourceHash"], media_expires, None, now,
+                                ),
+                            )
+                        original_url = "/v1/playback/media/" + original_token
+                        preview_url = "/v1/playback/media/" + preview_token
+                    else:
+                        original_url = "/api/shops/%s/photos/%s/content" % (store, fields["sourceHash"])
+                        preview_url = original_url
+                    response_obj = {
+                        "trace": self.trace,
+                        "item": fields["item"],
+                        "revision": new_rev,
+                        "preview": preview_url,
+                        "sessionId": session_id,
+                        "original": original_url,
+                        "missingSlots": snapshot["missingSlots"],
+                        "confirmable": bool(snapshot["confirmable"]),
+                    }
+                    body_text = db.canonical_json(response_obj)
+                    db.idem_put(conn, tenant, store, actor, "preview", key, digest, 200, body_text)
+                    conn.commit()
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                raise
+            headers["X-Has-Video"] = "true" if has_video else "false"
+            headers["X-Video-Status"] = "available" if has_video else "not_available"
+            if replay:
+                headers["Idempotent-Replay"] = "true"
+        finally:
+            conn.close()
+        return self._send_raw_json(status_code, body_text, headers)
+
+    def _handle_v1_playback(self):
+        self._reject_missing_credentials()
+        body = self._read_json(max_bytes=256 * 1024)
+        key = self._idempotency_key(required=True)
+        fields = _validate_playback_body(body)
+        conn = db.connect(self._config().db_path)
+        status_code = 200
+        body_text = None
+        replay = False
+        try:
+            shop = self._resolve_v1_shop(conn, fields["tenant"], fields["store"])
+            tenant = shop["tenant"]
+            store = shop["id"]
+            actor = shop["owner"]
+            digest = db.digest_json({
+                "op": "playback", "tenant": tenant, "store": store, "item": fields["item"],
+                "revision": fields["revision"], "originalId": fields["originalId"],
+                "originalVersion": fields["originalVersion"], "sourceHash": fields["sourceHash"],
+                "templateVersion": fields["templateVersion"], "sessionId": fields["sessionId"],
+            })
+            cfg = self._config()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                existing = db.idem_get(conn, tenant, store, actor, "playback", key)
+                if existing:
+                    if existing["request_hash"] != digest:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT",
+                                       "Idempotency-Key was reused with a different request")
+                    conn.commit()
+                    status_code = existing["status_code"]
+                    body_text = existing["response_body"]
+                    replay = True
+                else:
+                    session = db.get_session(conn, db.hash_token(fields["sessionId"]))
+                    if session is None:
+                        conn.rollback()
+                        raise ApiError(403, "DENIED", "invalid or tampered preview session")
+                    if session["tenant"] != tenant or session["shop_id"] != store:
+                        conn.rollback()
+                        raise ApiError(403, "DENIED", "preview session belongs to another store")
+                    if session["actor"] != actor:
+                        conn.rollback()
+                        raise ApiError(403, "DENIED", "preview session belongs to another user")
+                    now = db.now_ms()
+                    if int(session["expires_ms"]) <= now:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "preview session has expired")
+                    if session["item"] != fields["item"] or int(session["revision"]) != fields["revision"]:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "preview session item or revision mismatch")
+                    latest = db.get_latest_revision(conn, tenant, store, fields["item"])
+                    if (latest is None or int(latest["revision"]) != fields["revision"]
+                            or latest["snapshot_hash"] != session["snapshot_hash"]):
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "preview revision changed; re-preview required")
+                    if (session["original_id"] != fields["originalId"]
+                            or int(session["original_version"]) != fields["originalVersion"]
+                            or session["source_hash"] != fields["sourceHash"]
+                            or session["template_version"] != fields["templateVersion"]):
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "playback request does not match preview snapshot")
+                    snapshot = json.loads(latest["snapshot_json"])
+                    if not snapshot.get("confirmable"):
+                        missing = snapshot.get("missingSlots") or []
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "preview snapshot is incomplete; missing required slots",
+                            headers={"X-Missing-Slots": ",".join(missing)} if missing else None,
+                        )
+                    has_video = bool(snapshot.get("hasVideo"))
+                    if has_video:
+                        video_path = _resolve_preview_video(
+                            cfg, snapshot.get("videoTemplateId") or latest["template_id"])
+                        if video_path is None:
+                            conn.rollback()
+                            raise ApiError(409, "CONFLICT", "preview video is not available")
+                        try:
+                            actual_sha = _sha256_file(video_path)
+                        except OSError:
+                            conn.rollback()
+                            raise ApiError(409, "CONFLICT", "preview video cannot be read")
+                        if actual_sha != fields["sourceHash"]:
+                            conn.rollback()
+                            raise ApiError(409, "CONFLICT", "preview video digest mismatch")
+                        if session["played_at"] is None:
+                            conn.rollback()
+                            raise ApiError(
+                                409, "CONFLICT",
+                                "original video has not been fully played; play the original URL first",
+                            )
+                    if db.get_event_by_session(conn, session["session_hash"]) is not None:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT",
+                                       "playback credential already issued for this preview session")
+                    event_token = "evt_" + secrets.token_urlsafe(32)
+                    event_hash = db.hash_token(event_token)
+                    expires_ms = now + cfg.playback_ttl_ms
+                    conn.execute(
+                        "INSERT INTO playback_events(event_hash, tenant, shop_id, actor, item, revision,"
+                        " original_id, original_version, source_hash, template_version, snapshot_hash,"
+                        " session_hash, has_video, expires_ms, used_at, created_at)"
+                        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            event_hash, tenant, store, actor, fields["item"], fields["revision"],
+                            fields["originalId"], fields["originalVersion"], fields["sourceHash"],
+                            fields["templateVersion"], latest["snapshot_hash"], session["session_hash"],
+                            1 if has_video else 0, expires_ms, None, now,
+                        ),
+                    )
+                    response_obj = {
+                        "trace": self.trace,
+                        "playbackEvent": event_token,
+                        "expiresMs": expires_ms,
+                    }
+                    body_text = db.canonical_json(response_obj)
+                    db.idem_put(conn, tenant, store, actor, "playback", key, digest, 200, body_text)
+                    conn.commit()
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                raise
+        finally:
+            conn.close()
+        headers = {"Idempotent-Replay": "true"} if replay else None
+        return self._send_raw_json(status_code, body_text, headers)
+
+    def _handle_v1_confirm(self):
+        self._reject_missing_credentials()
+        body = self._read_json(max_bytes=256 * 1024)
+        key = self._idempotency_key(required=True)
+        fields = _validate_confirm_body(body)
+        conn = db.connect(self._config().db_path)
+        status_code = 200
+        body_text = None
+        replay = False
+        try:
+            shop = self._resolve_v1_shop(conn, fields["tenant"], fields["store"])
+            tenant = shop["tenant"]
+            store = shop["id"]
+            actor = shop["owner"]
+            templates = db.list_templates(conn)
+            try:
+                template = workflow.parse_template_version(fields["templateVersion"], templates)
+            except ValueError as err:
+                raise ApiError(422, "INVALID", str(err))
+            if template["category"] != shop["category"]:
+                raise ApiError(422, "INVALID", "template category does not match shop category")
+            photo_hashes = {row["sha256"] for row in db.list_photos(conn, store)}
+            try:
+                bindings = workflow.normalize_bindings(fields["bindings"], template, photo_hashes)
+            except ValueError as err:
+                raise ApiError(422, "INVALID", str(err))
+            missing = workflow.missing_required_slots(template, bindings)
+            if not workflow.is_complete(template, bindings):
+                raise ApiError(
+                    422, "INVALID",
+                    "required slot bindings are missing: %s" % ",".join(missing),
+                    headers={"X-Missing-Slots": ",".join(missing)} if missing else None,
+                )
+            digest = db.digest_json({
+                "op": "confirm", "tenant": tenant, "store": store, "item": fields["item"],
+                "revision": fields["revision"], "originalId": fields["originalId"],
+                "originalVersion": fields["originalVersion"], "sourceHash": fields["sourceHash"],
+                "templateVersion": fields["templateVersion"], "bindings": bindings,
+                "paramsHash": fields["paramsHash"], "playbackEvent": fields["playbackEvent"],
+            })
+            cfg = self._config()
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                existing = db.idem_get(conn, tenant, store, actor, "confirm", key)
+                if existing:
+                    if existing["request_hash"] != digest:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT",
+                                       "Idempotency-Key was reused with a different request")
+                    stored = json.loads(existing["response_body"])
+                    confirmation_row = None
+                    if isinstance(stored, dict) and isinstance(stored.get("confirmation"), str):
+                        confirmation_row = db.get_confirmation_by_token_hash(
+                            conn, db.hash_token(stored["confirmation"]))
+                    latest = db.get_latest_revision(conn, tenant, store, fields["item"])
+                    if (confirmation_row is not None and latest is not None
+                            and int(confirmation_row["revision"]) == int(latest["revision"])
+                            and confirmation_row["snapshot_hash"] == latest["snapshot_hash"]
+                            and confirmation_row["invalidated_at"] is None):
+                        conn.commit()
+                        status_code = existing["status_code"]
+                        body_text = existing["response_body"]
+                        replay = True
+                    else:
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "confirmation is stale or invalidated; re-preview and re-confirm required",
+                        )
+                else:
+                    event = db.get_event(conn, db.hash_token(fields["playbackEvent"]))
+                    if event is None:
+                        conn.rollback()
+                        raise ApiError(403, "DENIED", "invalid or tampered playback credential")
+                    if event["tenant"] != tenant or event["shop_id"] != store:
+                        conn.rollback()
+                        raise ApiError(403, "DENIED", "playback credential belongs to another store")
+                    if event["actor"] != actor:
+                        conn.rollback()
+                        raise ApiError(403, "DENIED", "playback credential belongs to another user")
+                    now = db.now_ms()
+                    if event["used_at"] is not None:
+                        conn.rollback()
+                        raise ApiError(403, "DENIED", "playback credential has already been used")
+                    if int(event["expires_ms"]) <= now:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "playback credential has expired")
+                    latest = db.get_latest_revision(conn, tenant, store, fields["item"])
+                    if latest is None:
+                        conn.rollback()
+                        raise ApiError(409, "CONFLICT", "no preview revision exists for this item")
+                    if (event["item"] != fields["item"]
+                            or int(event["revision"]) != fields["revision"]
+                            or int(latest["revision"]) != fields["revision"]
+                            or event["snapshot_hash"] != latest["snapshot_hash"]
+                            or event["original_id"] != fields["originalId"]
+                            or int(event["original_version"]) != fields["originalVersion"]
+                            or event["source_hash"] != fields["sourceHash"]
+                            or event["template_version"] != fields["templateVersion"]):
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "confirmation request does not match the current revision snapshot",
+                        )
+                    current_snapshot = json.loads(latest["snapshot_json"])
+                    request_snapshot = workflow.make_snapshot(
+                        tenant, store, fields["item"], fields["revision"], template,
+                        fields["originalId"], fields["originalVersion"], fields["sourceHash"],
+                        fields["templateVersion"], bindings, fields["paramsHash"],
+                        bool(current_snapshot.get("hasVideo")),
+                        current_snapshot.get("videoTemplateId", ""),
+                    )
+                    if request_snapshot != current_snapshot:
+                        conn.rollback()
+                        raise ApiError(
+                            409, "CONFLICT",
+                            "same-version snapshot mismatch; confirmation rejected",
+                        )
+                    if not current_snapshot.get("confirmable"):
+                        missing_list = current_snapshot.get("missingSlots") or []
+                        conn.rollback()
+                        raise ApiError(
+                            422, "INVALID", "preview snapshot is incomplete",
+                            headers={"X-Missing-Slots": ",".join(missing_list)} if missing_list else None,
+                        )
+                    if current_snapshot.get("hasVideo"):
+                        video_path = _resolve_preview_video(
+                            cfg, current_snapshot.get("videoTemplateId") or latest["template_id"])
+                        if video_path is None:
+                            conn.rollback()
+                            raise ApiError(409, "CONFLICT", "preview video is not available")
+                        try:
+                            actual_sha = _sha256_file(video_path)
+                        except OSError:
+                            conn.rollback()
+                            raise ApiError(409, "CONFLICT", "preview video cannot be read")
+                        if actual_sha != fields["sourceHash"]:
+                            conn.rollback()
+                            raise ApiError(409, "CONFLICT", "preview video digest mismatch")
+                    cursor = conn.execute(
+                        "UPDATE playback_events SET used_at=? WHERE event_hash=? AND used_at IS NULL",
+                        (now, event["event_hash"]),
+                    )
+                    if cursor.rowcount != 1:
+                        conn.rollback()
+                        raise ApiError(403, "DENIED", "playback credential has already been used")
+                    confirmation_token = "cf_" + secrets.token_urlsafe(32)
+                    confirmation_id = "cfid_" + secrets.token_hex(8)
+                    conn.execute(
+                        "INSERT INTO confirmations(id, token_hash, tenant, shop_id, actor, item, revision,"
+                        " template_version, snapshot_hash, snapshot_json, event_hash, created_at,"
+                        " invalidated_at, invalidated_reason)"
+                        " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (
+                            confirmation_id, db.hash_token(confirmation_token), tenant, store, actor,
+                            fields["item"], fields["revision"], fields["templateVersion"],
+                            latest["snapshot_hash"], latest["snapshot_json"], event["event_hash"],
+                            now, None, None,
+                        ),
+                    )
+                    response_obj = {"trace": self.trace, "confirmation": confirmation_token}
+                    body_text = db.canonical_json(response_obj)
+                    db.idem_put(conn, tenant, store, actor, "confirm", key, digest, 200, body_text)
+                    conn.commit()
+            except Exception:
+                try:
+                    conn.rollback()
+                except Exception:
+                    pass
+                raise
+        finally:
+            conn.close()
+        headers = {"Idempotent-Replay": "true"} if replay else None
+        return self._send_raw_json(status_code, body_text, headers)
+
+    def _handle_v1_media(self, token):
+        cfg = self._config()
+        token_hash = db.hash_token(token)
+        conn = db.connect(cfg.db_path)
+        total = 0
+        status = 200
+        start = 0
+        end = 0
+        payload = b""
+        try:
+            row = db.get_media_token(conn, token_hash)
+            if row is None:
+                raise ApiError(403, "DENIED", "invalid or tampered playback URL")
+            shop = db.get_shop(conn, row["shop_id"])
+            if shop is None or shop["tenant"] != row["tenant"] or row["actor"] != shop["owner"]:
+                raise ApiError(403, "DENIED", "playback URL is not valid for this store")
+            if self._has_any_credential():
+                if not self._authorize_shop(shop):
+                    raise ApiError(403, "DENIED", "credentials do not grant access to this store")
+            now = db.now_ms()
+            if int(row["expires_ms"]) <= now:
+                raise ApiError(410, "EXPIRED", "playback URL has expired")
+            session = db.get_session(conn, row["session_hash"])
+            if (session is None or session["tenant"] != row["tenant"]
+                    or session["shop_id"] != row["shop_id"]
+                    or session["actor"] != row["actor"]
+                    or session["item"] != row["item"]
+                    or int(session["revision"]) != int(row["revision"])
+                    or session["snapshot_hash"] != row["snapshot_hash"]
+                    or session["template_version"] != row["template_version"]
+                    or session["source_hash"] != row["source_hash"]):
+                raise ApiError(403, "DENIED", "playback session does not match credential")
+            if int(session["expires_ms"]) <= now:
+                raise ApiError(410, "EXPIRED", "preview session has expired")
+            latest = db.get_latest_revision(conn, row["tenant"], row["shop_id"], row["item"])
+            if (latest is None or int(latest["revision"]) != int(row["revision"])
+                    or latest["snapshot_hash"] != row["snapshot_hash"]
+                    or latest["template_version"] != row["template_version"]
+                    or latest["source_hash"] != row["source_hash"]):
+                raise ApiError(409, "CONFLICT",
+                               "preview revision or template version changed; re-preview required")
+            if row["used_at"] is not None:
+                raise ApiError(403, "DENIED", "playback URL has already been used")
+            video_path = _resolve_preview_video(cfg, row["template_id"])
+            if video_path is None:
+                raise ApiError(409, "CONFLICT", "preview video is not available")
+            try:
+                data = video_path.read_bytes()
+            except OSError:
+                raise ApiError(409, "CONFLICT", "preview video cannot be read")
+            actual_sha = hashlib.sha256(data).hexdigest()
+            if actual_sha != row["source_hash"]:
+                raise ApiError(409, "CONFLICT", "preview video digest mismatch")
+            total = len(data)
+            if total <= 0:
+                raise ApiError(409, "CONFLICT", "preview video is empty")
+            range_header = self.headers.get("Range")
+            if range_header is not None:
+                parsed = _parse_range(range_header, total)
+                if parsed is None:
+                    raise ApiError(
+                        416, "RANGE_NOT_SATISFIABLE", "invalid or unsatisfiable Range",
+                        headers={"Content-Range": "bytes */%d" % total, "Accept-Ranges": "bytes"},
+                    )
+                start, end = parsed
+                status = 206
+            else:
+                start, end = 0, total - 1
+            payload = data[start:end + 1]
+            is_get = getattr(self, "_method", "GET") == "GET"
+            if is_get:
+                conn.execute("BEGIN IMMEDIATE")
+                try:
+                    cursor = conn.execute(
+                        "UPDATE media_tokens SET used_at=? WHERE token_hash=? AND used_at IS NULL",
+                        (now, token_hash),
+                    )
+                    if cursor.rowcount != 1:
+                        conn.rollback()
+                        raise ApiError(403, "DENIED", "playback URL has already been used")
+                    if row["kind"] == "original":
+                        conn.execute(
+                            "UPDATE preview_sessions SET played_at=?"
+                            " WHERE session_hash=? AND played_at IS NULL",
+                            (now, row["session_hash"]),
+                        )
+                    conn.commit()
+                except Exception:
+                    try:
+                        conn.rollback()
+                    except Exception:
+                        pass
+                    raise
+        finally:
+            conn.close()
+        headers = {"Accept-Ranges": "bytes", "Cache-Control": "private, no-store"}
+        if status == 206:
+            headers["Content-Range"] = "bytes %d-%d/%d" % (start, end, total)
+        return self._send_raw(
+            status, payload, "video/mp4", headers,
+            head_only=(getattr(self, "_method", "GET") != "GET"),
+        )
+
 
 def _sanitize_filename(name):
     if not name:
@@ -1244,6 +1905,198 @@ def _body_text(body, name):
     return value.strip()
 
 
+def _check_exact_keys(body, allowed_keys):
+    extra = set(body.keys()) - allowed_keys
+    missing = allowed_keys - set(body.keys())
+    if extra:
+        raise ApiError(422, "INVALID",
+                       "unexpected request fields: %s" % ",".join(sorted(extra)))
+    if missing:
+        raise ApiError(422, "INVALID",
+                       "missing required fields: %s" % ",".join(sorted(missing)))
+
+
+def _require_str_field(body, name, max_len=512):
+    value = body.get(name)
+    if not isinstance(value, str) or not value.strip():
+        raise ApiError(422, "INVALID", "%s is required and must be a non-empty string" % name)
+    value = value.strip()
+    if len(value) > max_len:
+        raise ApiError(422, "INVALID", "%s is too long" % name)
+    return value
+
+
+def _require_int_field(body, name, minimum):
+    value = body.get(name)
+    if not workflow.is_int(value) or value < minimum:
+        raise ApiError(422, "INVALID", "%s must be an integer >= %d" % (name, minimum))
+    return int(value)
+
+
+def _validate_preview_body(body):
+    _check_exact_keys(body, PREVIEW_REQUEST_KEYS)
+    return {
+        "tenant": _require_str_field(body, "tenant", 64),
+        "store": _require_str_field(body, "store", 64),
+        "item": _require_str_field(body, "item", 128),
+        "expectedRevision": _require_int_field(body, "expectedRevision", 0),
+        "originalId": _require_str_field(body, "originalId", 256),
+        "originalVersion": _require_int_field(body, "originalVersion", 1),
+        "sourceHash": _require_str_field(body, "sourceHash", 256),
+        "templateVersion": _require_str_field(body, "templateVersion", 128),
+        "bindings": body.get("bindings"),
+        "paramsHash": _require_str_field(body, "paramsHash", 256),
+    }
+
+
+def _validate_playback_body(body):
+    _check_exact_keys(body, PLAYBACK_REQUEST_KEYS)
+    return {
+        "tenant": _require_str_field(body, "tenant", 64),
+        "store": _require_str_field(body, "store", 64),
+        "item": _require_str_field(body, "item", 128),
+        "revision": _require_int_field(body, "revision", 1),
+        "originalId": _require_str_field(body, "originalId", 256),
+        "originalVersion": _require_int_field(body, "originalVersion", 1),
+        "sourceHash": _require_str_field(body, "sourceHash", 256),
+        "templateVersion": _require_str_field(body, "templateVersion", 128),
+        "sessionId": _require_str_field(body, "sessionId", 256),
+    }
+
+
+def _validate_confirm_body(body):
+    _check_exact_keys(body, CONFIRM_REQUEST_KEYS)
+    bindings = body.get("bindings")
+    if not isinstance(bindings, list):
+        raise ApiError(422, "INVALID", "bindings must be an array")
+    return {
+        "tenant": _require_str_field(body, "tenant", 64),
+        "store": _require_str_field(body, "store", 64),
+        "item": _require_str_field(body, "item", 128),
+        "revision": _require_int_field(body, "revision", 1),
+        "originalId": _require_str_field(body, "originalId", 256),
+        "originalVersion": _require_int_field(body, "originalVersion", 1),
+        "sourceHash": _require_str_field(body, "sourceHash", 256),
+        "templateVersion": _require_str_field(body, "templateVersion", 128),
+        "bindings": bindings,
+        "paramsHash": _require_str_field(body, "paramsHash", 256),
+        "playbackEvent": _require_str_field(body, "playbackEvent", 512),
+    }
+
+
+def _resolve_preview_video(cfg, template_id):
+    preview_dir = cfg.preview_dir
+    if preview_dir is None:
+        return None
+    template_id = str(template_id or "")
+    if template_id not in ALLOWED_PREVIEW_TEMPLATE_IDS:
+        return None
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", template_id):
+        return None
+    try:
+        root = Path(preview_dir).resolve()
+        if not root.is_dir():
+            return None
+        candidate = root / (template_id + ".mp4")
+        if candidate.is_symlink():
+            return None
+        resolved = candidate.resolve(strict=True)
+        resolved.relative_to(root)
+        if not resolved.is_file():
+            return None
+        return resolved
+    except (FileNotFoundError, RuntimeError, OSError, ValueError):
+        return None
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(65536)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _parse_range(header, total):
+    if not isinstance(header, str):
+        return None
+    value = header.strip()
+    if not value.lower().startswith("bytes="):
+        return None
+    spec = value[6:].strip()
+    if not spec or "," in spec or "-" not in spec:
+        return None
+    first, last = spec.split("-", 1)
+    first = first.strip()
+    last = last.strip()
+    if total <= 0:
+        return None
+    if first == "":
+        if not last.isdigit():
+            return None
+        suffix = int(last)
+        if suffix <= 0:
+            return None
+        return max(0, total - suffix), total - 1
+    if not first.isdigit():
+        return None
+    start = int(first)
+    if start >= total:
+        return None
+    if last == "":
+        return start, total - 1
+    if not last.isdigit():
+        return None
+    end = int(last)
+    if end < start:
+        return None
+    if end >= total:
+        end = total - 1
+    return start, end
+
+
+def _serialize_confirmation(conn, shop, row):
+    latest = db.get_latest_revision(conn, shop["tenant"], shop["id"], row["item"])
+    current_revision = int(latest["revision"]) if latest is not None else None
+    current_template_version = latest["template_version"] if latest is not None else None
+    current_snapshot_hash = latest["snapshot_hash"] if latest is not None else None
+    valid = (
+        row["invalidated_at"] is None
+        and current_revision is not None
+        and int(row["revision"]) == current_revision
+        and current_snapshot_hash == row["snapshot_hash"]
+    )
+    out = {
+        "shop_id": shop["id"],
+        "item": row["item"],
+        "status": "valid" if valid else "needs_reconfirm",
+        "valid": valid,
+        "needs_reconfirm": not valid,
+        "confirmation_id": row["id"],
+        "revision": int(row["revision"]),
+        "template_version": row["template_version"],
+        "current_revision": current_revision,
+        "current_template_version": current_template_version,
+        "snapshot_changed": bool(current_snapshot_hash != row["snapshot_hash"]),
+        "created_at": row["created_at"],
+        "invalidated_at": row["invalidated_at"],
+        "invalidated_reason": row["invalidated_reason"],
+    }
+    if not valid:
+        if row["invalidated_at"] is not None:
+            out["reason"] = row["invalidated_reason"] or "superseded"
+        elif current_revision is None:
+            out["reason"] = "no_current_revision"
+        elif current_revision != int(row["revision"]):
+            out["reason"] = "revision_changed"
+        else:
+            out["reason"] = "snapshot_changed"
+    return out
+
+
 def _env_int(name, default):
     raw = os.environ.get(name)
     if raw is None or not raw.strip():
@@ -1276,7 +2129,23 @@ def build_parser():
                              "env SHOPFLOW_MAX_UPLOAD_BYTES)")
     parser.add_argument("--access-log", action="store_true",
                         default=os.environ.get("SHOPFLOW_ACCESS_LOG", "").lower() in ("1", "true", "yes"),
-                        help="write HTTP access logs to stderr (env SHOPFLOW_ACCESS_LOG=1)")
+                        help="write HTTP access logs to stderr (env SHOPFLOW_ACCESS_LOG=1; media tokens are redacted)")
+    parser.add_argument("--preview-dir",
+                        default=os.environ.get("SHOPFLOW_PREVIEW_DIR") or "",
+                        help="optional read-only directory mapping whitelisted <template_id>.mp4 preview videos "
+                             "(env SHOPFLOW_PREVIEW_DIR; unset means no video available)")
+    parser.add_argument("--playback-ttl-ms", type=int,
+                        default=_env_int("SHOPFLOW_PLAYBACK_TTL_MS", DEFAULT_PLAYBACK_TTL_MS),
+                        help="playback credential lifetime in ms (default: 300000 = 5 minutes; "
+                             "env SHOPFLOW_PLAYBACK_TTL_MS)")
+    parser.add_argument("--media-ttl-ms", type=int,
+                        default=_env_int("SHOPFLOW_MEDIA_TTL_MS", DEFAULT_MEDIA_TTL_MS),
+                        help="preview media URL lifetime in ms (default: 300000 = 5 minutes; "
+                             "env SHOPFLOW_MEDIA_TTL_MS)")
+    parser.add_argument("--session-ttl-ms", type=int,
+                        default=_env_int("SHOPFLOW_SESSION_TTL_MS", DEFAULT_SESSION_TTL_MS),
+                        help="preview playback session lifetime in ms (default: 1800000 = 30 minutes; "
+                             "env SHOPFLOW_SESSION_TTL_MS)")
     return parser
 
 
@@ -1289,6 +2158,9 @@ def main(argv=None):
         parser.error("--max-upload-bytes must be >= 1")
     if not args.host.strip():
         parser.error("--host must not be empty")
+    for name in ("playback_ttl_ms", "media_ttl_ms", "session_ttl_ms"):
+        if getattr(args, name) < 1:
+            parser.error("--%s must be >= 1" % name.replace("_", "-"))
     try:
         data_dir = Path(args.data_dir).expanduser().resolve()
         data_dir.mkdir(parents=True, exist_ok=True)
@@ -1297,12 +2169,26 @@ def main(argv=None):
     db_path = data_dir / "shopflow.sqlite3"
     db.init_db(db_path)
     web_root = WEB_ROOT
+    preview_dir = None
+    if args.preview_dir and args.preview_dir.strip():
+        try:
+            candidate = Path(args.preview_dir).expanduser().resolve(strict=True)
+            if candidate.is_dir():
+                preview_dir = candidate
+            else:
+                print("WARNING --preview-dir is not a directory: %s" % candidate, file=sys.stderr)
+        except OSError as err:
+            print("WARNING --preview-dir cannot be resolved: %s" % err, file=sys.stderr)
     config = Config(
         data_dir=data_dir,
         db_path=db_path,
         web_root=web_root,
         max_upload_bytes=args.max_upload_bytes,
         access_log=args.access_log,
+        preview_dir=preview_dir,
+        playback_ttl_ms=args.playback_ttl_ms,
+        media_ttl_ms=args.media_ttl_ms,
+        session_ttl_ms=args.session_ttl_ms,
     )
     try:
         httpd = ShopFlowHTTPServer((args.host, args.port), Handler)
@@ -1325,6 +2211,8 @@ def main(argv=None):
     print("LISTENING http://%s:%d" % (args.host, actual_port), flush=True)
     print("DATA_DIR %s" % data_dir, file=sys.stderr, flush=True)
     print("WEB_ROOT %s" % web_root, file=sys.stderr, flush=True)
+    print("PREVIEW_DIR %s" % (preview_dir if preview_dir is not None else "not_configured"),
+          file=sys.stderr, flush=True)
     try:
         httpd.serve_forever(poll_interval=0.2)
     except KeyboardInterrupt:
