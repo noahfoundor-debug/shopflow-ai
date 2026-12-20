@@ -126,7 +126,7 @@ def enqueue(conn, cfg, scope, items):
                      (lid, batch, item, rev, cf["id"], cf["snapshot_hash"], attempt))
         conn.execute("INSERT INTO attempts(attempt,lineId,created_at) VALUES(?,?,?)",
                      (attempt, lid, db.now_ms()))
-        lines.append(dict(item=item, revision=rev, lineId=lid, attempt=attempt, state="queued"))
+        lines.append(dict(item=item, revision=rev, lineId=lid, attempt=attempt, state="queued", reason="NONE"))
     return dict(batch=batch, lines=lines)
 
 
@@ -192,8 +192,9 @@ def request(handler, op, body, key):
             if op == "status":
                 return db.canonical_json(dict(operate(conn, cfg, op, scope, body), trace=handler.trace)), False
             if op == "batch":
+                original = json.loads(old["response_body"])
                 rows = conn.execute(CURRENT + "WHERE b.tenant=? AND b.shop_id=? AND b.batch=?",
-                                    (*scope, json.loads(old["response_body"])["batch"])).fetchall()
+                                    (*scope, original["batch"])).fetchall()
             else:
                 rows = conn.execute(CURRENT + """JOIN attempts original ON original.lineId=i.lineId
                     WHERE b.tenant=? AND b.shop_id=? AND original.attempt=?""",
@@ -201,6 +202,11 @@ def request(handler, op, body, key):
             require(rows, 403, "DENIED")
             for row in rows:
                 recheck(conn, cfg, row)
+            if op == "batch":
+                # Pre-freeze records stored queued lines without a reason.
+                for entry in original["lines"]:
+                    entry.setdefault("reason", "NONE")
+                return db.canonical_json(original), True
             return old["response_body"], True
         result = operate(conn, cfg, op, scope, body)
         raw = db.canonical_json(dict(result, trace=handler.trace))

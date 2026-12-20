@@ -1,4 +1,5 @@
 import concurrent.futures
+import json
 import shutil
 import subprocess
 import sys
@@ -67,13 +68,16 @@ class BatchTests(BatchFixture):
         self.assertEqual(len({r.body for r in responses}), 1)
         self.assertEqual(conn.execute("SELECT count(*) FROM batches").fetchone()[0], 1)
         self.post("batch", dict(scope, items=[a]), 409, "same")
+        for response in responses:
+            self.assertEqual([r["reason"] for r in response.json()["lines"]], ["NONE", "NONE"])
         batch = responses[0].json()
         first, second = batch["lines"]
         query = dict(scope, batch=batch["batch"])
         self.post("status", dict(query, store=other["id"]), 403, auth={"X-Dev-User": "alice"})
         cancel = dict(scope, attempt=first["attempt"])
         retry = dict(query, attempt=second["attempt"], lineId=second["lineId"])
-        self.assertEqual(self.post("status", query, key="poll").json()["lines"][0]["reason"], "NONE")
+        queued = self.post("status", query, key="poll").json()["lines"]
+        self.assertEqual([r["reason"] for r in queued], ["NONE", "NONE"])
         self.post("status", dict(query, batch="changed"), 409, "poll")
         self.post("retry", retry, 409)
         def race(op, payload):
@@ -97,6 +101,13 @@ class BatchTests(BatchFixture):
         replay = self.post("batch", body, key="same")
         self.assertEqual(replay.body, responses[0].body)
         self.assertIn("true", replay.headers.values())
+        self.assertEqual([r["reason"] for r in replay.json()["lines"]], ["NONE", "NONE"])
+        legacy = replay.json()
+        for entry in legacy["lines"]:
+            del entry["reason"]
+        conn.execute("UPDATE idempotency SET response_body=? WHERE op='batch' AND key='same'",
+                     (json.dumps(legacy),))
+        self.assertEqual(self.post("batch", body, key="same").body, replay.body)
         time.sleep(1.05)
         cmd = [sys.executable, "-B", worker.__file__, "--data-dir", self.tmpdir,
                "--preview-dir", self.preview_dir, "--once"]
