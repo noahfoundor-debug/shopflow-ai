@@ -2,16 +2,20 @@
 
 零构建原生前端（HTML + CSS + 原生 ES Module JS），无第三方运行时依赖。**默认直连同源真实服务**（对齐 `services/api`、`contracts/openapi.local.json` 与 `contracts/openapi.intake.json`），仅当 URL 显式携带 `?mock=1` 时才进入明确标识的模拟模式。
 
-## FE07 视频入库与标签复核工作台
+## FE07 视频入库与标签复核工作台（对齐契约 a4f5d93）
 
-- 入口：顶栏下方「视频入库与标签复核」页签、制作页顶部入口卡片，或 URL `?view=intake`（可与 `?mock=1` 叠加）。
-- 手工导入与授权：选择本地视频后仅在浏览器计算原始字节 SHA-256（`sourceHash`）并本地预览；填写 `intake`（`manual_import` / `authorized_fetch`）、已暂存句柄 `sourceRef`、`grantId`、`sourceEvidence`，明确区分 `reference`（参考用途，显著标黄并禁止生成/入批）与 `production`（可用于生产）。
-- 免预填行业：默认不选行业（`industries=[]`、`confidence=0`），绝不用当前门店行业代替视频分类；也可按 45 组 782 标签（含 `aliases` / `active` / `legacy`）搜索并多选已知真值。
+- 入口：顶栏下方「视频入库与标签复核」页签、制作页顶部入口卡片，或 URL `/web/index.html?view=intake`（可与 `?mock=1` 叠加）。
+- 三步真实入库流程：
+  1. 「拉取已授权来源」（`GET /api/video-sources`）：按当前身份展示有效 `grantId`、`intake`、`usage` 与到期时间；授权拉取项直接读取受控对象键，无来源时禁止提交。
+  2. 手工项「上传并暂存视频」（`POST /api/video-uploads`，multipart `file` / `grantId` / `usage`）：本地预检后上传二进制，使用服务端返回的 `sourceRef` / `sourceHash` / `sourceEvidence`。
+  3. 「提交入库并自动标注」（`POST /api/videos`）：默认省略 `labels` 由服务端同步自动标注，可选填 `metadata.title` / `description` / `subtitles`；也可取消勾选后按 45 组 782 标签（含 `aliases` / `active` / `legacy`）多选待核建议标签，绝不用门店行业填充。
+- 参考与生产分离：`reference` 显著标黄并禁止生成/入批；`production` 也须复核通过且授权有效方可参与匹配。
 - 自动标签、证据与置信度：展示 `labels` 的行业大类/细分、场景、卖点、镜头、可替换类型、`evidence` 与 `confidence`；`pending`、未知行业、混合行业或置信度 `<0.80` 均标黄警示。
-- 多选纠正与复核：`POST /api/videos/{videoId}/corrections` 全量替换 `labels` 并附 `expectedRevision` 与 `reason`，重置为 `pending`；`POST /api/videos/{videoId}/reviews` 支持 `approved` / `rejected`（未知行业禁批，混合/低置信须勾选人工核证）。版本历史展示每次事件的 actor、Unix 时间、理由与前后标签差异。
-- 按店匹配与门禁：`POST /api/videos/match` 使用当前门店有效已授权素材；`no_match` 逐项列出缺必选槽位及本地可判定的参考用途/待复核/已驳回/未授权/已撤权/行业不符原因。
-- 隔离与真实边界：上传、回读、纠正、复核、匹配均按租户/身份/门店/请求序号隔离，迟到响应不跨店回写。真实后端未注册 `/api/videos*` 时如实提示 404/501，不伪造成功。
-- 已知契约/后端缺口（详见 FE07 交付报告）：`/api/videos*` 未在 `services/api/server.py` 注册；契约无二进制暂存上传接口、无独立自动标注触发字段/接口、无视频列表接口、无视频撤权接口，且 `Labels.evidence` 要求至少 1 条。所有新逻辑均复用 `services/api/webstatic.py` 已放行的现有 `src/*.js` 模块。
+- 多选纠正、幂等重试与复核：「提交标签纠正」全量替换 `labels` 并重置 `pending`；「复核通过」「复核驳回」仅允许从 `pending` 迁移（未知行业禁批，混合/低置信须勾选人工核证）。纠错与复核自动携带 `Idempotency-Key`：同一动作网络重试复用原键同体，修改内容、切换身份或目标自动生成新键。版本历史展示 actor、Unix 时间、理由与前后差异。
+- 三角色权限：运营（`operator`）入库与纠错，复核员（`reviewer`）审批，门店成员（`shop_member`）仅在授权门店内匹配；遇 403 如实禁用对应操作，不越权伪造。
+- 按店匹配与门禁：「按当前门店匹配」仅作适配参考，不授予生成权或付款权限；`no_match` 列出缺必选槽位及参考用途/待复核/已驳回/未授权/已撤权/行业不符原因。
+- 隔离与真实边界：来源、上传、入库、回读、纠正、复核、匹配均按租户/身份/门店/请求序号隔离，迟到响应不跨店回写。真实后端未注册 `/api/video-*` / `/api/videos*` 时如实提示 404/501 并禁用提交。
+- 浏览器回归：单元测试 `node --test apps/web/tests/unit.test.mjs`；零依赖 Chrome CDP 实测 `node apps/web/tests/intake.browser.mjs`（随机端口、临时目录测后清理）。所有新逻辑均复用 `services/api/webstatic.py` 已放行的现有 `src/*.js` 模块。
 
 ## 目录结构
 

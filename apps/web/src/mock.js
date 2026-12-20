@@ -1,4 +1,4 @@
-import { sha256Bytes } from "./sha256.js";
+import { canonicalJson, sha256Bytes } from "./sha256.js";
 
 function jsonResponse(status, payload, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), {
@@ -27,11 +27,45 @@ const sharedMockDb = {
   idem: new Map(),
   videos: new Map(),
   videoHashes: new Map(),
+  videoIdem: new Map(),
+  videoFingerprints: new Map(),
+  staged: new Map(),
+  sourcesByTenant: new Map(),
   videoSerial: 0,
+  uploadSerial: 0,
 };
 
+function mockRole(user) {
+  if (user === "shop-only" || user === "shop_member") return { operator: false, reviewer: false, read: false };
+  if (user === "editor-only" || user === "operator") return { operator: true, reviewer: false, read: true };
+  if (user === "reviewer-only" || user === "reviewer") return { operator: false, reviewer: true, read: true };
+  return { operator: true, reviewer: true, read: true };
+}
+
+function mockSources(tenant) {
+  if (!sharedMockDb.sourcesByTenant.has(tenant)) {
+    const expires = Math.floor(Date.now() / 1000) + 86400;
+    const rows = tenant === "empty-sources" ? [] : [
+      { grantId: "grant-manual-ref", intake: "manual_import", usage: "reference", expires },
+      { grantId: "grant-manual-prod", intake: "manual_import", usage: "production", expires },
+      {
+        grantId: "grant-fetch-prod",
+        intake: "authorized_fetch",
+        usage: "production",
+        expires,
+        sourceRef: "fixture:feed:1",
+        sourceHash: "a".repeat(64),
+        sourceEvidence: ["fixture:manifest"],
+      },
+    ];
+    sharedMockDb.sourcesByTenant.set(tenant, rows);
+  }
+  const now = Math.floor(Date.now() / 1000);
+  return sharedMockDb.sourcesByTenant.get(tenant).filter((s) => s.expires > now);
+}
+
 export function createMockFetch() {
-  const { shops, photos, files, idem, videos, videoHashes } = sharedMockDb;
+  const { shops, photos, files, idem, videos, videoHashes, videoIdem, staged } = sharedMockDb;
 
   const intakeError = (status, code) => jsonResponse(status, { error: code });
   const parseJson = (text) => {
@@ -47,6 +81,18 @@ export function createMockFetch() {
     }
     return null;
   };
+  const replayOrRun = (scopeKey, body, mutate) => {
+    const canonical = canonicalJson(body);
+    if (scopeKey && videoIdem.has(scopeKey)) {
+      const saved = videoIdem.get(scopeKey);
+      if (saved.canonical !== canonical) return intakeError(409, "CONFLICT");
+      return jsonResponse(200, saved.snapshot, { "Idempotent-Replay": "true" });
+    }
+    const result = mutate();
+    if (result.error) return result.error;
+    if (scopeKey) videoIdem.set(scopeKey, { canonical, snapshot: structuredClone(result.record) });
+    return jsonResponse(200, result.record);
+  };
 
   return async function mockFetch(input, init = {}) {
     const url = new URL(typeof input === "string" ? input : input.url, "http://127.0.0.1:8765");
@@ -57,31 +103,98 @@ export function createMockFetch() {
     const tenant = headers.get("x-dev-tenant") || "local";
     if (!user) return errorResponse(401, "LOGIN", "missing X-Dev-User (explicit ?mock=1)");
     const key = headers.get("idempotency-key") || "";
+    const role = mockRole(user);
+
+    if (path === "/api/video-sources" && method === "GET") {
+      if (!headers.get("x-dev-tenant")) return intakeError(401, "UNAUTHENTICATED");
+      if (!role.read) return intakeError(403, "FORBIDDEN");
+      return jsonResponse(200, { sources: mockSources(tenant) });
+    }
+
+    if (path === "/api/video-uploads" && method === "POST") {
+      if (!headers.get("x-dev-tenant")) return intakeError(401, "UNAUTHENTICATED");
+      if (!role.operator) return intakeError(403, "FORBIDDEN");
+      if (!(init.body instanceof FormData)) return intakeError(400, "INVALID_REQUEST");
+      const file = init.body.get("file");
+      const grantId = String(init.body.get("grantId") || "");
+      const usage = String(init.body.get("usage") || "");
+      const grant = mockSources(tenant).find((s) => s.grantId === grantId);
+      if (!file || typeof file.arrayBuffer !== "function" || !grant || grant.intake !== "manual_import" || grant.usage !== usage) {
+        return intakeError(403, "FORBIDDEN");
+      }
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const signature = bytes.length >= 12 ? String.fromCharCode(...bytes.subarray(4, 8)) : "";
+      if (!bytes.byteLength || signature !== "ftyp") return intakeError(415, "UNSUPPORTED_MEDIA");
+      const sourceHash = sha256Bytes(bytes);
+      const sourceRef = `staged:upload${++sharedMockDb.uploadSerial}`;
+      const sourceEvidence = [`upload:${sourceHash.slice(0, 16)}`];
+      staged.set(`${tenant}:${sourceRef}`, { bytes, sourceRef, sourceHash, sourceEvidence, grantId, usage, tenant });
+      return jsonResponse(201, { sourceRef, sourceHash, sourceEvidence });
+    }
 
     if (path === "/api/videos" && method === "POST") {
       if (!headers.get("x-dev-tenant")) return intakeError(401, "UNAUTHENTICATED");
+      if (!role.operator) return intakeError(403, "FORBIDDEN");
       const parsed = parseJson(String(init.body || ""));
       if (parsed.error) return parsed.error;
       let body;
       try { body = parseIntakeRequest(parsed.value); }
       catch { return intakeError(400, "INVALID_REQUEST"); }
-      const labelError = checkVideoLabels(body.labels);
-      if (labelError) return labelError;
-      if (/^(revoked|expired|unauthorized)/i.test(body.grantId) ||
-          (body.usage === "production" && /^ref/i.test(body.grantId))) {
-        return intakeError(403, "FORBIDDEN");
+      const grant = mockSources(tenant).find((s) => s.grantId === body.grantId);
+      if (!grant || grant.intake !== body.intake || grant.usage !== body.usage) return intakeError(403, "FORBIDDEN");
+      let sourceHash, sourceEvidence;
+      if (body.intake === "manual_import") {
+        const obj = staged.get(`${tenant}:${body.sourceRef}`);
+        if (!obj || obj.grantId !== body.grantId || obj.usage !== body.usage) return intakeError(403, "FORBIDDEN");
+        sourceHash = obj.sourceHash;
+        sourceEvidence = obj.sourceEvidence;
+      } else {
+        if (body.sourceRef !== grant.sourceRef) return intakeError(403, "FORBIDDEN");
+        sourceHash = grant.sourceHash;
+        sourceEvidence = grant.sourceEvidence;
       }
-      const hashKey = `${tenant}:${body.sourceHash}`;
-      const fingerprint = JSON.stringify(body);
+      if ((body.sourceHash !== undefined && body.sourceHash !== sourceHash) ||
+          (body.sourceEvidence !== undefined && canonicalJson(body.sourceEvidence) !== canonicalJson(sourceEvidence))) {
+        return intakeError(400, "INVALID_REQUEST");
+      }
+      let labels = body.labels;
+      if (labels) {
+        const labelError = checkVideoLabels(labels);
+        if (labelError) return labelError;
+      } else {
+        labels = {
+          catalogVersion: catalogIdentity.version,
+          industries: [],
+          scenes: [],
+          sellingPoints: [],
+          shots: [],
+          replaceableTypes: [],
+          evidence: ["video:decoded"],
+          confidence: 0,
+        };
+      }
+      const normalized = {
+        intake: body.intake,
+        sourceRef: body.sourceRef,
+        sourceHash,
+        sourceEvidence,
+        grantId: body.grantId,
+        usage: body.usage,
+        labels,
+        ...(body.metadata ? { metadata: body.metadata } : {}),
+      };
+      const hashKey = `${tenant}:${sourceHash}`;
+      const fingerprint = canonicalJson(normalized);
       if (videoHashes.has(hashKey)) {
-        const existing = videos.get(videoHashes.get(hashKey));
-        const { videoId, tenant: ownerTenant, revision, review, history, ...savedBody } = existing;
-        return JSON.stringify(savedBody) === fingerprint
+        const existingKey = videoHashes.get(hashKey);
+        const existing = videos.get(existingKey);
+        return sharedMockDb.videoFingerprints.get(existingKey) === fingerprint
           ? jsonResponse(200, existing)
           : intakeError(409, "CONFLICT");
       }
+      const { metadata, ...videoFields } = normalized;
       const record = {
-        ...body,
+        ...videoFields,
         videoId: `v_mock_${(++sharedMockDb.videoSerial).toString(36)}${Math.random().toString(36).slice(2, 6)}`,
         tenant,
         revision: 1,
@@ -90,70 +203,77 @@ export function createMockFetch() {
       };
       videos.set(`${tenant}:${record.videoId}`, record);
       videoHashes.set(hashKey, `${tenant}:${record.videoId}`);
+      sharedMockDb.videoFingerprints.set(`${tenant}:${record.videoId}`, fingerprint);
       return jsonResponse(201, record);
     }
 
     const videoMatch = path.match(/^\/api\/videos\/(?!match$)([^/]+)(?:\/(corrections|reviews))?$/);
     if (videoMatch) {
       if (!headers.get("x-dev-tenant")) return intakeError(401, "UNAUTHENTICATED");
+      const sub = videoMatch[2] || "";
+      if (!sub && method === "GET" && !role.read) return intakeError(403, "FORBIDDEN");
+      if (sub === "corrections" && method === "POST" && !role.operator) return intakeError(403, "FORBIDDEN");
+      if (sub === "reviews" && method === "POST" && !role.reviewer) return intakeError(403, "FORBIDDEN");
       const record = videos.get(`${tenant}:${decodeURIComponent(videoMatch[1])}`);
       if (!record) return intakeError(404, "NOT_FOUND");
-      const sub = videoMatch[2] || "";
       if (!sub && method === "GET") {
-        if (user === "shop-only") return intakeError(403, "FORBIDDEN");
         return jsonResponse(200, record);
       }
       if (sub === "corrections" && method === "POST") {
-        if (user === "shop-only" || user === "reviewer-only") return intakeError(403, "FORBIDDEN");
         const parsed = parseJson(String(init.body || ""));
         if (parsed.error) return parsed.error;
         let body;
         try { body = parseCorrectionRequest(parsed.value); }
         catch { return intakeError(400, "INVALID_REQUEST"); }
-        if (body.expectedRevision !== record.revision) return intakeError(409, "CONFLICT");
-        const labelError = checkVideoLabels(body.labels);
-        if (labelError) return labelError;
-        const event = {
-          revision: record.revision + 1,
-          actor: user,
-          at: Math.floor(Date.now() / 1000),
-          reason: body.reason,
-          action: "correct",
-          before: record.labels,
-          after: body.labels,
-        };
-        record.labels = body.labels;
-        record.review = "pending";
-        record.revision = event.revision;
-        record.history = [...record.history, event];
-        return jsonResponse(200, record);
+        const scopeKey = key ? JSON.stringify([tenant, user, method, path, key]) : "";
+        return replayOrRun(scopeKey, body, () => {
+          if (body.expectedRevision !== record.revision) return { error: intakeError(409, "CONFLICT") };
+          const labelError = checkVideoLabels(body.labels);
+          if (labelError) return { error: labelError };
+          const event = {
+            revision: record.revision + 1,
+            actor: user,
+            at: Math.floor(Date.now() / 1000),
+            reason: body.reason,
+            action: "correct",
+            before: record.labels,
+            after: body.labels,
+          };
+          record.labels = body.labels;
+          record.review = "pending";
+          record.revision = event.revision;
+          record.history = [...record.history, event];
+          return { record };
+        });
       }
       if (sub === "reviews" && method === "POST") {
-        if (user === "shop-only" || user === "editor-only") return intakeError(403, "FORBIDDEN");
         const parsed = parseJson(String(init.body || ""));
         if (parsed.error) return parsed.error;
         let body;
         try { body = parseReviewRequest(parsed.value); }
         catch { return intakeError(400, "INVALID_REQUEST"); }
-        if (body.expectedRevision !== record.revision || record.review !== "pending") {
-          return intakeError(409, "CONFLICT");
-        }
-        if (body.decision === "approved" && record.labels.industries.length === 0) {
-          return intakeError(422, "INVALID_LABELS");
-        }
-        const event = {
-          revision: record.revision + 1,
-          actor: user,
-          at: Math.floor(Date.now() / 1000),
-          reason: body.reason,
-          action: body.decision,
-          before: record.labels,
-          after: record.labels,
-        };
-        record.review = body.decision;
-        record.revision = event.revision;
-        record.history = [...record.history, event];
-        return jsonResponse(200, record);
+        const scopeKey = key ? JSON.stringify([tenant, user, method, path, key]) : "";
+        return replayOrRun(scopeKey, body, () => {
+          if (body.expectedRevision !== record.revision || record.review !== "pending") {
+            return { error: intakeError(409, "CONFLICT") };
+          }
+          if (body.decision === "approved" && record.labels.industries.length === 0) {
+            return { error: intakeError(422, "INVALID_LABELS") };
+          }
+          const event = {
+            revision: record.revision + 1,
+            actor: user,
+            at: Math.floor(Date.now() / 1000),
+            reason: body.reason,
+            action: body.decision,
+            before: record.labels,
+            after: record.labels,
+          };
+          record.review = body.decision;
+          record.revision = event.revision;
+          record.history = [...record.history, event];
+          return { record };
+        });
       }
     }
 
@@ -171,9 +291,10 @@ export function createMockFetch() {
       const validAssets = query.assetIds.filter((id) => shopPhotos.some((p) => (p.id === id || p.sha256 === id) && p.source !== "reference"));
       if (!validAssets.length) return jsonResponse(200, { status: "no_match", matches: [], missingSlots: ["interior"] });
       const targetTag = shop.tagId || industries.get(shop.category)?.tagId;
+      const activeGrants = new Set(mockSources(tenant).map((s) => s.grantId));
       const candidates = [...videos.values()].filter((v) =>
         v.tenant === tenant && v.review === "approved" && v.usage === "production" &&
-        !/^(revoked|expired)/i.test(v.grantId) &&
+        activeGrants.has(v.grantId) &&
         v.labels.industries.some((p) => p.tagId === targetTag));
       if (!candidates.length) return jsonResponse(200, { status: "no_match", matches: [], missingSlots: [] });
       candidates.sort((a, b) => a.videoId.localeCompare(b.videoId));

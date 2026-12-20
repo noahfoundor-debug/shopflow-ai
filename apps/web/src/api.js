@@ -16,8 +16,10 @@ import {
   parseRecommendResponse,
   parseReviewRequest,
   parseShop,
+  parseStagedVideo,
   parseUploadResponse,
   parseVideo,
+  parseVideoSources,
 } from "./contract.js";
 import { createMockFetch } from "./mock.js";
 
@@ -81,13 +83,18 @@ export function createApiClient(getSettings, fetchImpl) {
     if (settings.tenant) headers.set("X-Dev-Tenant", settings.tenant);
     if (settings.inspection) headers.delete("X-Shop-Token");
     if (settings.token && !settings.inspection) headers.set("X-Shop-Token", settings.token);
-    if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
+    if (options.idempotencyKey !== undefined && options.idempotencyKey !== null) {
+      if (typeof options.idempotencyKey !== "string" || !/\S/.test(options.idempotencyKey)) {
+        throw new ApiError("Idempotency-Key 必须为非空白字符串", { kind: "contract", code: "BAD_IDEMPOTENCY_KEY", path: options.path });
+      }
+      headers.set("Idempotency-Key", options.idempotencyKey);
+    }
     return headers;
   }
 
   async function request(path, options = {}) {
     const settings = getSettings();
-    const headers = buildHeaders(options);
+    const headers = buildHeaders({ ...options, path });
     let body = options.body;
     if (path.startsWith("/v1/") && isPlainObject(body) && body.tenant !== undefined && settings.tenant && body.tenant !== settings.tenant) {
       throw new ApiError("请求体 tenant 必须与 X-Dev-Tenant 一致", {
@@ -163,6 +170,28 @@ export function createApiClient(getSettings, fetchImpl) {
     },
     getCatalog() {
       return request("/api/industry-catalog",{parse:data=>data});
+    },
+    listVideoSources({ signal } = {}) {
+      return request("/api/video-sources", {
+        parse: parseVideoSources,
+        signal,
+      });
+    },
+    uploadVideo({ file, grantId, usage, signal, idempotencyKey }) {
+      if (!file || typeof file.arrayBuffer !== "function") {
+        throw new ApiError("请选择要上传的视频文件", { kind: "contract", code: "BAD_UPLOAD" });
+      }
+      const form = new FormData();
+      form.set("file", file, file.name || "video.mp4");
+      form.set("grantId", grantId);
+      form.set("usage", usage);
+      return request("/api/video-uploads", {
+        method: "POST",
+        body: form,
+        idempotencyKey: idempotencyKey || newIdempotencyKey("vupload"),
+        parse: parseStagedVideo,
+        signal,
+      });
     },
     intakeVideo(payload, { signal, idempotencyKey } = {}) {
       const body = parseIntakeRequest(payload);
@@ -681,6 +710,26 @@ export function searchCatalogTags({ query = "", groupId = "", limit = 120 } = {}
     if (results.length >= limit) break;
   }
   return results;
+}
+
+export function createIdempotentAction(prefix, readScope) {
+  let saved = null;
+  return {
+    prepare(body) {
+      const fingerprint = canonicalJson([readScope(), body]);
+      if (!saved || saved.fingerprint !== fingerprint) {
+        saved = { fingerprint, key: newIdempotencyKey(prefix) };
+      }
+      return { key: saved.key, body };
+    },
+    peek(body) {
+      const fingerprint = canonicalJson([readScope(), body]);
+      return saved && saved.fingerprint === fingerprint ? saved.key : null;
+    },
+    reset() {
+      saved = null;
+    },
+  };
 }
 
 export function createAsyncGuard(readScope) {

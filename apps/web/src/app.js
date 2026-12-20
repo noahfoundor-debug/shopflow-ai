@@ -2,6 +2,7 @@ import {
   readShopWorkspace,
   createApiClient,
   createAsyncGuard,
+  createIdempotentAction,
   describeVideoLabels,
   diffVideoLabels,
   evaluateReviewGate,
@@ -1935,6 +1936,7 @@ function bindEvents() {
     store.saveSettings({...state.settings,token:useSaved ? undefined : state.settings.token});
     if (useSaved) $("settingToken").value = state.settings.token = store.getSettings().token;
     $("settingsSaved").textContent = "已保存";
+    $("settingsPanel").open = false;
     setTimeout(() => { $("settingsSaved").textContent = ""; }, 2000);
     if (state.shop) loadShop(state.shop.id, { restoring: true });
     else {
@@ -2426,6 +2428,11 @@ export function mountIntakeWorkbench() {
   const intakeState = {
     videos: [],
     selectedId: "",
+    sources: [],
+    selectedGrantId: "",
+    staged: null,
+    sourcesLoaded: false,
+    forbidden: new Set(),
     initialPairs: [],
     correctionPairs: [],
     assets: [],
@@ -2436,8 +2443,8 @@ export function mountIntakeWorkbench() {
     backendGap: "",
     localFile: null,
     previewUrl: "",
-    busy: { intake: false, load: false, correct: false, review: false, match: false, assets: false },
-    status: { intake: "", correct: "", review: "", match: "" },
+    busy: { sources: false, upload: false, intake: false, load: false, correct: false, review: false, match: false, assets: false },
+    status: { sources: "", upload: "", intake: "", correct: "", review: "", match: "" },
   };
   const identityScope = () => [
     isMockMode,
@@ -2448,8 +2455,16 @@ export function mountIntakeWorkbench() {
     state.shop?.id || "",
   ];
   const writeGuard = createAsyncGuard(identityScope);
+  const sourcesGuard = createAsyncGuard(identityScope);
+  const uploadGuard = createAsyncGuard(() => [
+    ...identityScope(),
+    intakeState.selectedGrantId,
+    intakeState.localFile?.sha256 || "",
+  ]);
   const assetsGuard = createAsyncGuard(identityScope);
   const detailGuard = createAsyncGuard(() => [...identityScope(), intakeState.selectedId]);
+  const correctionIdem = createIdempotentAction("correct", () => [...identityScope(), intakeState.selectedId]);
+  const reviewIdem = createIdempotentAction("review", () => [...identityScope(), intakeState.selectedId]);
   const matchGuard = createAsyncGuard(() => [
     ...identityScope(),
     intakeState.selectedId,
@@ -2459,17 +2474,33 @@ export function mountIntakeWorkbench() {
   ]);
 
   const selectedVideo = () => intakeState.videos.find((v) => v.videoId === intakeState.selectedId) || null;
+  const selectedSource = () => intakeState.sources.find((s) => s.grantId === intakeState.selectedGrantId) || null;
   const setStatus = (key, text) => {
     intakeState.status[key] = text || "";
-    const el = $({ intake: "intakeSubmitStatus", correct: "intakeCorrectionStatus", review: "intakeReviewStatus", match: "intakeMatchStatus" }[key]);
+    const el = $({
+      sources: "intakeSourcesStatus",
+      upload: "intakeUploadStatus",
+      intake: "intakeSubmitStatus",
+      correct: "intakeCorrectionStatus",
+      review: "intakeReviewStatus",
+      match: "intakeMatchStatus",
+    }[key]);
     if (el) el.textContent = intakeState.status[key];
   };
 
   function noteApiError(key, error) {
     const info = describeApiError(error);
     setStatus(key, `${info.title}：${info.message}`);
-    if (!isMockMode && (error?.status === 404 || error?.status === 501) && String(error?.path || "").startsWith("/api/videos")) {
-      intakeState.backendGap = `${error.path} 返回 HTTP ${error.status}（${info.code}）：当前真实后端尚未注册视频入库服务，仅 GET /api/industry-catalog 可用。前端不会伪造入库、标注、复核或匹配成功。`;
+    if (error?.status === 403) {
+      if (key === "sources") intakeState.forbidden.add("sources");
+      if (key === "upload") intakeState.forbidden.add("upload");
+      if (key === "intake") intakeState.forbidden.add("intake");
+      if (key === "correct") intakeState.forbidden.add("correct");
+      if (key === "review") intakeState.forbidden.add("review");
+    }
+    if (!isMockMode && (error?.status === 404 || error?.status === 501) &&
+        (String(error?.path || "").startsWith("/api/videos") || String(error?.path || "").startsWith("/api/video-"))) {
+      intakeState.backendGap = `${error.path} 返回 HTTP ${error.status}（${info.code}）：当前真实后端尚未注册视频入库服务（契约 a4f5d93），仅 GET /api/industry-catalog 可用。前端不会伪造来源、上传、入库、标注、复核或匹配成功。`;
       renderBackendNotice();
     }
   }
@@ -2496,7 +2527,55 @@ export function mountIntakeWorkbench() {
     }
     if (intake) {
       render();
+      if (!intakeState.sourcesLoaded && !intakeState.busy.sources && !intakeState.forbidden.has("sources")) refreshSources();
       if (state.shop && !intakeState.assets.length && !intakeState.busy.assets) refreshAssets();
+    }
+  }
+
+  function applySelectedSource() {
+    const source = selectedSource();
+    uploadGuard.invalidate();
+    if (source?.intake === "authorized_fetch") {
+      intakeState.staged = {
+        sourceRef: source.sourceRef,
+        sourceHash: source.sourceHash,
+        sourceEvidence: source.sourceEvidence,
+      };
+    } else {
+      intakeState.staged = null;
+    }
+    setStatus("upload", "");
+  }
+
+  async function refreshSources() {
+    const token = sourcesGuard.next();
+    intakeState.busy.sources = true;
+    setStatus("sources", "正在拉取 GET /api/video-sources…");
+    render();
+    try {
+      const { data, mock } = await api.listVideoSources();
+      if (!sourcesGuard.current(token)) return;
+      intakeState.sources = data.sources;
+      intakeState.sourcesLoaded = true;
+      intakeState.forbidden.delete("sources");
+      if (!data.sources.some((s) => s.grantId === intakeState.selectedGrantId)) {
+        intakeState.selectedGrantId = data.sources[0]?.grantId || "";
+      }
+      applySelectedSource();
+      setStatus("sources", data.sources.length
+        ? `${mock ? "显式模拟" : "真实服务"}返回 ${data.sources.length} 项有效授权来源`
+        : "当前身份暂无有效已登记授权来源，请联系授权管理员线下登记");
+    } catch (error) {
+      if (!sourcesGuard.current(token)) return;
+      intakeState.sources = [];
+      intakeState.staged = null;
+      intakeState.sourcesLoaded = true;
+      noteApiError("sources", error);
+    } finally {
+      if (sourcesGuard.current(token)) {
+        intakeState.busy.sources = false;
+        render();
+      }
     }
   }
 
@@ -2509,6 +2588,8 @@ export function mountIntakeWorkbench() {
   }
 
   function syncCorrectionForm(video) {
+    correctionIdem.reset();
+    reviewIdem.reset();
     intakeState.correctionPairs = (video?.labels?.industries || []).map((p) => ({ ...p }));
     $("intakeCorrScenes").value = (video?.labels?.scenes || []).join(", ");
     $("intakeCorrSellingPoints").value = (video?.labels?.sellingPoints || []).join(", ");
@@ -2607,9 +2688,71 @@ export function mountIntakeWorkbench() {
     if (check.ok) {
       const ok = document.createElement("div");
       ok.style.color = "var(--success)";
-      ok.textContent = "本地文件预检通过；请填写已暂存句柄 sourceRef、授权凭证与授权 ID 后提交 JSON 入库。";
+      ok.textContent = "本地文件预检通过；请点击「上传并暂存视频」获取受控 sourceRef 后再提交入库。";
       box.append(ok);
     }
+  }
+
+  function renderSources() {
+    const source = selectedSource();
+    const select = $("intakeSourceSelect");
+    select.replaceChildren(
+      new Option(intakeState.sources.length ? "请选择已授权来源" : "暂无可用授权来源", ""),
+      ...intakeState.sources.map((s) => new Option(
+        `${s.grantId} · ${s.intake === "manual_import" ? "手工上传" : "授权拉取"} · ${s.usage === "reference" ? "参考用途" : "可用于生产"} · ${new Date(s.expires * 1000).toLocaleDateString()} 到期`,
+        s.grantId,
+      )),
+    );
+    select.value = intakeState.selectedGrantId;
+    select.disabled = intakeState.busy.sources || !intakeState.sources.length;
+
+    const detail = $("intakeSourceDetail");
+    detail.hidden = !source;
+    detail.replaceChildren();
+    if (source) {
+      const lines = [
+        `grantId=${source.grantId} · intake=${source.intake} · usage=${source.usage}`,
+        `授权到期：${new Date(source.expires * 1000).toLocaleString()}（Unix ${source.expires}）`,
+        ...(source.sourceRef ? [`登记对象键 sourceRef=${source.sourceRef}`, `登记摘要 sourceHash=${source.sourceHash}`, `登记凭证=${(source.sourceEvidence || []).join("；")}`] : []),
+      ];
+      for (const text of lines) {
+        const div = document.createElement("div");
+        div.textContent = text;
+        detail.append(div);
+      }
+    }
+
+    const isManual = source?.intake === "manual_import";
+    $("intakeManualUploadBox").hidden = !isManual;
+    $("intakeFetchBox").hidden = !source || isManual;
+    $("intakeUploadButton").disabled = !isManual || !intakeState.localFile?.check.ok || intakeState.busy.upload || intakeState.forbidden.has("upload");
+    $("intakeUploadButton").textContent = intakeState.busy.upload ? "上传暂存中…" : "上传并暂存视频";
+
+    const stagedBox = $("intakeStagedBox");
+    stagedBox.hidden = !intakeState.staged;
+    stagedBox.replaceChildren();
+    if (intakeState.staged) {
+      for (const text of [
+        `已就绪受控句柄 sourceRef=${intakeState.staged.sourceRef}`,
+        `sourceHash=${intakeState.staged.sourceHash}`,
+        ...(intakeState.staged.sourceEvidence ? [`sourceEvidence=${intakeState.staged.sourceEvidence.join("；")}`] : []),
+      ]) {
+        const div = document.createElement("div");
+        div.textContent = text;
+        stagedBox.append(div);
+      }
+    }
+
+    const notice = $("intakeRoleNotice");
+    notice.replaceChildren();
+    if (intakeState.forbidden.has("sources") || intakeState.forbidden.has("intake")) {
+      notice.textContent = "当前身份无运营入库/研究读取权限（403 FORBIDDEN）：门店成员仅可在已授权门店内执行按店匹配，不能入库、纠错或审批。";
+    } else if (intakeState.forbidden.has("review")) {
+      notice.textContent = "当前身份可执行运营入库与标签纠错，但无复核员审批权限（403 FORBIDDEN）；复核通过/驳回需切换复核员身份。";
+    } else {
+      notice.textContent = `当前身份 ${state.settings.devUser || "employee"}（租户 ${state.settings.tenant}）：运营可拉取来源、上传入库与纠错，复核员可审批；权限以服务端实时核验为准。`;
+    }
+    $("intakeReferenceWarning").hidden = source?.usage !== "reference";
   }
 
   function renderList() {
@@ -2767,9 +2910,9 @@ export function mountIntakeWorkbench() {
       li.textContent = text;
       hints.append(li);
     }
-    $("intakeReviewSubmit").disabled = !gate.allowed || intakeState.busy.review;
+    $("intakeReviewSubmit").disabled = !gate.allowed || intakeState.busy.review || intakeState.forbidden.has("review");
     $("intakeReviewSubmit").textContent = intakeState.busy.review ? "提交中…" : decision === "approved" ? "复核通过" : "复核驳回";
-    $("intakeCorrectionSubmit").disabled = intakeState.busy.correct;
+    $("intakeCorrectionSubmit").disabled = intakeState.busy.correct || intakeState.forbidden.has("correct");
     $("intakeCorrectionSubmit").textContent = intakeState.busy.correct ? "提交中…" : "提交标签纠正";
     $("intakeMatchSelected").disabled = !state.shop || intakeState.busy.match;
     $("intakeVideoMatchHint").textContent = state.shop
@@ -2858,7 +3001,7 @@ export function mountIntakeWorkbench() {
         const card = document.createElement("article");
         card.className = "match-hit";
         const cost = hit.costMinor === null ? "费用待人工核对（costMinor=null）" : `费用 ${hit.costMinor} 分`;
-        card.textContent = `命中视频 ${hit.videoId} · r${hit.revision} · 模板 ${hit.templateVersion} · ${cost} · 命中依据：${hit.reasons.join("、")}`;
+        card.textContent = `命中视频 ${hit.videoId} · r${hit.revision} · 模板 ${hit.templateVersion} · ${cost} · 命中依据：${hit.reasons.join("、")}。仅作适配参考，不授予生成权或付款权限。`;
         box.append(card);
       }
       return;
@@ -2889,10 +3032,14 @@ export function mountIntakeWorkbench() {
       ? `当前门店：${shop.name}（入库不预填该店行业）`
       : "未选择门店（可独立入库，匹配前需建档）";
     $("intakeShopContext").className = `pill ${shop ? "pill-success" : "pill-neutral"}`;
-    $("intakeReferenceWarning").hidden = document.querySelector('input[name="intakeUsage"]:checked')?.value !== "reference";
+    $("intakeRefreshSources").disabled = intakeState.busy.sources;
+    $("intakeRefreshSources").textContent = intakeState.busy.sources ? "拉取中…" : "拉取已授权来源";
     $("intakeInitialIndustryBox").hidden = $("intakeAutoMode").checked;
-    $("intakeSubmit").disabled = intakeState.busy.intake || !intakeState.localFile?.check.ok;
-    $("intakeSubmit").textContent = intakeState.busy.intake ? "入库提交中…" : "提交入库并触发自动标注";
+    $("intakeSubmit").disabled = intakeState.busy.intake || !selectedSource() || !intakeState.staged || intakeState.forbidden.has("intake");
+    $("intakeSubmit").textContent = intakeState.busy.intake
+      ? "入库提交中…"
+      : $("intakeAutoMode").checked ? "提交入库并自动标注" : "提交入库（含待核建议标签）";
+    renderSources();
     renderList();
     renderDetail();
     renderMatch();
@@ -2904,16 +3051,18 @@ export function mountIntakeWorkbench() {
       URL.revokeObjectURL(intakeState.previewUrl);
       intakeState.previewUrl = "";
     }
+    intakeState.staged = null;
+    uploadGuard.invalidate();
     if (!file) {
       intakeState.localFile = null;
       renderPrecheck();
       render();
       return;
     }
-    const token = writeGuard.next();
+    const token = uploadGuard.next();
     const check = validateVideoFileMeta({ type: file.type, name: file.name, size: file.size });
     const buffer = await file.arrayBuffer();
-    if (!writeGuard.current(token) || $("intakeVideoFile").files?.[0] !== file) return;
+    if (!uploadGuard.current(token) || $("intakeVideoFile").files?.[0] !== file) return;
     const sha256 = sha256Bytes(buffer);
     intakeState.localFile = { file, sha256, check };
     intakeState.previewUrl = URL.createObjectURL(file);
@@ -2923,43 +3072,83 @@ export function mountIntakeWorkbench() {
     render();
   }
 
-  async function handleIntakeSubmit(event) {
-    event.preventDefault();
+  async function handleUploadVideo() {
+    const source = selectedSource();
     const local = intakeState.localFile;
-    if (!local?.check.ok) {
-      setStatus("intake", "请先选择有效的本地视频文件");
+    if (!source || source.intake !== "manual_import" || !local?.check.ok) {
+      setStatus("upload", "请先选择手工上传授权来源与有效 MP4 文件");
       return;
     }
-    const usage = document.querySelector('input[name="intakeUsage"]:checked')?.value || "reference";
+    const token = uploadGuard.next();
+    intakeState.busy.upload = true;
+    intakeState.staged = null;
+    setStatus("upload", "正在上传二进制至 POST /api/video-uploads…");
+    render();
+    try {
+      const { data, status, mock } = await api.uploadVideo({
+        file: local.file,
+        grantId: source.grantId,
+        usage: source.usage,
+      });
+      if (!uploadGuard.current(token)) return;
+      intakeState.staged = data;
+      setStatus("upload", `${mock ? "显式模拟" : "真实服务"}暂存成功（HTTP ${status}）：${data.sourceRef}`);
+    } catch (error) {
+      if (!uploadGuard.current(token)) return;
+      intakeState.staged = null;
+      noteApiError("upload", error);
+    } finally {
+      if (uploadGuard.current(token)) {
+        intakeState.busy.upload = false;
+        render();
+      }
+    }
+  }
+
+  async function handleIntakeSubmit(event) {
+    event.preventDefault();
+    const source = selectedSource();
+    const staged = intakeState.staged;
+    if (!source || !staged) {
+      setStatus("intake", "请先拉取并选择已授权来源，手工上传项须先完成「上传并暂存视频」");
+      return;
+    }
     const autoMode = $("intakeAutoMode").checked;
-    const evidence = splitLines($("intakeLabelEvidence").value);
+    const metadata = {};
+    for (const [id, key] of [["intakeMetaTitle", "title"], ["intakeMetaDescription", "description"], ["intakeMetaSubtitles", "subtitles"]]) {
+      const value = $(id).value.trim();
+      if (value) metadata[key] = value;
+    }
     const payload = {
-      intake: $("intakeSourceType").value,
-      sourceRef: $("intakeSourceRef").value.trim(),
-      sourceHash: local.sha256,
-      sourceEvidence: splitLines($("intakeSourceEvidence").value),
-      grantId: $("intakeGrantId").value.trim(),
-      usage,
-      labels: {
-        catalogVersion: catalogIdentity.version || 1,
-        industries: autoMode ? [] : intakeState.initialPairs.map((p) => ({ ...p })),
-        scenes: splitTokens($("intakeScenes").value),
-        sellingPoints: splitTokens($("intakeSellingPoints").value),
-        shots: splitTokens($("intakeShots").value),
-        replaceableTypes: splitTokens($("intakeReplaceableTypes").value),
-        evidence,
-        confidence: autoMode ? 0 : Number($("intakeConfidence").value),
-      },
+      intake: source.intake,
+      sourceRef: staged.sourceRef,
+      ...(staged.sourceHash ? { sourceHash: staged.sourceHash } : {}),
+      ...(staged.sourceEvidence ? { sourceEvidence: staged.sourceEvidence } : {}),
+      grantId: source.grantId,
+      usage: source.usage,
+      ...(Object.keys(metadata).length ? { metadata } : {}),
+      ...(autoMode ? {} : {
+        labels: {
+          catalogVersion: catalogIdentity.version || 1,
+          industries: intakeState.initialPairs.map((p) => ({ ...p })),
+          scenes: splitTokens($("intakeScenes").value),
+          sellingPoints: splitTokens($("intakeSellingPoints").value),
+          shots: splitTokens($("intakeShots").value),
+          replaceableTypes: splitTokens($("intakeReplaceableTypes").value),
+          evidence: splitLines($("intakeLabelEvidence").value),
+          confidence: Number($("intakeConfidence").value),
+        },
+      }),
     };
     const token = writeGuard.next();
     intakeState.busy.intake = true;
-    setStatus("intake", "正在提交同源 POST /api/videos…");
+    setStatus("intake", `正在提交同源 POST /api/videos（${autoMode ? "省略 labels，由服务端自动标注" : "含待核建议标签"}）…`);
     render();
     try {
       const { data, status, mock } = await api.intakeVideo(payload);
       if (!writeGuard.current(token)) return;
       upsertVideo(data);
-      setStatus("intake", `${mock ? "显式模拟" : "真实服务"}已入库（HTTP ${status}）：${data.videoId} · r${data.revision} · 待复核${autoMode ? "，未预填行业，等待自动标注/人工纠正" : ""}`);
+      setStatus("intake", `${mock ? "显式模拟" : "真实服务"}已入库（HTTP ${status}）：${data.videoId} · r${data.revision} · 待复核${autoMode ? "，已触发自动标注，未知行业请先纠正" : ""}`);
       $("intakeVideoList").scrollIntoView({ behavior: "smooth", block: "nearest" });
     } catch (error) {
       if (!writeGuard.current(token)) return;
@@ -3020,18 +3209,26 @@ export function mountIntakeWorkbench() {
         confidence: Number($("intakeCorrConfidence").value),
       },
     };
+    const { key, body } = correctionIdem.prepare(payload);
     const token = detailGuard.next();
     intakeState.busy.correct = true;
-    setStatus("correct", `正在基于 r${video.revision} 提交全量纠正…`);
+    setStatus("correct", `正在基于 r${video.revision} 提交全量纠正（键 ${key}，同体网络重试复用原键）…`);
     renderReviewForm();
     try {
-      const { data } = await api.correctVideo(video.videoId, payload);
+      const { data, headers } = await api.correctVideo(video.videoId, body, { idempotencyKey: key });
       if (!detailGuard.current(token)) return;
       upsertVideo(data);
-      setStatus("correct", `已生成 r${data.revision}，状态重置为 pending，原确认与推荐已失效`);
+      const replayed = headers?.get?.("Idempotent-Replay") === "true";
+      setStatus("correct", replayed
+        ? `同键同体重放成功：返回原 r${data.revision} 快照，历史未重复追加`
+        : `已生成 r${data.revision}，状态重置为 pending，原确认与推荐已失效`);
     } catch (error) {
       if (!detailGuard.current(token)) return;
-      if (error?.status === 409) setStatus("correct", "修订版本或目录已过期（409 CONFLICT），请重新回读最新视频后再纠正");
+      if (error?.status === 403) {
+        intakeState.forbidden.add("correct");
+        setStatus("correct", "当前身份无运营纠错权限（403 FORBIDDEN）");
+      }
+      else if (error?.status === 409) setStatus("correct", "修订版本或目录已过期，或同键请求体不一致（409 CONFLICT），请重新回读最新视频后再纠正");
       else noteApiError("correct", error);
     } finally {
       if (detailGuard.current(token)) {
@@ -3054,19 +3251,26 @@ export function mountIntakeWorkbench() {
       renderReviewForm();
       return;
     }
+    const payload = { expectedRevision: video.revision, decision, reason };
+    const { key, body } = reviewIdem.prepare(payload);
     const token = detailGuard.next();
     intakeState.busy.review = true;
-    setStatus("review", "正在提交复核结论…");
+    setStatus("review", `正在提交复核结论（键 ${key}，同体网络重试复用原键）…`);
     renderReviewForm();
     try {
-      const { data } = await api.reviewVideo(video.videoId, { expectedRevision: video.revision, decision, reason });
+      const { data, headers } = await api.reviewVideo(video.videoId, body, { idempotencyKey: key });
       if (!detailGuard.current(token)) return;
       upsertVideo(data);
-      setStatus("review", `复核${decision === "approved" ? "通过" : "驳回"}已记录（r${data.revision}，操作人 ${data.history.at(-1)?.actor}）`);
+      const replayed = headers?.get?.("Idempotent-Replay") === "true";
+      setStatus("review", replayed
+        ? `同键同体重放成功：返回原 r${data.revision} 快照，历史未重复追加`
+        : `复核${decision === "approved" ? "通过" : "驳回"}已记录（r${data.revision}，操作人 ${data.history.at(-1)?.actor}）`);
     } catch (error) {
       if (!detailGuard.current(token)) return;
-      if (error?.status === 403) setStatus("review", "当前 X-Dev-User 无复核员权限（403 FORBIDDEN），请切换复核员身份");
-      else if (error?.status === 409) setStatus("review", "状态或修订已变化（409 CONFLICT），请重新回读核实");
+      if (error?.status === 403) {
+        intakeState.forbidden.add("review");
+        setStatus("review", "当前 X-Dev-User 无复核员权限（403 FORBIDDEN），请切换复核员身份");
+      } else if (error?.status === 409) setStatus("review", "状态或修订已变化，或同键请求体不一致（409 CONFLICT），请重新回读核实");
       else noteApiError("review", error);
     } finally {
       if (detailGuard.current(token)) {
@@ -3148,7 +3352,14 @@ export function mountIntakeWorkbench() {
       setView("intake");
       $("intakeImportHeading").scrollIntoView({ behavior: "smooth", block: "start" });
     };
+    $("intakeRefreshSources").onclick = refreshSources;
+    $("intakeSourceSelect").onchange = () => {
+      intakeState.selectedGrantId = $("intakeSourceSelect").value;
+      applySelectedSource();
+      render();
+    };
     $("intakeVideoFile").onchange = handleFileSelect;
+    $("intakeUploadButton").onclick = handleUploadVideo;
     $("intakeImportForm").onsubmit = handleIntakeSubmit;
     $("intakeLoadForm").onsubmit = handleLoadVideo;
     $("intakeCorrectionForm").onsubmit = handleCorrectionSubmit;
@@ -3159,7 +3370,6 @@ export function mountIntakeWorkbench() {
       runMatch();
     };
     $("intakeRefreshAssets").onclick = refreshAssets;
-    for (const radio of document.querySelectorAll('input[name="intakeUsage"]')) radio.onchange = render;
     $("intakeAutoMode").onchange = () => {
       if (!$("intakeAutoMode").checked) renderTagPicker("initial");
       render();
@@ -3218,15 +3428,25 @@ export function mountIntakeWorkbench() {
     state: intakeState,
     invalidate() {
       writeGuard.invalidate();
+      sourcesGuard.invalidate();
+      uploadGuard.invalidate();
       assetsGuard.invalidate();
       detailGuard.invalidate();
       matchGuard.invalidate();
+      correctionIdem.reset();
+      reviewIdem.reset();
       for (const key of Object.keys(intakeState.busy)) intakeState.busy[key] = false;
+      intakeState.sources = [];
+      intakeState.selectedGrantId = "";
+      intakeState.staged = null;
+      intakeState.sourcesLoaded = false;
+      intakeState.forbidden.clear();
       intakeState.assets = [];
       intakeState.selectedAssetIds.clear();
       intakeState.matchResult = null;
       render();
     },
+    refreshSources,
     refreshAssets,
   };
 }
