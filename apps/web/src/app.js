@@ -3305,6 +3305,7 @@ export function mountIntakeWorkbench() {
         return;
       }
       else if (error?.status === 409) setStatus("correct", "修订版本或目录已过期，或同键请求体不一致（409 CONFLICT），请重新回读最新视频后再纠正");
+      else if (error?.kind === "network") setStatus("correct", "网络中断或响应丢失，服务端可能已写入；保持内容不变直接点击「提交标签纠正」重试将复用原幂等键，不会重复追加历史");
       else noteApiError("correct", error);
     } finally {
       if (detailGuard.current(token)) {
@@ -3359,6 +3360,7 @@ export function mountIntakeWorkbench() {
         }
         return;
       } else if (error?.status === 409) setStatus("review", "状态或修订已变化，或同键请求体不一致（409 CONFLICT），请重新回读核实");
+      else if (error?.kind === "network") setStatus("review", "网络中断或响应丢失，服务端可能已写入 r3；保持结论与理由不变直接点击「复核通过」重试将复用原幂等键恢复结果，不会重复追加历史");
       else noteApiError("review", error);
     } finally {
       if (detailGuard.current(token)) {

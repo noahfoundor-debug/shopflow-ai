@@ -2024,3 +2024,146 @@ test("FE07 仅角色无审批权但视频仍可读时保留详情并禁用审批
   wb.render();
   assert.equal(nodes.get("intakeReviewSubmit").disabled, true);
 });
+
+test("FE07 d7a143f 复核 r3 已写入但 200 响应丢失：页面同键原体重试恢复 r3 且仅一条审批，改内容换键 409 如实提示", async () => {
+  const { wb, state, api, nodes } = await intakePage();
+  state.settings = { devUser: "reviewer", tenant: "dropped-review", token: "" };
+  const editor = createApiClient(() => ({ mock: true, devUser: "editor", tenant: "dropped-review" }));
+  const staged = await stageMockVideo(editor, { grantId: "grant-manual-prod", usage: "production", seed: 61 });
+  let video = (await editor.intakeVideo({
+    intake: "manual_import", sourceRef: staged.sourceRef, grantId: "grant-manual-prod", usage: "production",
+    labels: { ...intakeExamples.manual.labels, industries: [hotpotPair()], confidence: 0.95 },
+  })).data;
+  video = (await editor.correctVideo(video.videoId, {
+    expectedRevision: 1, reason: "verify", labels: { ...video.labels, sellingPoints: ["quiet", "spacious"] },
+  })).data;
+  assert.equal(video.revision, 2);
+  seedPageVideo(wb, video);
+  nodes.get("intakeReviewDecision").value = "approved";
+  nodes.get("intakeReviewReason").value = "checked frames";
+
+  const { createMockFetch } = await import("../src/mock.js");
+  const backendFetch = createMockFetch();
+  const seenKeys = [];
+  let dropNextResponse = true;
+  const realReviewVideo = api.reviewVideo.bind(api);
+  api.reviewVideo = async (videoId, body, options = {}) => {
+    seenKeys.push(options.idempotencyKey);
+    const response = await backendFetch(`/api/videos/${videoId}/reviews`, {
+      method: "POST",
+      headers: { "X-Dev-User": "reviewer", "X-Dev-Tenant": "dropped-review", "Content-Type": "application/json", "Idempotency-Key": options.idempotencyKey },
+      body: JSON.stringify(body),
+    });
+    if (dropNextResponse) {
+      dropNextResponse = false;
+      assert.equal(response.status, 200, "服务端已提交 r3");
+      throw new ApiError("响应在返回页面前丢失", { kind: "network", path: `/api/videos/${videoId}/reviews` });
+    }
+    return realReviewVideo(videoId, body, options);
+  };
+
+  await nodes.get("intakeReviewForm").onsubmit({ preventDefault() {} });
+  assert.equal(wb.state.videos[0].revision, 2, "丢包后页面仍持旧修订 r2");
+  assert.match(wb.state.status.review, /复用原幂等键恢复结果/);
+
+  await nodes.get("intakeReviewForm").onsubmit({ preventDefault() {} });
+  assert.equal(seenKeys.length, 2);
+  assert.equal(seenKeys[0], seenKeys[1], "同一身份/视频/修订/内容重试必须复用原 Idempotency-Key");
+  assert.equal(wb.state.videos[0].revision, 3, "重试恢复展示 r3");
+  assert.equal(wb.state.videos[0].review, "approved");
+  assert.equal(wb.state.videos[0].history.filter((e) => e.action === "approved").length, 1, "审批历史仅一条");
+  assert.match(wb.state.status.review, /同键同体重放成功：返回原 r3 快照，历史未重复追加/);
+
+  const serverVideo = (await editor.getVideo(video.videoId)).data;
+  assert.equal(serverVideo.history.length, 2, "服务端历史为 1 次纠正 + 1 次审批");
+
+  nodes.get("intakeReviewReason").value = "changed mind";
+  await nodes.get("intakeReviewForm").onsubmit({ preventDefault() {} });
+  assert.equal(seenKeys.length, 2, "审批门禁拦截非 pending 重复审批，不发送伪造成功");
+  const freshAction = createIdempotentAction("review", () => ["reviewer", video.videoId]);
+  const staleNewKey = freshAction.prepare({ expectedRevision: 2, decision: "approved", reason: "changed mind" });
+  assert.notEqual(staleNewKey.key, seenKeys[0], "修改内容后必须换新键");
+  await assert.rejects(api.reviewVideo(video.videoId, staleNewKey.body, { idempotencyKey: staleNewKey.key }), (err) => err.status === 409);
+});
+
+test("FE07 d7a143f 页面级复核丢包后修改理由触发新键，服务端 409 如实展示不伪装成功", async () => {
+  const { wb, state, api, nodes } = await intakePage();
+  state.settings = { devUser: "reviewer", tenant: "dropped-edit", token: "" };
+  const editor = createApiClient(() => ({ mock: true, devUser: "editor", tenant: "dropped-edit" }));
+  const staged = await stageMockVideo(editor, { grantId: "grant-manual-prod", usage: "production", seed: 62 });
+  const video = (await editor.intakeVideo({
+    intake: "manual_import", sourceRef: staged.sourceRef, grantId: "grant-manual-prod", usage: "production",
+    labels: { ...intakeExamples.manual.labels, industries: [hotpotPair()], confidence: 0.95 },
+  })).data;
+  seedPageVideo(wb, video);
+  nodes.get("intakeReviewDecision").value = "approved";
+  nodes.get("intakeReviewReason").value = "first reason";
+
+  const { createMockFetch } = await import("../src/mock.js");
+  const backendFetch = createMockFetch();
+  let drop = true;
+  api.reviewVideo = async (videoId, body, options = {}) => {
+    const response = await backendFetch(`/api/videos/${videoId}/reviews`, {
+      method: "POST",
+      headers: { "X-Dev-User": "reviewer", "X-Dev-Tenant": "dropped-edit", "Content-Type": "application/json", "Idempotency-Key": options.idempotencyKey },
+      body: JSON.stringify(body),
+    });
+    if (drop) {
+      drop = false;
+      throw new ApiError("dropped", { kind: "network" });
+    }
+    const payload = await response.json();
+    if (!response.ok) throw Object.assign(new ApiError(`HTTP ${response.status}`, { kind: "http" }), { status: response.status, code: payload.error });
+    return { data: payload, status: response.status, headers: response.headers, mock: true };
+  };
+
+  await nodes.get("intakeReviewForm").onsubmit({ preventDefault() {} });
+  assert.equal(wb.state.videos[0].revision, 1);
+  nodes.get("intakeReviewReason").value = "edited after drop";
+  await nodes.get("intakeReviewForm").onsubmit({ preventDefault() {} });
+  assert.equal(wb.state.videos[0].revision, 1, "409 不得伪装为 r2 成功");
+  assert.match(wb.state.status.review, /409 CONFLICT/);
+  assert.equal((await editor.getVideo(video.videoId)).data.history.length, 1, "服务端仍仅一条审批历史");
+});
+
+test("FE07 d7a143f 纠错 r2 已写入但响应丢失：同键原体重试恢复 r2 且仅一条纠正历史", async () => {
+  const { wb, state, api, nodes } = await intakePage();
+  state.settings = { devUser: "editor", tenant: "dropped-correct", token: "" };
+  const editor = createApiClient(() => ({ mock: true, devUser: "editor", tenant: "dropped-correct" }));
+  const staged = await stageMockVideo(editor, { grantId: "grant-manual-prod", usage: "production", seed: 63 });
+  const video = (await editor.intakeVideo({
+    intake: "manual_import", sourceRef: staged.sourceRef, grantId: "grant-manual-prod", usage: "production",
+  })).data;
+  seedPageVideo(wb, video);
+  wb.state.correctionPairs = [hotpotPair()];
+  for (const id of ["intakeCorrScenes", "intakeCorrSellingPoints", "intakeCorrShots", "intakeCorrReplaceableTypes"]) nodes.get(id).value = "";
+  nodes.get("intakeCorrEvidence").value = "frame:0";
+  nodes.get("intakeCorrConfidence").value = "0.92";
+  nodes.get("intakeCorrectionReason").value = "verified signage";
+
+  const { createMockFetch } = await import("../src/mock.js");
+  const backendFetch = createMockFetch();
+  const keys = [];
+  let drop = true;
+  api.correctVideo = async (videoId, body, options = {}) => {
+    keys.push(options.idempotencyKey);
+    const response = await backendFetch(`/api/videos/${videoId}/corrections`, {
+      method: "POST",
+      headers: { "X-Dev-User": "editor", "X-Dev-Tenant": "dropped-correct", "Content-Type": "application/json", "Idempotency-Key": options.idempotencyKey },
+      body: JSON.stringify(body),
+    });
+    if (drop) {
+      drop = false;
+      throw new ApiError("dropped", { kind: "network" });
+    }
+    return { data: await response.json(), status: response.status, headers: response.headers, mock: true };
+  };
+
+  await nodes.get("intakeCorrectionForm").onsubmit({ preventDefault() {} });
+  assert.equal(wb.state.videos[0].revision, 1);
+  await nodes.get("intakeCorrectionForm").onsubmit({ preventDefault() {} });
+  assert.equal(keys[0], keys[1]);
+  assert.equal(wb.state.videos[0].revision, 2);
+  assert.equal(wb.state.videos[0].history.length, 1);
+  assert.match(wb.state.status.correct, /同键同体重放成功：返回原 r2 快照，历史未重复追加/);
+});

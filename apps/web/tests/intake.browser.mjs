@@ -215,6 +215,7 @@ async function runReal(cdp, base, mp4Path) {
   await evaluate(cdp, "document.querySelector('#tabIntake').click()");
   const shopContext = await evaluate(cdp, "document.querySelector('#intakeShopContext').textContent");
   assert.match(shopContext, /真实联调火锅店（入库不预填该店行业）/);
+  await waitFor(() => evaluate(cdp, "!document.querySelector('#intakeMatchButton').disabled"), 8000, "real match enabled");
   await evaluate(cdp, "document.querySelector('#intakeMatchButton').click()");
   await waitFor(() => evaluate(cdp, "document.querySelector('#intakeMatchStatus').textContent.includes('404')"), 8000, "real match 404");
   await waitFor(() => cdp.responses.some((r) => r.url.endsWith("/api/videos/match") && r.status === 404), 3000, "match 404 response event");
