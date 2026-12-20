@@ -87,6 +87,15 @@ async function file(selector,name){
 await send('Network.enable');
 await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
 await send('Page.navigate',{url});
+if(mode==='industry'){
+  try {
+    await wait('document.readyState==="complete" && location.href==='+JSON.stringify(url));
+    process.exitCode=await (await import('./industry.mjs')).run({js,wait,file,tmp,send,url,events,python});
+  } finally {
+    ws.close();
+  }
+  process.exit(process.exitCode);
+}
 await wait('document.readyState==="complete" && document.querySelector("#photoCategory")!==null');
 assert(await js('fetch("/health").then(r=>r.json()).then(h=>h.service==="shopflow-api" && h.status==="ok")'));
 const expected=['styles.css',...['app','api','contract','mock','playback','placeholder','sha256','slots','store'].map(n=>'src/'+n+'.js')];

@@ -16,7 +16,12 @@ parser.add_argument("--data-dir", type=Path)
 parser.add_argument("--accept", action="store_true")
 parser.add_argument("--video", action="store_true")
 parser.add_argument("--batch", action="store_true")
+parser.add_argument("--industry", action="store_true")
 args = parser.parse_args()
+if args.industry:
+    if args.batch or args.video:
+        parser.error("Industry uses its own fixtures")
+    args.accept = True
 if args.batch:
     args.accept = args.video = True
     if not all((root / p).is_file() for p in (
@@ -70,6 +75,9 @@ def launch(tmp):
                 while child.poll() is None:
                     time.sleep(.5)
                 raise RuntimeError("Server exited")
+            if args.industry:
+                from industry_cases import prepare
+                prepare(tmp)
             from photos import photos
             from gates import pot_png
             (tmp/"pot.png").write_bytes(pot_png())
@@ -89,13 +97,17 @@ def launch(tmp):
                                    "--user-data-dir="+str(tmp/"profile"), "about:blank"]) as browser:
                 try:
                     result = subprocess.run(["node", str(Path(__file__).with_name("accept.mjs")), url,
-                                             str(tmp), evidence, "video" if args.video else "photo",
-                                             sys.executable if args.batch else ""], timeout=200, env=env)
+                                             str(tmp), evidence, "industry" if args.industry else
+                                             ("video" if args.video else "photo"),
+                                             sys.executable if args.batch or args.industry else ""],
+                                            timeout=1200 if args.industry else 200, env=env)
                     assert json.loads(check(port, "/health"))["status"] == "ok"
                     assert check(port, page) == (root/"apps/web/index.html").read_bytes()
                     print("PASS post-run health and checkout page")
                     if result.returncode:
                         raise SystemExit(result.returncode)
+                    if args.industry:
+                        return
                     import sqlite3
                     with sqlite3.connect((data/"shopflow.sqlite3").as_uri()+"?mode=ro",uri=True) as conn:
                         rows = conn.execute("SELECT shop_id,slot,sha256 FROM photos").fetchall()
