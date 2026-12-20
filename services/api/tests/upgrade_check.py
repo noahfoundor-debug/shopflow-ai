@@ -1,4 +1,4 @@
-﻿"""Disposable historical HTTP databases only. Run from a full Git checkout."""
+"""Disposable historical HTTP databases only. Run from a full Git checkout."""
 from contextlib import closing
 from pathlib import Path
 import hashlib
@@ -98,22 +98,26 @@ claim(SimpleNamespace(db_path=Path(sys.argv[1]), data_dir=Path(sys.argv[1]).pare
                 image = client.request("GET", url+"/content", headers=auth)
                 assert hashlib.sha256(image.body).hexdigest() == asset
                 with closing(db.connect(path)) as conn:
-                    assert conn.execute("PRAGMA user_version").fetchone()[0] == 5
+                    assert conn.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
                     assert dict(db.get_confirmation_by_token_hash(conn, db.hash_token(token))) == history
                     assert conn.execute("SELECT COUNT(*) FROM photos").fetchone()[0] == photos
                     assert not conn.execute("PRAGMA foreign_key_check").fetchall()
                     assert conn.execute("PRAGMA integrity_check").fetchone()[0] == "ok"
                     names = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
-                    assert {"pending_jobs","render_inputs","render_results","decisions",
+                    assert {"pending_jobs","render_inputs","render_results","render_previews","staging_leases","decisions",
                             "revoked_assets","access_tokens","submitters","reviewers"} <= names
                     assert [r[1] for r in conn.execute("PRAGMA table_info(render_results)")] == [
                         "attempt","outputHash","record"]
                 if batch:
+                    body = dict(store=shop["id"], tenant=shop["tenant"],
+                                items=[dict(item="old", revision=1, confirmation=token)])
+                    refused = api.post_json(client, "/v1/batch", body, auth, "fresh")
+                    assert refused.status == 409 and refused.json()["code"] == "STALE_CONFIRMATION"
                     query = dict(store=shop["id"], tenant=shop["tenant"], batch=batch)
                     line = api.post_json(client, "/v1/status", query, auth, "read").json()["lines"][0]
                     assert (line["state"], line["reason"]) == ("failed","RENDERER_UNAVAILABLE")
                 subprocess.run(worker+args, check=True, timeout=20)
-                print(revision, version, "-> 5 cycle", cycle, "photos", photos,
+                print(revision, version, "-> 6 cycle", cycle, "photos", photos,
                       "confirmation preserved; batch", line["reason"] if batch else "absent")
             finally:
                 server.stop()

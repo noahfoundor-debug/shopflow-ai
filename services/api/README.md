@@ -212,9 +212,8 @@ Run python -B -m unittest discover -s services/api/tests and
 python -B -m unittest workers.test_render for regression coverage.
 
 Only the isolated fixture seeds synthetic_profiles and authorization. The
-worker requires --synthetic. Default mode still fails closed. A trusted profile
-binds the portrait preview SHA and paramsHash to shop title, slot captions,
-absolute photo paths, SHA256, normalized crops and expiring synthetic WAV grant.
+worker requires --synthetic. Default mode still fails closed. A trusted profile authorizes the portrait source SHA and synthetic WAV.
+After demo startup both templates are available to both demo stores.
 Only hotpot-classic@1 (15s) and hotpot-signature@1 (20s) without person work.
 Unsupported bindings return 422 INVALID with X-Render-Error. Each line pins
 render_inputs at enqueue. Missing legacy pins require fresh confirmation and
@@ -223,7 +222,7 @@ the full H.264/AAC 360x640 candidate before atomic BLOB and render_results
 commit. Status stays within INT06 (queued, running, checking or failed).
 No commercial authorization, paid API, model download or GPU is involved.
 
-## BE05 B8 local review and delivery (INT06, SQLite v5)
+## BE05 B8 local review and delivery (INT06, SQLite v6)
 
 This section supersedes the historical BE03 download restriction. Run the B7
 demo above. It automatically reviews and delivers one result per store using
@@ -256,7 +255,7 @@ to exercise manual review. Never expose development identities outside loopback.
 
 Stop all old workers, wait for exits, stop the old API and back up the entire
 data directory including SQLite sidecars and media. Start the new API first,
-wait for LISTENING, then start only matching v5 workers. Keep pinned paths
+wait for LISTENING, then start only matching v6 workers. Keep pinned paths
 unchanged. Do not run an old worker against an upgraded database. Old binaries
 lack the version guard and can claim a new job without its render checks.
 Old queued jobs without pins fail closed. Historical statuses remain readable.
@@ -266,7 +265,7 @@ Run python -B services/api/tests/upgrade_check.py with FFmpeg on PATH in a
 checkout containing fcba205 and 9a3d6d7. The script exports only historical
 code into temporary directories, creates six synthetic photos and one HTTP
 confirmation per version, stops each server and upgrades a private copy.
-It checks v3 and v4 to v5 twice, photo metadata and bytes, confirmation
+It checks v3 and v4 to v6 twice, photo metadata and bytes, confirmation
 equality, pending_jobs index, render_results columns, foreign keys and integrity.
 The v4 worker exits after one claim and its RENDERER_UNAVAILABLE status survives.
 
@@ -276,3 +275,33 @@ sqlite3.OperationalError (no such table revoked_assets). The original
 interrupted mixed-version run retained only the child exit error, so its
 exact missing table is unconfirmed. The new CLI exits with code 2 before
 claiming when PRAGMA user_version differs. Restart the matching API first.
+
+
+### FE04 public snapshot and private render input (v6)
+
+The preview and confirm bodies use the same public paramsHash. Hash the UTF-8
+compact JSON for originalId, originalVersion, sourceHash, templateVersion and
+bindings. Sort object keys recursively, preserve binding order and preserve crop
+strings exactly. The server checks the original array before using the normalized
+xywh coordinates for rendering. Even changing decimal precision requires a fresh
+preview and confirmation. The deterministic FE04 vector is in PublicHash.test_fe04.
+
+For supported synthetic jobs the API writes render_previews during preview.
+The private digest covers the revision snapshot hash, template metadata, shop
+title, captions, server-resolved photo paths, hashes, normalized crops and
+expiring authorized-local-test audio. The session and playback event link the
+pin to the confirmation. The server verifies it again on confirm, enqueue,
+retry, claim, completion and media reads. No client renderDigest is accepted.
+The old synthetic_profiles.preview_digest describes the fixture source only.
+A source video shows the template. Changing bindings does not regenerate that
+source video. The final review MP4 reflects the confirmed bindings.
+A v3/v4/v5 confirmation without a preview pin stays readable but cannot
+authorize a fresh batch. Repeat preview, playback and confirmation.
+
+The worker records attempt and random owner in staging_leases when claiming.
+It creates only .render-staging/<attempt>-<owner> beneath the data directory.
+Only successful cleanup permits publication. Cleanup errors produce failed
+RENDER_ERROR with no output hash or artifact. Before the next claim the worker
+retries registered, inactive, unreferenced directories under the SQLite writer
+lock and records errors and cleaned_ms. Unregistered legacy scratch files are
+left untouched. The data root must remain private to the local API and worker.

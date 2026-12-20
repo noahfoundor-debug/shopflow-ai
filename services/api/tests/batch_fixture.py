@@ -58,7 +58,11 @@ class BatchFixture(unittest.TestCase):
             conn.execute("INSERT INTO synthetic_profiles VALUES(?,?,?,?,?,?)",
                          (store, version, json.dumps({n:n for n in slots}), json.dumps(audio),
                           result["sha256"], digest))
-        return bindings, digest
+        public = dict(originalId="video:"+template, originalVersion=1, sourceHash=result["sha256"],
+                      templateVersion=version, bindings=bindings)
+        params_hash = db.digest_json(public)
+        self.assertNotEqual(params_hash, digest)
+        return bindings, params_hash
 
     def confirm(self, name, template="hotpot-classic", **kwargs):
         if not kwargs:
@@ -74,7 +78,14 @@ class BatchFixture(unittest.TestCase):
         pb = api.playback_payload(self.shop, req, pv["sessionId"])
         headers = dict(self.auth, **api.playback_headers([(0, fixture["duration_ms"])]))
         event = self.post("playback", pb, auth=headers).json()["playbackEvent"]
-        token = self.post("confirm", api.confirm_payload(self.shop, req, event)).json()["confirmation"]
+        confirmation = api.confirm_payload(self.shop, req, event)
+        if req["bindings"][0]["crop"].startswith("0.100000"):
+            for crop in ("0.1,0.2,0.5,0.4", "0,0,1,1"):
+                altered = [dict(req["bindings"][0], crop=crop), *req["bindings"][1:]]
+                self.post("confirm", dict(confirmation, bindings=altered), 409)
+                self.post("confirm", dict(confirmation, bindings=altered,
+                          paramsHash=worker.queue_db.public_hash(dict(req, bindings=altered))), 409)
+        token = self.post("confirm", confirmation).json()["confirmation"]
         return dict(item=name, revision=1, confirmation=token)
 
 

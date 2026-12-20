@@ -1413,6 +1413,13 @@ class Handler(BaseHTTPRequestHandler):
                 bindings = workflow.normalize_bindings(fields["bindings"], template, photo_hashes)
             except ValueError as err:
                 raise ApiError(422, "INVALID", str(err))
+            if (workflow.is_complete(template, bindings)
+                    and sorted(b["slot"] for b in bindings) == sorted(
+                        s["slot"] for s in template["slots"] if s["required"])
+                    and conn.execute("SELECT 1 FROM synthetic_profiles WHERE shop_id=? AND template=?",
+                                     (store, fields["templateVersion"])).fetchone()
+                    and batch_queue.public_hash(fields) != fields["paramsHash"]):
+                raise ApiError(409, "STALE_CONFIRMATION")
             digest = db.digest_json({
                 "op": "preview", "tenant": tenant, "store": store, "item": fields["item"],
                 "expectedRevision": fields["expectedRevision"],
@@ -1508,6 +1515,10 @@ class Handler(BaseHTTPRequestHandler):
                             fields["templateVersion"], 1 if has_video else 0, None, session_expires, now,
                         ),
                     )
+                    try:
+                        batch_queue.pin_preview(conn, cfg, snapshot, session_hash)
+                    except batch_queue.Rejected as err:
+                        raise ApiError(err.status, err.reason)
                     if has_video:
                         media_expires = now + cfg.media_ttl_ms
                         original_token = "mt_" + secrets.token_urlsafe(32)
@@ -1888,6 +1899,19 @@ class Handler(BaseHTTPRequestHandler):
                 if int(video_meta["duration_ms"]) != int(current_snapshot.get("videoDurationMs") or 0):
                     conn.rollback()
                     raise ApiError(409, "CONFLICT", "preview video duration metadata changed")
+                if (batch_queue.renderable(conn, current_snapshot)
+                        and batch_queue.public_hash(fields) != fields["paramsHash"]):
+                    raise ApiError(409, "STALE_CONFIRMATION")
+
+                def check_render_pin(event_hash):
+                    if (batch_queue.renderable(conn, current_snapshot) or
+                            conn.execute("SELECT 1 FROM render_previews WHERE snapshot_hash=?",
+                                         (latest["snapshot_hash"],)).fetchone()):
+                        try:
+                            batch_queue.confirmed_job(conn, cfg, current_snapshot, event_hash)
+                        except batch_queue.Rejected as err:
+                            raise ApiError(err.status, err.reason)
+
                 existing = db.idem_get(conn, tenant, store, actor, "confirm", key)
                 if existing:
                     if existing["request_hash"] != digest:
@@ -1903,6 +1927,7 @@ class Handler(BaseHTTPRequestHandler):
                             and int(confirmation_row["revision"]) == int(latest["revision"])
                             and confirmation_row["snapshot_hash"] == latest["snapshot_hash"]
                             and confirmation_row["invalidated_at"] is None):
+                        check_render_pin(confirmation_row["event_hash"])
                         conn.commit()
                         status_code = existing["status_code"]
                         body_text = existing["response_body"]
@@ -1951,6 +1976,7 @@ class Handler(BaseHTTPRequestHandler):
                     if cursor.rowcount != 1:
                         conn.rollback()
                         raise ApiError(403, "DENIED", "playback credential has already been used")
+                    check_render_pin(event["event_hash"])
                     confirmation_token = "cf_" + secrets.token_urlsafe(32)
                     confirmation_id = "cfid_" + secrets.token_hex(8)
                     conn.execute(
