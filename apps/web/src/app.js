@@ -1,4 +1,4 @@
-import { createApiClient, newIdempotencyKey } from "./api.js";
+import { readShopWorkspace, createApiClient, newIdempotencyKey } from "./api.js";
 import {
   describeApiError,
   validateImageFileMeta,
@@ -1212,23 +1212,10 @@ async function refreshShopData({ refreshPreview = false } = {}) {
   const seq = ++recommendSeq;
   state.recommendLoading = true;
   renderRecommendations();
-  const [photosResult, recResult, templatesResult] = await Promise.allSettled([
-    api.listShopPhotos(state.shop.id),
-    api.getShopRecommendations(state.shop.id,{generic:state.generic}),
-    isMockMode ? [] : api.getTemplates(state.shop.id),
-  ]);
-  if (seq !== recommendSeq) return;
-  if (templatesResult.status==="rejected") {
-    invalidateStudio();
-    state.recommendation = null;
-    state.recommendLoading = false;
-    renderAll();
-    showAlert("global",templatesResult.reason,refreshShopData);
-    return;
-  }
-  state.declarations = templatesResult.value;
-  if (photosResult.status === "fulfilled") {
-    const list = photosResult.value.data;
+  try {
+    let {list,rec,templates} = await readShopWorkspace(api,state.shop.id,state.generic);
+    if (seq !== recommendSeq) return;
+    state.declarations = templates;
     const category = state.shop.category;
     if ((list.shopId && list.shopId!==state.shop.id) || list.photos.some(p=>
         p.shopId && p.shopId!==state.shop.id)) {
@@ -1239,52 +1226,28 @@ async function refreshShopData({ refreshPreview = false } = {}) {
     }
     state.library = list.photos;
     state.photos = list.photos.filter(p=>!p.referenceOnly && (!p.industry || p.industry===category) && validUploadSlot(category,p.slot));
-    state.photosVideoNote = photosResult.value.data.videoNote;
+    state.photosVideoNote = list.videoNote;
     state.shop = { ...state.shop, photoCount: state.photos.length };
-  } else {
-    showAlert("global", photosResult.reason, refreshShopData);
-  }
-  if (recResult.status === "fulfilled") {
     showAlert("global", null);
-    if (photosResult.status === "fulfilled" && state.photos.length && !isMockMode) {
-      try {
-        const live = await api.recommend({tenant:state.shop.tenant, store:state.shop.id,
-          photos:state.photos.map(p=>p.sha256), industry:shopIndustry(state.shop), idempotencyKey:newIdempotencyKey("rec")});
-        if (seq !== recommendSeq) return;
-        recResult.value.data = live.data;
-      } catch (error) {
-        if (seq !== recommendSeq) return;
-        state.recommendLoading = false;
-        showAlert("global",error,refreshShopData);
-        renderAll();
-        return;
-      }
+    if (state.photos.length && !isMockMode) {
+      const live = await api.recommend({tenant:state.shop.tenant, store:state.shop.id,
+        photos:state.photos.map(p=>p.sha256), industry:shopIndustry(state.shop), idempotencyKey:newIdempotencyKey("rec")});
+      if (seq !== recommendSeq) return;
+      rec = live.data;
     }
-    const rec = recResult.value.data;
-    try {
-      const category = shopIndustry(state.shop,rec.category);
-      if (rec.shopId && rec.shopId!==state.shop.id) throw Error("推荐门店不匹配");
-      for (const match of rec.matches) {
-        if (!isMockMode) {
-          match.declaration = state.declarations.find(t=>t.template_version===match.templateVersion);
-          if (!match.declaration) throw Error("推荐模板未列入本店声明");
-          for (const slot of match.slots) {
-            slot.declared = true;
-            slot.label ||= match.declaration.slots.find(s=>s.slot===slot.slot)?.label;
-          }
+    shopIndustry(state.shop,rec.category);
+    if (rec.shopId && rec.shopId!==state.shop.id) throw Error("推荐门店不匹配");
+    for (const match of rec.matches) {
+      if (!isMockMode) {
+        match.declaration = state.declarations.find(t=>t.template_version===match.templateVersion);
+        if (!match.declaration) throw Error("推荐模板未列入本店声明");
+        for (const slot of match.slots) {
+          slot.declared = true;
+          slot.label ||= match.declaration.slots.find(s=>s.slot===slot.slot)?.label;
         }
-        const error = industryError(match,category);
-        if (error) throw Error(error);
       }
-
-    } catch (error) {
-      invalidateStudio();
-      state.recommendation = null;
-      state.selectedKey = "";
-      state.recommendLoading = false;
-      renderAll();
-      showAlert("global",error,refreshShopData);
-      return;
+      const error = industryError(match,category);
+      if (error) throw Error(error);
     }
     state.recommendation = rec;
     const draft = store.getDraft(shopKey());
@@ -1297,7 +1260,7 @@ async function refreshShopData({ refreshPreview = false } = {}) {
       }
     }
     store.saveDraft(shopKey(),draft);
-    state.recommendWarnings = recResult.value.data.warnings;
+    state.recommendWarnings = rec.warnings;
     const match = currentMatch();
     if (!match && state.selectedKey) {
       invalidateStudio();
@@ -1309,8 +1272,13 @@ async function refreshShopData({ refreshPreview = false } = {}) {
     if (currentMatch()) {
       restoreSelectedTemplate(state.selectedKey, { fillMissing: true, forcePreview: refreshPreview });
     }
-  } else {
-    showAlert("global", recResult.reason, refreshShopData);
+  } catch (error) {
+    if (seq !== recommendSeq) return;
+    invalidateStudio();
+    state.recommendation = null;
+    state.declarations = [];
+    state.recommendWarnings = [];
+    showAlert("global",error,refreshShopData);
   }
   state.recommendLoading = false;
   renderAll();

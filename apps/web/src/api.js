@@ -176,9 +176,16 @@ export function createApiClient(getSettings, fetchImpl) {
           shop.catalogVersion!==expected.catalogVersion) throw Error("改档回读不一致，请重新加载门店");
       return result;
     },
-    getTemplates(id) {
+    async getTemplates(id) {
+      // Mock recommendations carry their own slot definitions.
+      if (getSettings().mock) return {data:[], mock:true, status:200};
+
       return request("/api/shops/"+encodeURIComponent(id)+"/templates",{parse:data=>{
-        if (data.shop_id!==id || !Array.isArray(data.templates)) throw Error("模板列表与门店不匹配");
+        if (!Array.isArray(data?.templates) || data.templates.some(t=>
+          !t?.template_version || !Array.isArray(t.slots) || !t.slots.length ||
+          t.slots.some(s=>!s?.slot) || !Array.isArray(t.applicableCategories)))
+          throw Error("模板列表响应异常，请检查模板版本、适用行业与槽位数组");
+        if (data.shop_id!==id) throw Error("模板列表与门店不匹配");
         return data.templates;
       }});
     },
@@ -502,4 +509,15 @@ export async function signedAction(read,post,result,accept) {
     }
   }
   throw Error("交付凭据过期，请重新查询");
+}
+
+// Unwrap each API result once, before publishing any part of the shop state.
+export async function readShopWorkspace(client,id,generic=false) {
+  const [{data:list},{data:rec},{data:templates}] = await Promise.all([
+    client.listShopPhotos(id), client.getShopRecommendations(id,{generic}), client.getTemplates(id)
+  ]);
+  if (!Array.isArray(list?.photos)) throw Error("照片列表响应异常，请重新加载");
+  if (!Array.isArray(rec?.matches)) throw Error("推荐列表响应异常，请重新加载");
+  if (!Array.isArray(templates)) throw Error("模板列表响应异常，请重新加载");
+  return {list,rec,templates};
 }
