@@ -1,132 +1,145 @@
 # QA02 黑盒验收
 
-只覆盖 `tests/qa02/`。用 Python 标准库生成夹具并访问固定地址 `http://127.0.0.1:8765`。不安装依赖，不下载模型，不调用付费 API，不启动服务。
+只覆盖 `tests/qa02/`。夹具和 HTTP 检查都用 Python 标准库。不安装依赖，不下载模型，不调用付费 API，不租用 GPU。
 
-在仓库根目录执行：
+两类结果必须分开记录：
+
+- 前端模拟观测：`http://127.0.0.1:8765` 上的进程是前端合成契约服务，不是后端。上一轮在 8765 上看到的建档通过、预览 422、非法文件失败，都只属于前端模拟观测，不能当作后端缺陷或后端通过。
+- 后端验收：必须显式给出地址，或由本套脚本自启一份隔离出来的已提交后端。自启使用 `--port 0` 和新建的临时数据目录，端口以该进程自己打印的 `LISTENING` 为准。
+
+## 怎么跑
+
+在仓库根目录执行。工作目录不影响路径解析。
+
+未指定地址，也不自启。HTTP 六类标为待联调，退出码 2，不会连接 8765：
 
 ```text
 python tests/qa02/run.py
 ```
 
-脚本先跑夹具，再跑 HTTP。工作目录不影响路径解析。
+指定后端地址。环境变量和命令行都可以，命令行优先写入同名参数：
 
-退出码：
+```text
+python tests/qa02/run.py --base-url http://127.0.0.1:端口
+```
+
+```text
+set QA02_BASE_URL=http://127.0.0.1:端口
+python tests/qa02/run.py
+```
+
+自启已提交后端。优先只读提取本地提交 `931842c` 的 `services/api`；该提交不在本地或解出来不能启动时，再只读提取 `139ded6`。不联网，不 checkout 其他工作区。启动参数是 `python -B server.py --port 0 --data-dir <新建临时目录>`。脚本读取进程输出里的实际端口，跑完只结束自己启动的 pid 及其子进程，并删除临时 data-dir。不会按端口清理，也不会结束 8765 上的进程。
+
+```text
+python tests/qa02/run.py --self-start
+```
+
+同时给了 `--base-url` 和 `--self-start` 时，使用给定地址，不再启动进程。
+
+## 跑六类之前核对
+
+每次实际连上地址后，先打印这三项，再决定是否评分：
+
+1. `GET /health` 的状态码和响应体。
+2. 响应里的 `version` 是否等于这次启动的那份源码中的 `SERVICE_VERSION`。源码里读不到版本时写未知，不把未知当成后端失败。`931842c` 与 `139ded6` 的版本字符串相同，提交身份以实际解压并启动的提交为准。
+3. 开发鉴权只使用该提交写明的本地约定。`GET /` 的 `auth` 写明 `X-Dev-User`、`X-Dev-Tenant`（默认 `local`）、`X-Shop-Token`，以及 `Authorization: Bearer <shop_token>` 或 `Bearer dev:<user>`。测试使用 `X-Dev-User: qa02` 和 `X-Dev-Tenant: local`，不发明密钥，不调用付费服务。该提交若没有鉴权要求，记录「该版本未要求」。
+
+报告里的目标类型只能是下面四个之一：前端模拟、BE02 931842c、集成分支提取 139ded6、未启动。健康检查或版本显示仍是前端模拟时，停止评分，六类都标前端模拟观测，退出码 2。
+
+## 退出码
 
 | 退出码 | 条件 |
 | --- | --- |
 | 0 | 夹具通过，且六类 HTTP 用例全部通过 |
-| 1 | 夹具失败，或任一 HTTP 用例失败 |
-| 2 | 夹具通过，但 HTTP 没有全部通过，且没有失败用例 |
+| 1 | 夹具失败，或已识别的后端上有用例失败 |
+| 2 | 未指定地址、自启失败、服务不可达、目标不是已识别后端、目标是前端模拟，或仍有待联调用例且没有失败用例 |
 
-退出码 2 有两种原因，输出里写明 `reason=unreachable` 或 `reason=pending`。`unreachable` 表示探测 `127.0.0.1:8765` 时连接被拒绝或超时，六类都标为待联调。`pending` 表示服务有响应，但契约缺少照片读取或列表路径，相关用例不能判通过。服务不可达时不会把用例判成通过。
+自启失败时，输出里有 `startup commit=... step=... detail=...`。`step` 可能是 `rev-parse`、`git-archive`、`extract`、`services/api`、`listen`、`port` 或 `spawn`，表示卡在哪一步。这种情况下测试文件仍然可以执行，退出码为 2。
 
-## 夹具
+## 通过与失败
 
-`fixtures.py` 在内存里构造载荷，不写仓库里的其他文件。
-
-- 合法 JPEG：1x1 JFIF。通过条件是字节以 `FF D8` 开头，并以 `FF D9` 结束。
-- 合法 PNG：用 `struct` 和 `zlib` 构造的 1x1 PNG。通过条件是字节以 `89 50 4E 47` 开头。
-- 空文件：`empty.jpg`，主体为空，标记为 `reject`。
-- 纯文本冒充图片：`note.jpg`，主体是普通文本，标记为 `reject`。
-- 错误扩展名：JPEG 字节配 `shop.gif`，标记为 `reject`。
-
-`test_fixtures.py` 不连接 8765。三类非法载荷都必须是 `reject`。任一条件不满足时，夹具失败，`run.py` 退出码为 1。
-
-## HTTP 用例
-
-地址固定为 `http://127.0.0.1:8765`。上传、预览、推荐以 `contracts/openapi.json` 的路径、方法、状态码和字段为准。连接被拒绝或超时时，每条都打印方法、路径、请求体摘要和通过条件，并标为待联调。
+下面的通过、失败只用于已识别的后端。前端模拟上的任何状态码都不进入这套结论。
 
 ### 1. 建档
 
-请求：`POST /api/shops`，JSON `{"name","category"}`，`category` 为 `hotpot`。然后 `GET /api/shops/{id}`。
+`POST /api/shops`，JSON 为 `{"name","category":"hotpot"}`，带该版本写明的开发身份头。然后 `GET /api/shops/{id}`。
 
-通过：创建和回读都是成功状态；回读的 `id`、`name`、`category` 与创建结果一致；`id` 非空；`name` 和 `category` 与请求一致。
+通过：创建和回读都是 2xx；`id` 非空；回读的 `id`、`name`、`category` 与创建结果一致，且与请求一致。
 
 失败：非成功状态、缺字段，或回读不一致。
 
-待联调：连接被拒绝或超时。
-
-openapi 没有建档路径。这条使用任务约定，不把约定扩展到照片接口。约定没有写状态码，因此这里把 2xx 当作成功。openapi 里已有接口的成功码只认 200。
+这条路径不在 openapi 里，使用任务约定。约定没有写状态码，因此 2xx 算成功。openapi 已有接口的成功码只认 200。
 
 ### 2. 上传与持久化
 
-请求：`POST /v1/upload`，`multipart/form-data`。字段按契约为 `tenant`、`store`、`grant`、`expiresMs`、`sha256`、`size`、`file`。请求头带契约要求的 `Idempotency-Key`。文件是合成 JPEG。`store` 使用建档返回的 id；建档没有成功时使用 `qa02-store`，并在建档用例里单独判失败。
+`POST /v1/upload`，`multipart/form-data`，字段为 `tenant`、`store`、`grant`、`expiresMs`、`sha256`、`size`、`file`。`tenant` 使用 `local`，必须与店铺租户一致。`store` 使用建档返回的 id。请求头带 `Idempotency-Key`。文件是合成的 1x1 JPEG。
 
-通过：上传返回 200 且成功体含非空 `trace` 与 `assetHash`，之后按契约中的读取或列表接口再次取到同一资源标识，校验值不变。
+通过：上传返回 200，成功体含非空 `trace` 与 `assetHash`。随后 `GET /api/shops/{id}/photos` 仍列出该 `assetHash`，`GET /api/shops/{id}/photos/{sha256}/content` 的字节与上传内容相同。
 
 失败：上传不是 200，成功体缺字段，或第二次读取消失、变成另一张图。
 
-待联调：服务不可达。服务可达且上传已被接受，但 openapi 没有照片读取或列表路径时，也标待联调，不新造 URL。
+openapi 没有照片 GET。BE02 提交里写了上述本地照片路径，后端评分使用这些路径，并在结果里记下契约差异。`/v1/download` 和 `/v1/status` 不当作照片读取。
 
 ### 3. 隔店访问
 
-请求：再 `POST /api/shops` 创建第二家 `hotpot` 店，并 `GET` 回读该店。
+再 `POST /api/shops` 创建第二家 hotpot 店。
 
-通过：第二家店看不到第一家店的照片；用错误店铺标识取照片时得到 404 或 403，响应体里没有第一家店的字节或标识。
+通过：第二家店的照片列表里没有第一家店的 `assetHash`。用第二家店的路径读取第一家店的校验值得到 403 或 404，响应体里没有第一家店的字节。用一个不存在的店铺 id 列照片得到 403 或 404，响应体里没有第一家店的字节或标识。只用第二家店的 `shop_token` 去读第一家店的内容，得到 403 或 404，响应体里没有第一家店的字节。
 
-失败：响应里出现第一家店的字节、校验值或标识，即串店。创建第二家店返回 5xx 也判失败。
+失败：响应里出现第一家店的照片字节或标识，或创建第二家店返回 5xx。
 
-待联调：服务不可达，或契约没有照片列表、按店读取路径。本套测试不发明 `/photos` 之类的第二套路径。第二家店的档案回读若混入第一家店的标识，仍然判失败。
+同一开发用户创建的两家店，店主身份可以分别访问这两家店。隔离按店铺路径和另一家店的 token 判断，不把“同一店主被允许进入自己的另一家店”当成串店。
 
 ### 4. 推荐缺项不阻止预览
 
-请求：`POST /v1/preview`。不调用 `/v1/recommend`。`bindings` 为 `[]`，因为契约写明 `minItems` 为 0，并且说明空绑定或缺必选时仍可预览。`originalId`、`sourceHash`、`templateVersion`、`item`、`paramsHash` 使用契约示例 `ad1`、`src`、`food@1`、`i`、`p`。`tenant` 为 `qa02`，`store` 为已建店铺 id。
+不调用推荐接口。先 `GET /api/shops/{id}/preview`。再按契约 `POST /v1/preview`，`bindings` 为 `[]`。
 
-通过：状态码 200，响应含契约要求的 `trace`、`item`、`revision`、`preview`、`sessionId`、`original`、`missingSlots`、`confirmable`，类型和约束也符合契约。
+通过：本地 GET 预览返回 200。没有照片时 `original` 可以为空，`confirmable` 为 false，这仍然算预览可用。
 
-失败：因缺少推荐或绑定为空而返回 4xx 或 5xx，或 200 响应不符合成功体。
+失败：本地预览因没有推荐或没有照片而返回 4xx 或 5xx。
 
-待联调：服务不可达。若契约将来删除 `/v1/preview`，标待联调，不新造预览路径。
+接口差异：BE02 把 `POST /v1/preview` 标成未实现。返回 501 时只记录差异，不把“缺推荐导致预览失败”判成后端缺陷，只要本地 GET 预览是 200。
 
 ### 5. 非法文件
 
-请求：把空文件、纯文本、错误扩展名分别 `POST /v1/upload`。`size` 和 `sha256` 按真实字节填写，空文件的 `size` 为 0。
+分别上传空文件 `empty.jpg`、纯文本 `note.jpg`，以及一份合法 JPEG 字节但文件名是 `shop.gif` 的载荷。
 
-通过：每一项都是 4xx，并且随后的列表或读取接口找不到新的照片资源。
+通过：空文件和纯文本都是 4xx，而且照片列表里没有它们的新校验值。5xx 或把空文件、纯文本存进列表，算失败。
 
-失败：任一项为 5xx，或返回 2xx/3xx，表示非法内容被当成照片接受。
-
-待联调：服务不可达。三项都已是 4xx，但 openapi 没有列表或读取接口、无法确认没有残留资源时，也标待联调。
+接口差异：BE02 按图片魔数校验，不信任扩展名。合法 JPEG 配 `.gif` 若返回 200 且 `assetHash` 仍是这份 JPEG 的校验值，只记录差异，不算非法文件被接受。空文件、纯文本或另一份字节被接受，仍然算失败。
 
 ### 6. 重复请求
 
-建档重放：对同一份 `POST /api/shops` JSON 再发一次，不附加 `Idempotency-Key`，因为建档约定没有这个字段。然后 `GET` 第一次的 id。
+建档：同一份 `POST /api/shops` JSON，带同一个 `Idempotency-Key`，连续发两次，再 GET 第一次的 id。
 
-上传重放：同一份 JPEG、同一个 `Idempotency-Key`，连续两次 `POST /v1/upload`。`store` 使用建档得到的店铺 id。
+上传：同一份 JPEG、同一个 `Idempotency-Key`，连续两次 `POST /v1/upload`。
 
-通过：
+通过：第二次建档不产生新 id，第一次的 `id`、`name`、`category` 仍能回读。两次上传都是 200，且 `assetHash` 相同、非空。
 
-- 上传两次都是 200，且 `assetHash` 相同、非空。契约没有单独的照片 GET，第二次成功响应里的同一个 `assetHash` 视为第一次的资源仍可回读。
-- 建档两次都不是 5xx，第一次的 `id`、`name`、`category` 仍能回读，两次结果不串店。
+失败：同一个幂等键产生了新的店铺 id 或新的 `assetHash`，任一次上传不是 200，或出现 5xx。
 
-失败：上传两次的 `assetHash` 不同、任一次上传不是 200、任一次出现 5xx、第一次建档无法回读，或两个店的回读串了 id。
+## 夹具
 
-接口差异：建档第二次如果产生了新 id，只记录差异，不算失败。约定没有幂等字段。
+`fixtures.py` 只在内存里构造载荷。
 
-待联调：连接被拒绝或超时。
+- 合法 JPEG：1x1，含 SOI、JFIF、SOF、SOS、EOI。通过条件是字节以 `FF D8` 开头，并以 `FF D9` 结束。
+- 合法 PNG：1x1。通过条件是字节以 `89 50 4E 47` 开头。
+- 空文件、纯文本：标记为 `reject`。
+- `shop.gif`：主体仍是合法 JPEG，夹具里标记为 `reject`，表示扩展名不符合图片类型。后端是否拒绝由第 5 类用例按上面的魔数规则判定。
+
+`python tests/qa02/test_fixtures.py` 不连接任何端口。夹具失败时 `run.py` 退出码为 1，且不会启动服务。
 
 ## 契约差异
 
-- `contracts/openapi.json` 的路径是 `POST /v1/upload`、`/v1/recommend`、`/v1/preview`、`/v1/playback`、`/v1/confirm`、`/v1/batch`、`/v1/status`、`/v1/retry`、`/v1/cancel`、`/v1/review`、`/v1/deliver`、`/v1/download`、`/v1/revoke`。没有 `POST /api/shops`，也没有 `GET /api/shops/{id}`。建档只使用任务约定。
-- 约定里的店是 `name` 加 `category=hotpot`。openapi 用 `tenant` 和 `store` 字符串表示范围，推荐接口另有 `industry`，示例为「火锅」。预览请求没有 `category`、`industry` 或 `recommend` 字段。
-- 上传成功码是 200，成功体只有 `trace` 和 `assetHash`。错误码为 401、403、409、422、429、503。约定中的建档没有写状态码，验收对建档使用 2xx。
-- 这些 `/v1/*` 操作都要求请求头 `Idempotency-Key`。建档约定没有等价字段。
-- 全局安全方案是 bearer session。openapi 没有签发令牌的路径。测试请求不带 `Authorization`。服务若返回 401，按该用例的成功或失败规则判定，不另造登录接口。
-- 上传还要求 `grant` 和 `expiresMs`。openapi 没有发证接口。测试使用占位 `grant=qa02` 和示例中的远期 `expiresMs`。
-- 预览说明允许空绑定。推荐缺项的用例不先调用 `/v1/recommend`。
-- openapi 没有照片列表，也没有按校验值读回照片字节的 GET。`/v1/download` 是凭票取视频，不当作照片读取。`/v1/status` 是批次状态，不当作照片列表。
-
-## 待联调项
-
-- 服务未监听 `127.0.0.1:8765` 时，六类 HTTP 用例都是待联调。
-- 上传成功后的持久化复读。
-- 用第二家店的标识读取或列出第一家店的照片。错误店铺标识应得到 404 或 403 的这条，也因为没有对应路径而待联调。openapi 的拒绝码是 403，响应表里没有 404。
-- 非法上传得到 4xx 之后，确认列表中没有新照片。
-- 契约若删除预览路径，预览用例改为待联调。
+- openapi 的路径是 `/v1/upload`、`/v1/recommend`、`/v1/preview` 等。没有 `/api/shops`，也没有照片列表或按校验值读字节的 GET。建档和照片复读使用 BE02 提交里的本地路径。
+- openapi 成功码是 200。建档约定没有写状态码，创建店铺接受 2xx。BE02 创建成功实现为 201。
+- `/v1/*` 要求 `Idempotency-Key`。建档在该提交里把这个头当作可选；测试在重复请求用例里会带上它。
+- 全局安全方案在 openapi 里是 bearer session，但没有签发接口。BE02 写明的是本地开发头和店铺 token。测试使用这份已提交说明，不另造登录。
+- `POST /v1/preview` 在 BE02 中返回 501。本地预览是 `GET /api/shops/{id}/preview`。
 
 ## 前端人工验收
 
-不自动化浏览器。人打开 `http://127.0.0.1:8765`，用眼睛和开发者工具判断。接口应与页面同源。
+下面 8 项只针对前端模拟端口 `http://127.0.0.1:8765`。人用眼睛和开发者工具看，不自动化浏览器。这些观察记为前端模拟观测，不写入后端结论。后端验收不要打开 8765，改用 `--base-url` 或 `--self-start` 得到的隔离端口。
 
 1. 页面能打开。通过：地址栏是 `http://127.0.0.1:8765`，页面有店铺相关内容。失败：无法连接，或跳到别的源。
 2. 接口同源。通过：页面发起的接口是相对路径，主机仍是 `127.0.0.1:8765`。失败：请求发往其他网站的绝对地址。
