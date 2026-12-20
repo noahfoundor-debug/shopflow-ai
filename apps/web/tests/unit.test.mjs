@@ -1192,7 +1192,9 @@ test("declared generic version, duration, aspect and required slots work for old
   assert.ok(industryError(match,"bathhouse"));
   assert.ok(industryError({...match,authorized:false},milk));
   assert.ok(industryError({...match,durationMs:15000},milk));
-  assert.equal(new Set([templateHint("",0),templateHint(milk,0),templateHint(milk,1)]).size,3);
+  assert.equal(templateHint("",0),"请先选择行业");
+  assert.equal(templateHint(milk,0),"暂无适配模板，可先添加已授权素材");
+  assert.equal(templateHint(milk,1),"请按模板逐项补齐必选照片");
 });
 
 test("profile invalidation blocks an otherwise matching confirmation",()=>{

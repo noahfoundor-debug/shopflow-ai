@@ -516,6 +516,8 @@ function renderRecommendations() {
     status.hidden = true;
   }
   for (const hint of state.recommendation?.missingHints || []) {
+    // The empty grid already explains this case without suggesting unavailable templates.
+    if (!matches.length && hint.kind==="template") continue;
     if (hint.kind==="no_photos" || hint.kind==="photo_count") continue;
     const li = document.createElement("li");
     li.textContent = hint.message;
@@ -637,6 +639,7 @@ function renderRecommendations() {
     selectButton.type = "button";
     selectButton.className = isSelected ? "btn btn-small" : "btn btn-small btn-primary";
     selectButton.textContent = isActive ? "正在编辑" : isSelected ? "切换到此模板" : "添加模板";
+    if (!isSelected && !isActive && match.declaration?.category==="generic") selectButton.textContent = "选择通用模板";
     selectButton.dataset.action = "select";
     selectButton.onclick = () => selectTemplate(key, { scroll: true });
     body.append(selectButton);

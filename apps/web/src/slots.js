@@ -1069,7 +1069,7 @@ export function declaredCategories(templates,category) {
 
 export function templateHint(category,count) {
   if (!category) return "请先选择行业";
-  return count ? "请按模板逐项补齐必选照片" : "暂无适配模板，可先添加已授权素材或选择已授权通用模板";
+  return count ? "请按模板逐项补齐必选照片" : "暂无适配模板，可先添加已授权素材";
 }
 
 export function industryError(match,category) {
