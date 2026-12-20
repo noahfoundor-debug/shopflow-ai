@@ -8,7 +8,7 @@ import json
 import sqlite3
 import time
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 DEFAULT_TENANT = "local"
 SUPPORTED_CATEGORIES = ("hotpot",)
 CATEGORY_LABELS = {"hotpot": "火锅"}
@@ -76,6 +76,23 @@ CREATE TABLE IF NOT EXISTS render_inputs (
 );
 CREATE TABLE IF NOT EXISTS render_results (
     attempt TEXT PRIMARY KEY REFERENCES attempts(attempt), outputHash TEXT, record TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS submitters (
+    batch TEXT PRIMARY KEY REFERENCES batches(batch), actor TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS reviewers (
+    shop_id TEXT REFERENCES shops(id), actor TEXT, PRIMARY KEY(shop_id,actor)
+);
+CREATE TABLE IF NOT EXISTS revoked_assets (
+    shop_id TEXT REFERENCES shops(id), asset_hash TEXT, PRIMARY KEY(shop_id,asset_hash)
+);
+CREATE TABLE IF NOT EXISTS decisions (
+    attempt TEXT PRIMARY KEY REFERENCES attempts(attempt), actor TEXT, output_hash TEXT,
+    passed INTEGER, reason TEXT, delivery_id TEXT UNIQUE
+);
+CREATE TABLE IF NOT EXISTS access_tokens (
+    digest TEXT PRIMARY KEY, kind TEXT, attempt TEXT REFERENCES attempts(attempt),
+    actor TEXT, output_hash TEXT, expires INTEGER
 );
 CREATE TABLE IF NOT EXISTS photos (
     id TEXT PRIMARY KEY,

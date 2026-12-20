@@ -79,6 +79,8 @@ def validate(conn, cfg, tenant, store, item, revision, cf, pinned=None):
     require(cfg.preview_dir, 409, "STALE_CONFIRMATION")
     check_file(cfg.preview_dir, snap["templateId"] + ".mp4", snap["sourceHash"])
     for binding in snap["bindings"]:
+        require(not conn.execute("SELECT 1 FROM revoked_assets WHERE shop_id=? AND asset_hash=?",
+                                 (store, binding["assetHash"])).fetchone(), 403, "REVOKED")
         photo = db.get_photo_by_sha(conn, store, binding["assetHash"])
         require(photo and photo["tenant"] == tenant, 409, "STALE_CONFIRMATION")
         require(photo["expires_ms"] is None or photo["expires_ms"] > db.now_ms(),
@@ -162,6 +164,7 @@ def enqueue(conn, cfg, scope, items):
     require(isinstance(items, list) and items)
     batch = uid()
     conn.execute("INSERT INTO batches VALUES(?,?,?,?)", (batch, *scope, db.now_ms()))
+    conn.execute("INSERT INTO submitters SELECT ?,owner FROM shops WHERE id=?", (batch, scope[1]))
     seen = set()
     lines = []
     for entry in items:
