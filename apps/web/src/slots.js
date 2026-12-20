@@ -1010,7 +1010,9 @@ export function configureCatalog(payload) {
   catalog.splice(0,catalog.length,...rows);
   genericDemo.applicable = [...industries].filter(([,c])=>c.active && !c.batch.length).map(([id])=>id);
 }
-configureCatalog(catalogFixture);
+// Browser startup must wait for the authenticated response, including in explicit mock mode.
+// Node-only logic tests use the offline fixture without a DOM.
+if (typeof window==="undefined") configureCatalog(catalogFixture);
 
 export function industryFields(category) {
   const config = industries.get(category);
@@ -1055,6 +1057,21 @@ export function acceptsSlot(category,slot) {
   return categoriesFor(category).some(c=>c.id===id);
 }
 
+export function declaredCategories(templates,category) {
+  const config = industries.get(category);
+  const options = new Map();
+  for (const t of templates) {
+    if (!config?.active || t.authorized===false || !t.applicableCategories?.some(id=>id===category || id===config.tagId)) continue;
+    for (const s of t.slots) options.set(s.slot,{id:s.slot,label:s.label || s.slot});
+  }
+  return [...options.values()];
+}
+
+export function templateHint(category,count) {
+  if (!category) return "请先选择行业";
+  return count ? "请按模板逐项补齐必选照片" : "暂无适配模板，可先添加已授权素材或选择已授权通用模板";
+}
+
 export function industryError(match,category) {
   const config = industries.get(category);
   if (!config?.active) return noTemplates;
@@ -1062,6 +1079,16 @@ export function industryError(match,category) {
   const demo = match?.demoAuthorized===true && version===genericDemo.id+"@1";
   const rule = demo ? genericDemo : config.batch.find(t=>t.id+"@1"===version);
   if (match?.referenceOnly || match?.authorized===false) return "参考素材或未授权模板不可用于生成";
+  if (match?.declaration) {
+    const d = match.declaration;
+    if (d.authorized===false || !d.applicableCategories?.some(id=>id===category || id===config.tagId))
+      return "模板未授权或不适用于当前行业";
+    if (d.template_version!==version || d.duration_ms!==match.durationMs || d.aspect_ratio!==match.aspectRatio ||
+        !d.slots?.length || d.slots.length!==match.slots.length ||
+        d.slots.some(s=>!match.slots.some(m=>m.slot===s.slot && m.required===(s.required!==false) &&
+          m.startMs===s.startMs && m.endMs===s.endMs))) return "推荐与门店模板声明不一致";
+    return "";
+  }
   const foreign = [...industries.keys()].some(key=>key!==category &&
       [version,match?.templateId,match?.originalId].some(id=>id?.startsWith(key+"-")));
   if (foreign || (rule && !rule.applicable.includes(category))) return config.name+"不能使用其他店型模板";
@@ -1097,6 +1124,7 @@ export function getCategory(categoryId) {
 }
 
 export function inferSlotCategory(slot) {
+  if (slot?.declared) return slot.slot;
   const explicit = String(slot?.category || "").toLowerCase();
   if (CATEGORY_MAP.has(explicit)) return explicit;
   if (LEGACY_SLOT_ALIASES[explicit]) return LEGACY_SLOT_ALIASES[explicit];
@@ -1131,7 +1159,9 @@ function normalizeServerReason(slot, label) {
 }
 
 export function photoMatchesSlot(photo, slot) {
-  if (!photo || !photo.assetHash) return false;
+  if (!photo || !photo.assetHash || photo.referenceOnly) return false;
+  if (slot.declared) return slot.available!==false && slot.candidates.includes(photo.assetHash) &&
+    (LEGACY_SLOT_ALIASES[photo.slot] || photo.slot)===slot.slot;
   if (Array.isArray(slot.candidates) && slot.candidates.includes(photo.assetHash)) {
     return true;
   }
@@ -1148,6 +1178,7 @@ export function getSlotOptions(slot, photos) {
   const seen = new Set();
   for (const hash of slot.candidates || []) {
     const local = byHash.get(hash);
+    if (slot.declared && !photoMatchesSlot(local,slot)) continue;
     options.push({
       assetHash: hash,
       name: local ? local.name : `服务端候选 ${hash.slice(0, 8)}…`,

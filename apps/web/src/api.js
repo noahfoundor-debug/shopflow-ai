@@ -159,11 +159,28 @@ export function createApiClient(getSettings, fetchImpl) {
     createShop({ name, category = "hotpot", signal, identity=false }) {
       return request("/api/shops", {
         method: "POST",
-        body: { name, ...(identity ? industryFields(category) : {category}) },
+        body: identity && !getSettings().mock ? {name,category:industryFields(category).tagId} : { name, ...(identity ? industryFields(category) : {category}) },
         idempotencyKey: newIdempotencyKey("shop"),
         parse: raw=>resolveShop(parseShop(raw)),
         signal,
       });
+    },
+    async correctShop(id,category) {
+      const expected = industryFields(category);
+      if (getSettings().mock) return this.correctMockShop(id,category);
+      const path = "/api/shops/"+encodeURIComponent(id);
+      await request(path,{method:"POST",body:{category:expected.tagId}});
+      const result = await this.getShop(id);
+      const shop = result.data;
+      if (shop.id!==id || shop.tagId!==expected.tagId || shop.groupId!==expected.groupId ||
+          shop.catalogVersion!==expected.catalogVersion) throw Error("改档回读不一致，请重新加载门店");
+      return result;
+    },
+    getTemplates(id) {
+      return request("/api/shops/"+encodeURIComponent(id)+"/templates",{parse:data=>{
+        if (data.shop_id!==id || !Array.isArray(data.templates)) throw Error("模板列表与门店不匹配");
+        return data.templates;
+      }});
     },
     correctMockShop(id,category) {
       if (!getSettings().mock) throw Error("当前后端暂未开放行业纠正接口");
@@ -394,6 +411,11 @@ import {industryError, industries, industryFields, resolveShop} from "./slots.js
 export function batchExclusion(match,bindings=[],category="hotpot") {
   const mismatch = industryError(match,category);
   if (mismatch) return mismatch;
+  if (match?.declaration) {
+    const required = match.slots.filter(s=>s.required && !bindings.some(b=>b.slot===s.slot && b.assetHash));
+    if (required.length) return "缺少必选素材："+required.map(s=>s.label || s.slot).join("、");
+    return bindings.some(b=>!match.slots.some(s=>s.slot===b.slot)) ? "绑定不在模板声明中" : "";
+  }
   if (!industries.get(category).legacy) {
     const missing = match.slots.filter(s=>!bindings.some(b=>b.slot===s.slot && b.assetHash));
     if (missing.length) return "缺少必选素材："+missing.map(s=>s.label || s.slot).join("、");

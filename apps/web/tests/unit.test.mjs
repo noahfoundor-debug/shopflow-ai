@@ -1148,3 +1148,56 @@ test("catalog sends both development headers and milk tea keeps its own identity
   assert.notEqual(data.identity.tags["奶茶店"].id,data.identity.legacy.cafe_drinks);
   assert.throws(()=>resolveShop({category:"cafe_drinks",tagId:data.identity.tags["奶茶店"].id}));
 });
+
+import {declaredCategories,templateHint} from "../src/slots.js";
+
+test("catalog failure stays real and offers a retry",async()=>{
+  const api=createApiClient(()=>({mock:false}),async()=>Response.json({code:"NOT_AVAILABLE"},{status:503}));
+  await assert.rejects(api.getCatalog(),e=>e.status===503);
+  const page=readFileSync(new URL("../src/app.js",import.meta.url),"utf8");
+  assert.doesNotMatch(page,/catalogFixture|当前使用本地目录快照/);
+  assert.match(page,/行业目录服务不可用.*init\);/);
+});
+
+test("POST correction uses only stable category, checks GET and preserves shop library",async()=>{
+  const milk=catalogFixture.identity.tags["奶茶店"].id;
+  const cinema=catalogFixture.identity.tags["电影院"].id;
+  let category=milk;
+  const calls=[];
+  const api=createApiClient(()=>({mock:false}),async(path,init)=>{
+    calls.push([path,init.method]);
+    if (init.method==="POST") {
+      assert.deepEqual(JSON.parse(init.body),{category:cinema});
+      category=cinema;
+    }
+    if (path.endsWith("/photos")) return Response.json({shop_id:"s",photos:[],has_video:false});
+    return Response.json({id:"s",name:"样例",...industryFields(category)});
+  });
+  assert.equal((await api.getShop("s")).data.tagId,milk);
+  assert.equal((await api.correctShop("s",cinema)).data.tagId,cinema);
+  assert.deepEqual(calls,[["/api/shops/s","GET"],["/api/shops/s","POST"],["/api/shops/s","GET"]]);
+});
+
+test("declared generic version, duration, aspect and required slots work for old and new shops",()=>{
+  const milk=catalogFixture.identity.tags["奶茶店"].id;
+  const slots=[{slot:"feature",label:"特色",required:true,startMs:0,endMs:8700}];
+  const declaration={template_version:"any@7",duration_ms:8700,aspect_ratio:"4:5",slots,
+    applicableCategories:[milk,catalogFixture.identity.legacy.hotpot]};
+  const match={declaration,templateVersion:"any@7",durationMs:8700,aspectRatio:"4:5",slots};
+  for (const category of ["hotpot",milk]) {
+    assert.equal(declaredCategories([declaration],category)[0].id,"feature");
+    assert.match(batchExclusion(match,[],category),/特色/);
+    assert.equal(batchExclusion(match,[{slot:"feature",assetHash:"asset"}],category),"");
+  }
+  assert.ok(industryError(match,"bathhouse"));
+  assert.ok(industryError({...match,authorized:false},milk));
+  assert.ok(industryError({...match,durationMs:15000},milk));
+  assert.equal(new Set([templateHint("",0),templateHint(milk,0),templateHint(milk,1)]).size,3);
+});
+
+test("profile invalidation blocks an otherwise matching confirmation",()=>{
+  const entry={item:"same",revision:1,confirmation:"secret"};
+  assert.equal(matchesConfirmation({...entry,valid:true},entry),true);
+  assert.equal(matchesConfirmation({...entry,valid:true,invalidated_at:123,invalidated_reason:"profile"},entry),false);
+  assert.equal(matchesConfirmation({...entry,valid:true,needs_reconfirm:true},entry),false);
+});

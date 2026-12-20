@@ -216,7 +216,7 @@ export function parsePhoto(payload) {
     shopId: typeof payload.shop_id === "string" ? payload.shop_id : "",
     assetHash: sha256,
     industry: payload.industry,
-    referenceOnly: payload.reference_only===true || payload.authorized===false,
+    referenceOnly: payload.source==="reference" || payload.reference_only===true || payload.authorized===false,
     sha256,
     slot,
     category: slot,
