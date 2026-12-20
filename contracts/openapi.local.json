@@ -14,6 +14,16 @@
       "session": {
         "type": "http",
         "scheme": "bearer"
+      },
+      "User": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Dev-User"
+      },
+      "Tenant": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Dev-Tenant"
       }
     }
   },
@@ -82,7 +92,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -116,7 +129,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -150,7 +166,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -184,7 +203,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -218,7 +240,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -252,7 +277,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -263,6 +291,154 @@
                   "trace": "tr",
                   "code": "BUSY",
                   "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "TOO_LARGE",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "TOO_LARGE"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "TOO_LARGE",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "UNSUPPORTED_MEDIA"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "UNSUPPORTED_MEDIA",
+                  "retryable": false
                 }
               }
             }
@@ -326,7 +502,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/v1/recommend": {
@@ -449,6 +634,272 @@
                                 }
                               }
                             }
+                          },
+                          "has_video": {
+                            "type": "boolean",
+                            "enum": [
+                              false
+                            ]
+                          },
+                          "video_status": {
+                            "type": "string",
+                            "enum": [
+                              "not_available"
+                            ]
+                          },
+                          "template_id": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "template_name": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "rank": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "score": {
+                            "type": "number",
+                            "minimum": 0,
+                            "maximum": 100
+                          },
+                          "reasons": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "covered_slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "missing_slots": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "missing_hints": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "required": [
+                                "kind",
+                                "message"
+                              ],
+                              "additionalProperties": false,
+                              "properties": {
+                                "kind": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "enum": [
+                                    "slot",
+                                    "photo_count",
+                                    "slot_tags",
+                                    "no_photos",
+                                    "template"
+                                  ]
+                                },
+                                "message": {
+                                  "type": "string",
+                                  "minLength": 1
+                                },
+                                "slot": {
+                                  "type": "string",
+                                  "minLength": 1
+                                }
+                              }
+                            }
+                          },
+                          "duration_ms": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "aspect_ratio": {
+                            "type": "string",
+                            "enum": [
+                              "9:16",
+                              "16:9"
+                            ]
+                          }
+                        }
+                      }
+                    },
+                    "has_video": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "video_status": {
+                      "type": "string",
+                      "enum": [
+                        "not_available"
+                      ]
+                    },
+                    "video_note": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "photo_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "original_preview": {
+                      "type": "object",
+                      "required": [
+                        "shop_id",
+                        "category",
+                        "video_note",
+                        "has_video",
+                        "video_status",
+                        "video",
+                        "original",
+                        "photos",
+                        "count"
+                      ],
+                      "additionalProperties": false,
+                      "properties": {
+                        "shop_id": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "category": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "video_note": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "has_video": {
+                          "type": "boolean",
+                          "enum": [
+                            false
+                          ]
+                        },
+                        "video_status": {
+                          "type": "string",
+                          "enum": [
+                            "not_available"
+                          ]
+                        },
+                        "video": {
+                          "type": "null"
+                        },
+                        "original": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "photos": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "required": [
+                              "photo_id",
+                              "sha256",
+                              "slot",
+                              "format",
+                              "width",
+                              "height",
+                              "size",
+                              "content_type",
+                              "url",
+                              "source",
+                              "created_at"
+                            ],
+                            "additionalProperties": false,
+                            "properties": {
+                              "photo_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "sha256": {
+                                "type": "string",
+                                "minLength": 1,
+                                "pattern": "^[a-f0-9]{64}$"
+                              },
+                              "slot": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "format": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "width": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "height": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "size": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "content_type": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "url": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "source": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "created_at": {
+                                "type": "integer",
+                                "minimum": 1
+                              }
+                            }
+                          }
+                        },
+                        "count": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    },
+                    "missing_hints": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "kind",
+                          "message"
+                        ],
+                        "additionalProperties": false,
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "minLength": 1,
+                            "enum": [
+                              "slot",
+                              "photo_count",
+                              "slot_tags",
+                              "no_photos",
+                              "template"
+                            ]
+                          },
+                          "message": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "slot": {
+                            "type": "string",
+                            "minLength": 1
                           }
                         }
                       }
@@ -503,7 +954,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -537,7 +991,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -571,7 +1028,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -605,7 +1065,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -639,7 +1102,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -673,7 +1139,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -684,6 +1153,80 @@
                   "trace": "tr",
                   "code": "BUSY",
                   "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
                 }
               }
             }
@@ -735,7 +1278,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/v1/preview": {
@@ -4356,23 +4908,28 @@
           }
         ],
         "responses": {
-          "200": {
-            "description": "OK",
+          "201": {
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "required": [
-                    "id",
                     "name",
-                    "category"
+                    "category",
+                    "id",
+                    "tenant",
+                    "owner",
+                    "created_at",
+                    "photo_count",
+                    "has_video",
+                    "video_status",
+                    "shop_token",
+                    "token_header",
+                    "auth_note"
                   ],
                   "additionalProperties": false,
                   "properties": {
-                    "id": {
-                      "type": "string",
-                      "minLength": 1
-                    },
                     "name": {
                       "type": "string",
                       "minLength": 1
@@ -4383,220 +4940,82 @@
                       "enum": [
                         "hotpot"
                       ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tenant": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "owner": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "created_at": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "photo_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "has_video": {
+                      "type": "boolean"
+                    },
+                    "video_status": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "shop_token": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "token_header": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "auth_note": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   }
                 },
                 "example": {
-                  "id": "A",
                   "name": "测试门店",
-                  "category": "hotpot"
+                  "category": "hotpot",
+                  "id": "A",
+                  "tenant": "t",
+                  "owner": "tester",
+                  "created_at": 1,
+                  "photo_count": 0,
+                  "has_video": false,
+                  "video_status": "not_available",
+                  "shop_token": "example",
+                  "token_header": "X-Shop-Token",
+                  "auth_note": "dev"
                 }
               }
             }
+          },
+          "400": {
+            "description": "Local API error"
           },
           "401": {
-            "description": "LOGIN",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "LOGIN",
-                  "retryable": false
-                }
-              }
-            }
+            "description": "Local API error"
           },
           "403": {
-            "description": "DENIED",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "DENIED",
-                  "retryable": false
-                }
-              }
-            }
+            "description": "Local API error"
+          },
+          "404": {
+            "description": "Local API error"
           },
           "409": {
-            "description": "CONFLICT",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "CONFLICT",
-                  "retryable": false
-                }
-              }
-            }
+            "description": "Local API error"
           },
           "422": {
-            "description": "INVALID",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "INVALID",
-                  "retryable": false
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "LIMIT",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "LIMIT",
-                  "retryable": true
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "BUSY",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "BUSY",
-                  "retryable": true
-                }
-              }
-            }
+            "description": "Local API error"
           }
         },
         "requestBody": {
@@ -4630,7 +5049,13 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          }
+        ]
       }
     },
     "/api/shops/{id}": {
@@ -4649,22 +5074,25 @@
         ],
         "responses": {
           "200": {
-            "description": "OK",
+            "description": "Success",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "required": [
-                    "id",
                     "name",
-                    "category"
+                    "category",
+                    "id",
+                    "tenant",
+                    "owner",
+                    "created_at",
+                    "photo_count",
+                    "has_video",
+                    "video_status",
+                    "trace"
                   ],
                   "additionalProperties": false,
                   "properties": {
-                    "id": {
-                      "type": "string",
-                      "minLength": 1
-                    },
                     "name": {
                       "type": "string",
                       "minLength": 1
@@ -4675,223 +5103,356 @@
                       "enum": [
                         "hotpot"
                       ]
+                    },
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "tenant": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "owner": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "created_at": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "photo_count": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "has_video": {
+                      "type": "boolean"
+                    },
+                    "video_status": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
                     }
                   }
                 },
                 "example": {
-                  "id": "A",
                   "name": "测试门店",
-                  "category": "hotpot"
+                  "category": "hotpot",
+                  "id": "A",
+                  "tenant": "t",
+                  "owner": "tester",
+                  "created_at": 1,
+                  "photo_count": 0,
+                  "has_video": false,
+                  "video_status": "not_available",
+                  "trace": "tr"
                 }
               }
             }
+          },
+          "400": {
+            "description": "Local API error"
           },
           "401": {
-            "description": "LOGIN",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "LOGIN",
-                  "retryable": false
-                }
-              }
-            }
+            "description": "Local API error"
           },
           "403": {
-            "description": "DENIED",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "DENIED",
-                  "retryable": false
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "CONFLICT",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "CONFLICT",
-                  "retryable": false
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "INVALID",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "INVALID",
-                  "retryable": false
-                }
-              }
-            }
-          },
-          "429": {
-            "description": "LIMIT",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "LIMIT",
-                  "retryable": true
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "BUSY",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "required": [
-                    "trace",
-                    "code",
-                    "retryable"
-                  ],
-                  "additionalProperties": false,
-                  "properties": {
-                    "trace": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "code": {
-                      "type": "string",
-                      "minLength": 1
-                    },
-                    "retryable": {
-                      "type": "boolean"
-                    }
-                  }
-                },
-                "example": {
-                  "trace": "tr",
-                  "code": "BUSY",
-                  "retryable": true
-                }
-              }
-            }
+            "description": "Local API error"
           },
           "404": {
-            "description": "Not found"
+            "description": "Local API error"
+          },
+          "409": {
+            "description": "Local API error"
+          },
+          "422": {
+            "description": "Local API error"
+          }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          }
+        ]
+      }
+    },
+    "/api/shops/{id}/photos": {
+      "post": {
+        "operationId": "uploadShopPhoto",
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "slot": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "sha256": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "size": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Photo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "shop_id",
+                    "sha256",
+                    "size",
+                    "format",
+                    "width",
+                    "height",
+                    "slot",
+                    "filename",
+                    "content_type",
+                    "url",
+                    "metadata_url",
+                    "source",
+                    "created_at",
+                    "has_video",
+                    "video_status",
+                    "grant_id",
+                    "expires_ms"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "shop_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "format": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "width": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "slot": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "filename": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "content_type": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "url": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "metadata_url": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "created_at": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "has_video": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "video_status": {
+                      "type": "string",
+                      "enum": [
+                        "not_available"
+                      ]
+                    },
+                    "grant_id": {
+                      "type": "null"
+                    },
+                    "expires_ms": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Photo",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "shop_id",
+                    "sha256",
+                    "size",
+                    "format",
+                    "width",
+                    "height",
+                    "slot",
+                    "filename",
+                    "content_type",
+                    "url",
+                    "metadata_url",
+                    "source",
+                    "created_at",
+                    "has_video",
+                    "video_status",
+                    "grant_id",
+                    "expires_ms"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "shop_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "sha256": {
+                      "type": "string",
+                      "minLength": 1,
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "size": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "format": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "width": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "slot": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "filename": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "content_type": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "url": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "metadata_url": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "source": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "created_at": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "has_video": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    },
+                    "video_status": {
+                      "type": "string",
+                      "enum": [
+                        "not_available"
+                      ]
+                    },
+                    "grant_id": {
+                      "type": "null"
+                    },
+                    "expires_ms": {
+                      "type": "null"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "PAYLOAD_TOO_LARGE"
+          },
+          "415": {
+            "description": "UNSUPPORTED_MEDIA"
           }
         }
       }

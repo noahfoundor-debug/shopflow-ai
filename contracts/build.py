@@ -106,4 +106,73 @@ local["paths"]["/api/shops/{id}"] = dict(get=dict(
     operationId="readShop", parameters=[{"in":"path","name":"id","required":True,
                                         "schema":schema("A")}],
     responses={**responses, "404":dict(description="Not found")}))
+schemes = local["components"]["securitySchemes"]
+for label in ("User", "Tenant"):
+    schemes[label] = {"type":"apiKey", "in":"header", "name":"X-Dev-"+label}
+dev = [{"User":[], "Tenant":[]}]
+lp = local["paths"]
+video = dict(has_video=False, video_status="not_available")
+record = dict(shop, id="A", tenant="t", owner="tester", created_at=1, photo_count=0, **video)
+for path, method, status, extra in [
+    ("/api/shops", "post", "201", dict(shop_token="example", token_header="X-Shop-Token", auth_note="dev")),
+    ("/api/shops/{id}", "get", "200", dict(trace="tr"))]:
+    endpoint = lp[path][method]
+    endpoint["security"] = dev
+    body = shop_content(dict(record, **extra))
+    body["application/json"]["schema"]["properties"]["photo_count"]["minimum"] = 0
+    endpoint["responses"] = {status:dict(description="Success", content=body)}
+    for code in ("400","401","403","404","409","422"):
+        endpoint["responses"][code] = dict(description="Local API error")
+for path in ("/v1/upload", "/v1/recommend"):
+    endpoint = lp[path]["post"]
+    endpoint["security"] = dev + [{"session":[]}]
+    codes = {"400":"INVALID","404":"NOT_FOUND"}
+    if path == "/v1/upload":
+        codes.update({"413":"TOO_LARGE","415":"UNSUPPORTED_MEDIA"})
+    for code, reason in codes.items():
+        endpoint["responses"][code] = dict(description=reason, content=content(
+            dict(trace="tr",code=reason,retryable=False)))
+    for code, response in endpoint["responses"].items():
+        if code != "200":
+            error = response["content"]["application/json"]
+            error["schema"]["properties"]["code"]["enum"] = [error["example"]["code"]]
+
+# Keep the phase-one example valid. Only the named local extensions are optional.
+rec = lp["/v1/recommend"]["post"]["responses"]["200"]["content"]["application/json"]["schema"]["properties"]
+match = rec["matches"]["items"]["properties"]
+hint = schema(dict(kind="slot", message="missing", slot="dish"))
+hint["required"].remove("slot")
+hint["properties"]["kind"]["enum"] = ["slot","photo_count","slot_tags","no_photos","template"]
+hints = dict(type="array", items=hint)
+flags = dict(has_video=dict(type="boolean", enum=[False]),
+             video_status=dict(type="string", enum=["not_available"]))
+photo = schema(dict(photo_id="p", sha256="h", slot="dish", format="png", width=1, height=1,
+                    size=1, content_type="image/png", url="/", source="local", created_at=1))
+photo["properties"]["sha256"]["pattern"] = "^[a-f0-9]{64}$"
+upload_fields = schema(dict(slot="dish", sha256="h", size=1))
+upload_fields["properties"]["file"] = dict(type="string", format="binary")
+upload_fields["required"] = ["file"]
+uploaded = schema(dict(id="p", shop_id="A", sha256="h", size=1, format="png", width=1,
+                       height=1, slot="dish", filename="dish.png", content_type="image/png",
+                       url="/", metadata_url="/", source="local", created_at=1, **video))
+uploaded["properties"].update(flags, grant_id=dict(type="null"), expires_ms=dict(type="null"))
+uploaded["required"] = list(uploaded["properties"])
+uploaded["properties"]["sha256"] = photo["properties"]["sha256"]
+success = dict(description="Photo", content={"application/json":dict(schema=uploaded)})
+lp["/api/shops/{id}/photos"] = dict(post=dict(operationId="uploadShopPhoto", security=dev,
+    parameters=lp["/api/shops/{id}"]["get"]["parameters"],
+    requestBody=dict(required=True, content={"multipart/form-data":dict(schema=upload_fields)}),
+    responses={"200":success, "201":success, "413":dict(description="PAYLOAD_TOO_LARGE"),
+               "415":dict(description="UNSUPPORTED_MEDIA")}))
+preview = schema(dict(shop_id="A", category="hotpot", video_note="note", **video))
+preview["properties"].update(flags, video=dict(type="null"), original=dict(type=["string","null"]),
+                             photos=dict(type="array", items=photo), count=dict(type="integer", minimum=0))
+preview["required"] = list(preview["properties"])
+rec.update(flags, video_note=schema("note"), photo_count=dict(type="integer", minimum=0),
+           original_preview=preview, missing_hints=hints)
+strings = dict(type="array", items=schema("slot"))
+match.update(flags, template_id=schema("id"), template_name=schema("name"), rank=schema(1),
+             score=dict(type="number", minimum=0, maximum=100), reasons=strings, covered_slots=strings,
+             missing_slots=strings, missing_hints=hints, duration_ms=schema(1),
+             aspect_ratio=dict(type="string", enum=["9:16","16:9"]))
 (root/"openapi.local.json").write_bytes((json.dumps(local, ensure_ascii=False, indent=2)+"\n").encode())

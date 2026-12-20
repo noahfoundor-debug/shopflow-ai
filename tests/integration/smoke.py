@@ -3,14 +3,13 @@ import argparse
 import hashlib
 from http.client import HTTPConnection
 import json
-import os
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
 from urllib.parse import quote
 from uuid import uuid4
 
-from media import generate
+from media import generate, TEMPLATES
 from photos import photos
 
 root = Path(__file__).resolve().parents[2]
@@ -31,86 +30,163 @@ def multipart(fields, photo, role):
             "multipart/form-data; boundary=" + boundary)
 
 
-def request(path, data=None, kind="application/json"):
-    headers = {"Authorization": "Bearer " + os.getenv("SHOPFLOW_TOKEN", "local")}
+def validate(value, spec):
+    kinds = {"object": dict, "array": list, "string": str, "integer": int,
+             "boolean": bool, "null": type(None), "number": (int, float)}
+    types = spec["type"]
+    assert any(isinstance(value, kinds[t]) and (type(value) != bool or t == "boolean")
+               for t in ([types] if isinstance(types, str) else types)), types
+    if "enum" in spec:
+        assert value in spec["enum"]
+    if isinstance(value, dict):
+        assert spec["additionalProperties"] is False
+        assert set(spec["required"]) <= value.keys() <= spec["properties"].keys(), value.keys()
+        for key, item in value.items():
+            validate(item, spec["properties"][key])
+    elif isinstance(value, list):
+        assert len(value) >= spec.get("minItems", 0)
+        for item in value:
+            validate(item, spec["items"])
+    elif isinstance(value, str):
+        assert len(value) >= spec.get("minLength", 0) and re.search(spec.get("pattern", ""), value)
+    elif type(value) in (int, float):
+        assert spec.get("minimum", value) <= value <= spec.get("maximum", value)
+
+
+def request(path, data=None, kind="application/json", status=200, user="tester", code=None):
+    headers = {"X-Dev-User": user, "X-Dev-Tenant": "t"}
+    method = "GET" if data is None else "POST"
     if data is not None:
         headers.update({"Content-Type": kind, "Idempotency-Key": uuid4().hex})
         if isinstance(data, dict):
             data = json.dumps(data).encode()
     conn = HTTPConnection("127.0.0.1", args.port, timeout=10)
     try:
-        conn.request("GET" if data is None else "POST", path, data, headers)
+        conn.request(method, path, data, headers)
         response = conn.getresponse()
-        print(path, response.status)
-        if response.status != 200:
-            raise RuntimeError(path)
         body = response.read()
-        return body if path == "/" else json.loads(body)
+        print(method, path, response.status)
+        assert response.status == status
+        if path.startswith("/web/") or (path.endswith("/content") and status == 200):
+            return body
+        result = json.loads(body)
+        if code:
+            assert result["code"] == code
+            print(code)
+        route = re.sub(r"^/api/shops/[^/]+", "/api/shops/{id}", path)
+        if route in paths:
+            spec = paths[route][method.lower()]["responses"][str(status)]
+            if "content" in spec:
+                validate(result, spec["content"]["application/json"]["schema"])
+        return result
     finally:
         conn.close()
 
 
-def run(call):
-    import base64
-    shop = example("/api/shops")
-    created = call("/api/shops", shop)
-    store = created["id"]
-    assert isinstance(store, str) and store and store not in (".", "..")
-    assert created == dict(shop, id=store) == call("/api/shops/" + quote(store, safe=""))
+def inputs():
     fields = example("/v1/upload", "multipart/form-data")
-    boundary = base64.b64decode(fields.pop("file"), validate=True)
-    assert len(boundary) == fields["size"] and hashlib.sha256(boundary).hexdigest() == fields["sha256"]
-    fields.update(store=store, tenant=os.getenv("SHOPFLOW_TENANT", "t"))
-    assets = []
-    for role, photo in photos():
-        fields.update(size=len(photo), sha256=hashlib.sha256(photo).hexdigest())
-        asset = call("/v1/upload", *multipart(fields, photo, role))["assetHash"]
-        assert re.fullmatch("[0-9a-f]{64}", asset)
-        assets.append(asset)
-    assert len(set(assets)) == 3
-    req = example("/v1/recommend")
-    req.update(store=store, tenant=fields["tenant"], photos=assets)
-    matches = call("/v1/recommend", req)["matches"]
-    assert any(m["original"] and set(assets).intersection(slot["candidates"])
-               for m in matches for slot in m["slots"])
+    fields.pop("file")
+    for role, raw in photos():
+        digest = hashlib.sha256(raw).hexdigest()
+        yield dict(fields, size=len(raw), sha256=digest), raw, role
 
 
-def fixture(path, data=None, kind=None):
-    if path.startswith("/api/shops/"):
-        path = "/api/shops/{id}"
-    if path == "/v1/upload":
-        from email.parser import BytesParser
+def offline():
+    from email.parser import BytesParser
+    hashes = set()
+    for fields, raw, role in inputs():
+        data, kind = multipart(fields, raw, role)
         msg = BytesParser().parsebytes(b"Content-Type: " + kind.encode() + b"\r\n\r\n" + data)
         parts = {p.get_param("name", header="Content-Disposition"): p.get_payload(decode=True)
                  for p in msg.get_payload()}
         digest = hashlib.sha256(parts["file"]).hexdigest()
         assert digest == parts["sha256"].decode() and len(parts["file"]) == int(parts["size"])
-        return {"assetHash": digest}
-    if path == "/v1/recommend":
-        return {"matches": [{"original": "/media/ad1", "slots": [{"candidates": data["photos"]}]}]}
-    method = "get" if data is None else "post"
-    return paths[path][method]["responses"]["200"]["content"]["application/json"]["example"]
-
-
-parser = argparse.ArgumentParser()
-parser.add_argument("--port", type=int, default=8765)
-parser.add_argument("--self-test", action="store_true")
-args = parser.parse_args()
-if not __debug__:
-    raise SystemExit("Run without -O to enable validation")
-if args.self_test:
-    run(fixture)
+        hashes.add(digest)
+    assert len(hashes) == 3
+    sample = paths["/v1/recommend"]["post"]["responses"]["200"]["content"]["application/json"]
+    validate(sample["example"], sample["schema"])
+    try:
+        validate(dict(sample["example"], unexpected=True), sample["schema"])
+    except AssertionError:
+        pass
+    else:
+        raise AssertionError("unexpected key accepted")
     with TemporaryDirectory() as tmp:
         generate(Path(tmp)/"original.mp4")
     print("PASS offline fixtures only")
-elif not (root/"services/api/server.py").is_file() or not (root/"apps/web/index.html").is_file():
-    print("待联调：需要 services/api/server.py 和 apps/web/index.html")
-    raise SystemExit(2)
+
+
+def run():
+    if (root/"apps/web/index.html").is_file():
+        assert b"<html" in request("/web/index.html").lower()
+    else:
+        print("待联调：apps/web/index.html")
+    shop = example("/api/shops")
+    store = request("/api/shops", shop, status=201)["id"]
+    other = request("/api/shops", dict(shop, name="Second"), status=201, user="other")["id"]
+    base = "/api/shops/" + quote(store, safe="")
+    read = request(base)
+    assert read["id"] == store and all(read[k] == v for k, v in shop.items())
+    request(base, user="other", status=403, code="DENIED")
+    assets = {}
+    for fields, raw, role in inputs():
+        slot = {"sign":"signature", "store":"storefront", "dish":"dish"}[role]
+        meta = request(base+"/photos", *multipart(dict(slot=slot, size=len(raw),
+                       sha256=fields["sha256"]), raw, role), status=201)
+        assert (meta["width"], meta["height"], meta["slot"]) == (1080, 1440, slot)
+        assert meta["sha256"] == fields["sha256"] and request(meta["url"]) == raw
+        assets[slot] = fields["sha256"]
+    req = dict(example("/v1/recommend"), store=store, photos=list(assets.values()))
+    result = request("/v1/recommend", req)
+    assert set(result) == set(paths["/v1/recommend"]["post"]["responses"]["200"]["content"]
+                              ["application/json"]["schema"]["properties"])
+    assert result["photo_count"] == 3 and result["original_preview"]["video"] is None
+    assert {m["template_id"] for m in result["matches"]} == set(TEMPLATES)
+    for rank, match in enumerate(result["matches"], 1):
+        assert match["rank"] == rank and not match["has_video"] and match["reasons"]
+        missing = set()
+        for s in match["slots"]:
+            expected = [assets[s["slot"]]] if s["slot"] in assets else []
+            assert s["candidates"] == expected and s["available"] == bool(expected)
+            if s["required"] and not expected:
+                missing.add(s["slot"])
+        assert missing == set(match["missing_slots"]) == {
+            h["slot"] for h in match["missing_hints"] if h["kind"] == "slot"}
+    request("/v1/recommend", req, user="other", status=403, code="DENIED")
+    request("/v1/recommend", dict(req, store=other), user="other", status=422, code="INVALID")
+    fields["store"] = store
+    request("/v1/upload", *multipart(fields, raw, role), user="other", status=403, code="DENIED")
+    assert request("/v1/upload", *multipart(fields, raw, role))["assetHash"] == fields["sha256"]
+    for bad, status, code in [(b"invalid", 415, "UNSUPPORTED_MEDIA"), (bytes(250001), 413, "TOO_LARGE")]:
+        if status == 413 and not isolated:
+            continue
+        fields.update(size=len(bad), sha256=hashlib.sha256(bad).hexdigest())
+        request("/v1/upload", *multipart(fields, bad, role), status=status, code=code)
+    print("PASS BE02 HTTP")
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--port", type=int, default=0)
+parser.add_argument("--self-test", action="store_true")
+args = parser.parse_args()
+isolated = args.port == 0
+if not __debug__:
+    raise SystemExit("Run without -O")
+if args.self_test:
+    offline()
+elif not isolated:
+    run()
 else:
-    try:
-        assert b"<html" in request("/").lower()
-        run(request)
-        print("PASS HTTP")
-    except ConnectionRefusedError:
-        print("待联调：本地服务未启动")
-        raise SystemExit(2)
+    import subprocess
+    import sys
+    with TemporaryDirectory() as tmp:
+        cmd = [sys.executable, "-B", str(root/"services/api/server.py"), "--port", "0",
+               "--host", "127.0.0.1", "--data-dir", tmp, "--max-upload-bytes", "200000"]
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as server:
+            try:
+                line = server.stdout.readline().strip()
+                print(line)
+                args.port = int(re.fullmatch(r"LISTENING http://127\.0\.0\.1:(\d+)", line)[1])
+                run()
+            finally:
+                server.terminate()

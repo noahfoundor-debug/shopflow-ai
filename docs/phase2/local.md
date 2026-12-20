@@ -1,17 +1,31 @@
-# 千店千面 · ShopFlow 开发组 | 本地首版
+﻿# 千店千面 · ShopFlow 开发组 | BE02 本地联调
 
-仓库根目录运行 `python -B contracts/build.py`。一期检查逐路径读取 POST，因此保留 openapi.json，完整开发契约为 contracts/openapi.local.json。以下均同源，成功返回 200。
+在仓库根目录使用 Python 3.11，保持断言开启。仅使用测试身份和合成素材。
 
-| 方法 | 路径 | 用途 |
-|---|---|---|
-| GET | / | apps/web/index.html |
-| POST | /api/shops | JSON name、category 固定 hotpot，返回 id、name、category |
-| GET | /api/shops/{id} | 按创建结果回读，未找到返回 404 |
-| POST | /v1/upload | multipart，tenant、store、grant、expiresMs、sha256、size、file，取 assetHash |
-| POST | /v1/recommend | JSON tenant、store、photos 摘要数组、industry 为火锅，检查 matches 的 original 和 slots 候选 |
+| 命令 | 范围 |
+|---|---|
+| python -B contracts/build.py | 再生成一期契约及 openapi.local.json，后者保留一期推荐示例，显式列出可选扩展并封闭对象字段 |
+| python -B tests/check.py | 一期回归 |
+| python -B tests/integration/smoke.py --self-test | PNG 解码、像素比对、multipart 回解析、摘要、推荐样例与未知字段拒绝、5 秒片全解码 |
+| python -B tests/integration/smoke.py | 启动 services/api/server.py --host 127.0.0.1 --port 0 --data-dir 临时目录 --max-upload-bytes 200000，结束时停服清理 |
+| python -B tests/integration/media.py --browser --templates | 临时网页播放与四个模板文件生成、逐帧解码，退出时清理 |
 
-后端入口约定为 `python -B services/api/server.py`，仅监听 127.0.0.1:8765。前端从 http://127.0.0.1:8765/ 打开。仅在隔离开发库运行 `python -B tests/integration/smoke.py`，会新建门店并保留上传。可用 --port 指向另一回环端口。API 使用 Bearer 和 POST 幂等键，SHOPFLOW_TOKEN 默认 local，SHOPFLOW_TENANT 默认 t，示例授权 g 需后端测试数据支持，禁止使用生产凭证。入口缺失或拒绝连接退出 2，其他失败非零。
+可用 smoke.py --port 8765 连接已启动的隔离测试服务，此模式会留下两个测试店和照片，跳过依赖特定上限的 413 检查。仅用 X-Dev-User 和 X-Dev-Tenant 测试值，写请求带 Idempotency-Key。建档返回的开发令牌不打印。正式鉴权、素材授权和成片确认不在本次验证范围。
 
-独立运行 `python -B tests/integration/smoke.py --self-test` 使用契约响应和一期合成 1×1 PNG 校验传输逻辑，无法证明 HTTP、鉴权、图片清晰度或界面播放通过。推荐依赖后端允许该样例参与候选。
+## 同源接口与实测
 
-运行 `python -B tests/integration/media.py original.mp4` 生成无声 360×640 H.264 测试图，24 fps 共 5 秒，不覆盖已有文件。优先 PATH 中的 FFmpeg，兼容本机 LOCALAPPDATA 下 hermes/tools/ffmpeg*/bin。全片解码检查 120 帧和画面变化，输出 SHA256。自测在临时目录生成并清理。模板服务需自行挂载到授权 original 地址并按实际文件计算摘要，编码器版本变化可能改变摘要。
+| 方法和路径 | BE02 931842c 行为 |
+|---|---|
+| GET / 和 /web/index.html | 根路径为服务信息。静态页面对应 apps/web/index.html，文件合入后脚本检查 HTTP 和 HTML，目前待联调 |
+| POST /api/shops 和 GET /api/shops/{id} | name 和 category=hotpot，创建 201，回读 200，异主读取 403 |
+| POST /api/shops/{id}/photos | multipart 传 file、slot、size、sha256，首次 201。按响应 url 下载，逐字节核对 |
+| POST /v1/recommend | tenant、store、photos、industry，实测 200，四模板排名、槽位候选和缺项提示一致。异主 403，另一店引用未上传摘要 422 |
+| POST /v1/upload | multipart 传 tenant、store、grant、expiresMs、sha256、size、file，固定 general，另测 200、403 DENIED、413 TOO_LARGE、415 UNSUPPORTED_MEDIA |
+
+Pillow 13.0.0 在内存绘制 1080×1440 RGB 招牌 signature、菜品 dish、门店 storefront。三张均无锅底，预期有缺项。一期 1 像素仅作边界样例。上传按文件字节重算 SHA256，版本不同可能改变编码。当前推荐 original 是照片，has_video=false、video_status=not_available、original_preview.video=null。
+
+## 播放与模板
+
+本机已有 FFmpeg n9.0.1，优先 PATH，其次 %LOCALAPPDATA%/hermes/tools/ffmpeg*/bin。media.generate 使用 lavfi testsrc2、libx264、24 fps、yuv420p、faststart，再用 framemd5 检查帧数和变化。media.templates(directory) 接收调用方的临时目录，生成 hotpot-classic.mp4、hotpot-signature.mp4、hotpot-promo.mp4、hotpot-person.mp4，依次为 15、20、12、18 秒，实测 360、480、288、432 帧。promo 为 640×360，其余为 360×640。
+
+Chrome 159.0.8154.108 来自 Program Files/Google/Chrome/Application，可用 CHROME 指定路径。临时回环页面内嵌 5 秒合成 MP4，原生 video 以 requestVideoFrameCallback 和 seeked 检查播放，实测 0.396 秒跳到 3 秒并继续到 3.4177 秒。该验证不覆盖业务页面、鉴权媒体请求或 Range。固定后端尚无 --preview-dir，接入后需按新响应重新核验视频契约。
