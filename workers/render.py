@@ -10,10 +10,11 @@ import time
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-TEMPLATES = {
-    "hotpot-classic@1": ("pot", "dish", "storefront"),
-    "hotpot-signature@1": ("storefront", "interior", "pot", "dish"),
-}
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "services" / "api"))
+from db import INDUSTRIES, RENDER_CONFIG, RENDER_SLOTS
+
+TEMPLATES = {v: tuple(names) for v, names in RENDER_SLOTS.items()}
 
 
 class RenderError(Exception):
@@ -96,6 +97,12 @@ def render(job: dict, expected_sha256: str, output, *, timeout=90,
         require(record["input_sha256"] == expected_sha256, "job hash")
         job = json.loads(json.dumps(job))
         require(digest(job) == expected_sha256, "changed job")
+        require(job["template"] in TEMPLATES, "unsupported template")
+        spec = RENDER_CONFIG[job["template"]]
+        category = spec["category"]
+        require(job.get("category") == category or
+                ("category" not in job and INDUSTRIES[category].get("legacy_jobs")),
+                "template category mismatch")
         names = TEMPLATES[job["template"]]
         duration = record["seconds"] = len(names)*5
         require(set(job["slots"]) == set(names), "slot mismatch")

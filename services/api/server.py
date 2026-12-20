@@ -702,11 +702,11 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(422, "INVALID", "name must be at most 120 characters",
                            details={"field": "name"})
         if not isinstance(category, str) or not category.strip():
-            raise ApiError(422, "INVALID", "category is required (supported: hotpot)",
+            raise ApiError(422, "INVALID", "category is required",
                            details={"field": "category"})
         category = category.strip()
         if category not in db.SUPPORTED_CATEGORIES:
-            raise ApiError(422, "INVALID", "unsupported category: %s (supported: hotpot)" % category,
+            raise ApiError(422, "INVALID", "unsupported category: %s" % category,
                            details={"field": "category", "allowed": list(db.SUPPORTED_CATEGORIES)})
         body_tenant = body.get("tenant")
         if body_tenant is not None and body_tenant != tenant:
@@ -1304,12 +1304,11 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(item, str) or not item.strip():
                 raise ApiError(422, "INVALID", "photos must be a non-empty array of sha256 strings")
         normalized_industry = industry.strip().lower()
-        if normalized_industry not in ("火锅", "hotpot", "huoguo"):
-            raise ApiError(422, "INVALID",
-                           "unsupported industry (expected '火锅' or 'hotpot')")
         conn = db.connect(self._config().db_path)
         try:
             shop = self._resolve_v1_shop(conn, tenant, store)
+            if db.INDUSTRY_IDS.get(normalized_industry) != shop["category"]:
+                raise ApiError(422, "INVALID", "industry does not match shop category")
             requested_hashes = []
             for item in photos:
                 value = item.strip().lower()

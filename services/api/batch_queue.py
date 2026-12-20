@@ -63,6 +63,7 @@ def validate(conn, cfg, tenant, store, item, revision, cf, pinned=None):
     try:
         snap = json.loads(cf["snapshot_json"])
         template = workflow.parse_template_version(cf["template_version"], db.list_templates(conn))
+        check_category(conn, store, template)
         current = conn.execute("SELECT MAX(version) FROM templates WHERE template_id=?",
                                (template["template_id"],)).fetchone()[0]
         require(template["version"] == current and snap["originalId"] == latest["original_id"]
@@ -94,15 +95,21 @@ def job_digest(job):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def check_category(conn, store, template):
+    shop = conn.execute("SELECT category FROM shops WHERE id=?", (store,)).fetchone()
+    require(shop and shop[0] == template["category"] == db.RENDER_CONFIG.get(template["template_version"], {}).get("category"),
+            409, "STALE_CONFIRMATION")
+
+
 def build_job(conn, cfg, snap):
     store, version = snap["store"], snap["templateVersion"]
     profile = conn.execute("SELECT * FROM synthetic_profiles WHERE shop_id=? AND template=?",
                            (store, version)).fetchone()
     require(profile, 422, "UNSUPPORTED_RENDER_INPUT")
     try:
-        names = {"hotpot-classic@1": ["pot", "dish", "storefront"],
-                 "hotpot-signature@1": ["storefront", "interior", "pot", "dish"]}[version]
+        names = db.RENDER_SLOTS[version]
         template = workflow.parse_template_version(version, db.list_templates(conn))
+        check_category(conn, store, template)
         timeline = [(s["slot"], s["startMs"], s["endMs"]) for s in template["slots"] if s["required"]]
         require(template["aspect_ratio"] == "9:16" and
                 template["duration_ms"] == snap["videoDurationMs"] == len(names)*5000 and
@@ -116,8 +123,12 @@ def build_job(conn, cfg, snap):
         audio["path"] = str(cfg.data_dir / audio["path"])
         captions = json.loads(profile["captions"])
         title = conn.execute("SELECT name FROM shops WHERE id=?", (store,)).fetchone()[0]
+        policy = db.INDUSTRIES[template["category"]]
         slots = {}
         for b in snap["bindings"]:
+            if policy.get("approved_scenes"):
+                require(conn.execute("SELECT 1 FROM approved_scenes WHERE shop_id=? AND slot=? AND asset_hash=?",
+                                     (store, b["slot"], b["assetHash"])).fetchone(), 403, "REVOKED")
             photo = db.get_photo_by_sha(conn, store, b["assetHash"])
             require(photo and photo["tenant"] == snap["tenant"], 409, "STALE_CONFIRMATION")
             require((photo["expires_ms"] is None or photo["expires_ms"] > db.now_ms()) and
@@ -129,7 +140,8 @@ def build_job(conn, cfg, snap):
                 path=str(cfg.data_dir / photo["storage_path"]))
         require(sorted(slots) == sorted(names) and len(slots) == len(snap["bindings"]),
                 409, "STALE_CONFIRMATION")
-        return dict(template=version, slots=slots, title=title, audio=audio,
+        return dict(**({} if policy.get("legacy_jobs") else {"category": template["category"]}),
+                    template=version, slots=slots, title=title, audio=audio,
                     snapshotHash=workflow.hash_snapshot(snap), templateHash=db.digest_json(template))
     except (ValueError, TypeError, KeyError, OverflowError):
         raise Rejected(409, "STALE_CONFIRMATION")
@@ -143,7 +155,7 @@ def public_hash(fields):
 
 def renderable(conn, snap):
     return (snap["confirmable"] and snap["templateVersion"] in
-            ("hotpot-classic@1", "hotpot-signature@1") and
+            db.RENDER_SLOTS and
             sorted(b["slot"] for b in snap["bindings"]) == sorted(snap["requiredSlots"]) and
             conn.execute("SELECT 1 FROM synthetic_profiles WHERE shop_id=? AND template=?",
                          (snap["store"], snap["templateVersion"])).fetchone())
@@ -216,7 +228,7 @@ def enqueue(conn, cfg, scope, items):
                      (lid, batch, item, rev, cf["id"], cf["snapshot_hash"], attempt))
         conn.execute("INSERT INTO attempts(attempt,lineId,created_at) VALUES(?,?,?)",
                      (attempt, lid, db.now_ms()))
-        require(snap["templateVersion"] in ("hotpot-classic@1", "hotpot-signature@1")
+        require(snap["templateVersion"] in db.RENDER_SLOTS
                 and sorted(b["slot"] for b in snap["bindings"]) == sorted(snap["requiredSlots"]),
                 422, "UNSUPPORTED_RENDER_INPUT")
         job = confirmed_job(conn, cfg, snap, cf["event_hash"])

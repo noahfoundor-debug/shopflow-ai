@@ -41,14 +41,20 @@ class BatchFixture(unittest.TestCase):
         audio = dict(path=str(track), sha256=render.sha(track), scope="authorized-local-test",
                      revoked=False, expires=time.time()+3600)
         bindings = api.bindings_for(self.hashes, render.TEMPLATES[version], "0.1,0.1,0.8,0.8")
+        bath = version.startswith("bathhouse-")
+        captions = {n: db.BATH_CAPTIONS[n] if bath else n for n in render.TEMPLATES[version]}
         slots = {}
         with closing(db.connect(self.cfg.db_path)) as conn:
             self.assertFalse(conn.execute("SELECT * FROM authorization WHERE shop_id=?", (store,)).fetchone())
             for b in bindings:
                 photo = db.get_photo_by_sha(conn, store, b["assetHash"])
-                slots[b["slot"]] = dict(confirmed=True, caption=b["slot"], crop=b["crop"],
+                slots[b["slot"]] = dict(confirmed=True, caption=captions[b["slot"]], crop=b["crop"],
                     assetHash=b["assetHash"], path=str(self.cfg.data_dir/photo["storage_path"]))
             job = dict(template=version, slots=slots, title=self.shop["name"], audio=audio)
+            if bath:
+                job["category"] = "bathhouse"
+                conn.executemany("INSERT INTO approved_scenes VALUES(?,?,?)",
+                                 [(store,b["slot"],b["assetHash"]) for b in bindings])
             digest = render.digest(job)
             preview = self.cfg.preview_dir / (template+".mp4")
             result = render.render(job, digest, preview)
@@ -56,7 +62,7 @@ class BatchFixture(unittest.TestCase):
                                            duration_ms=result["seconds"]*1000)
             conn.execute("INSERT INTO reviewers VALUES(?,?)", (store, "inspector"))
             conn.execute("INSERT INTO synthetic_profiles VALUES(?,?,?,?,?,?)",
-                         (store, version, json.dumps({n:n for n in slots}), json.dumps(audio),
+                         (store, version, json.dumps(captions), json.dumps(audio),
                           result["sha256"], digest))
         public = dict(originalId="video:"+template, originalVersion=1, sourceHash=result["sha256"],
                       templateVersion=version, bindings=bindings)

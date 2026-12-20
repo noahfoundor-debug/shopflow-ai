@@ -822,7 +822,10 @@ class MainApiTests(unittest.TestCase):
         self.assertEqual(r.status, 200)
         body = r.json()
         self.assertGreaterEqual(body["count"], 3)
-        for t in body["templates"]:
+        self.assertEqual({t["category"] for t in body["templates"]}, {"hotpot", "bathhouse"})
+        filtered = self.client.request("GET", "/api/templates?category=hotpot").json()
+        self.assertGreaterEqual(filtered["count"], 3)
+        for t in filtered["templates"]:
             self.assertEqual(t["category"], "hotpot")
             self.assertTrue(t["name"])
             self.assertGreater(t["duration_ms"], 0)

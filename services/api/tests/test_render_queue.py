@@ -29,7 +29,33 @@ class PublicHash(unittest.TestCase):
 class RenderQueue(BatchFixture):
     def seed(self, version):
         template = version.split("@")[0]
-        self.shop, self.hashes = self._shop(template)
+        if template.startswith("bathhouse-"):
+            self.shop = api.create_shop(self.client, name="清泉休闲中心", category="bathhouse").json()
+            self.hashes = {}
+            for i, slot in enumerate(render.TEMPLATES[version]):
+                from PIL import Image, ImageDraw
+                import io
+                scene = Image.new("RGB", (360,640), ("tan","teal","sienna","olive")[i])
+                draw = ImageDraw.Draw(scene)
+                draw.polygon([(0,640),(0,480),(360,480),(360,640)], fill="slategray")
+                draw.rectangle((80,160,280,475), fill="linen")
+                draw.rectangle((90,170,270,365), fill="skyblue")
+                if slot == "storefront":
+                    draw.rectangle((50,130,310,185), fill="navy")
+                    draw.rectangle((135,270,225,475), fill="steelblue")
+                elif slot == "interior":
+                    draw.rectangle((55,360,305,490), fill="peru")
+                elif slot == "lounge":
+                    draw.rounded_rectangle((45,340,315,490), 32, fill="maroon")
+                else:
+                    draw.ellipse((50,390,310,520), fill="turquoise")
+                buf = io.BytesIO()
+                scene.save(buf, "PNG")
+                result = api.upload_photo(self.client, self.shop["id"], buf.getvalue(),
+                    {"X-Shop-Token": self.shop["shop_token"]}, filename=slot+".png", slot=slot)
+                self.hashes[slot] = result.json()["sha256"]
+        else:
+            self.shop, self.hashes = self._shop(template)
         self.auth = {"X-Shop-Token": self.shop["shop_token"]}
         store = self.shop["id"]
         bindings, digest = self.profile(version)
@@ -76,6 +102,20 @@ class RenderQueue(BatchFixture):
                 self.assertEqual(render.sha(movie), row["outputHash"])
                 self.assertEqual(record["seconds"], len(render.TEMPLATES[version])*5)
                 print(version, record["seconds"], row["outputHash"], status, movie, flush=True)
+                if version.startswith("bathhouse-"):
+                    from PIL import Image, ImageChops, ImageFont, ImageStat
+                    job = json.loads(row["job"])
+                    font = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 24)
+                    for i, name in enumerate(render.TEMPLATES[version]):
+                        raw = subprocess.check_output(["ffmpeg","-v","error","-ss",str(5*i+2),
+                            "-i",movie,"-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","-"])
+                        actual = Image.frombytes("RGB", (360,640), raw)
+                        expected = render.frame(job["slots"][name], self.shop["name"],
+                                                db.BATH_CAPTIONS[name], font)
+                        diff = ImageChops.difference(actual, expected)
+                        for box in [(0,90,360,535),(0,32,360,88),(0,540,360,596)]:
+                            self.assertLess(max(ImageStat.Stat(diff.crop(box)).mean), 6)
+                        self.assertGreater(actual.crop((0,540,360,596)).convert("L").getextrema()[1], 220)
                 if demo:
                     print(self.auth, "POST /v1/batch", json.dumps(self.body),
                           "POST /v1/status", json.dumps(self.query), flush=True)
@@ -86,7 +126,8 @@ class RenderQueue(BatchFixture):
             with closing(db.connect(self.cfg.db_path)) as conn:
                 conn.execute("""INSERT OR IGNORE INTO synthetic_profiles
                     SELECT s.id,p.template,p.captions,p.audio,p.preview_hash,p.preview_digest
-                    FROM shops s CROSS JOIN synthetic_profiles p JOIN reviewers r ON r.shop_id=s.id""")
+                    FROM shops s CROSS JOIN synthetic_profiles p JOIN reviewers r ON r.shop_id=s.id
+                    WHERE p.template LIKE s.category || '-%'""")
 
     def delivery(self, line, demo):
         scope = dict(tenant=self.body["tenant"], store=self.body["store"])
@@ -125,7 +166,7 @@ class RenderQueue(BatchFixture):
         self.assertTrue(final["canDownload"])
         self.assertEqual(manifest, dict(attempt=attempt, outputHash=result["outputHash"],
                                         deliveryId=final["deliveryId"]))
-        revoke = dict(scope, assetHash=self.hashes["pot"])
+        revoke = dict(scope, assetHash=self.hashes.get("pot", self.hashes["storefront"]))
         print("GET", path, reviewer, "download", download, "manifest", manifest,
               "revoke", revoke, flush=True)
         if demo:
@@ -163,6 +204,43 @@ class RenderQueue(BatchFixture):
             self.post("download", download, 403, auth=accept, key="json")
             self.post("deliver", request, 403, key="issue")
             self.assertFalse(get(path, self.auth).json()["canDownload"])
+
+    def test_industry_boundaries(self):
+        self.fixtures = dict(self.fixtures)
+        for version, category, other, foreign in (
+            ("bathhouse-tour@1", "bathhouse", "hotpot", "hotpot-classic@1"),
+            ("hotpot-classic@1", "hotpot", "bathhouse", "bathhouse-tour@1"),
+        ):
+            self.seed(version)
+            store = self.shop["id"]
+            payload = dict(tenant=self.shop["tenant"], store=store, photos=list(self.hashes.values()))
+            for industry in ("hotpot", "huoguo", "火锅", "bathhouse", "洗浴中心", "unknown"):
+                valid = db.INDUSTRY_IDS.get(industry) == category
+                response = self.post("recommend", dict(payload, industry=industry), 200 if valid else 422)
+                if valid:
+                    matches = response.json()["matches"]
+                    self.assertTrue(matches)
+                    self.assertEqual({m["templateVersion"] for m in matches},
+                        {t["template_id"]+"@1" for t in db.TEMPLATES if t["category"] == category})
+            req, response = self._preview(self.shop, self.hashes, "missing", "partial",
+                version.split("@")[0], bindings=self.bindings[:-1])
+            self.assertFalse(response.json()["confirmable"])
+            req["revision"] = response.json()["revision"]
+            confirm = api.confirm_payload(self.shop, req, "missing-event")
+            bad = self.post("confirm", confirm, 422)
+            self.assertIn(self.bindings[-1]["slot"], bad.headers["x-missing-slots"])
+            self.post("confirm", dict(confirm, templateVersion=foreign), 422)
+            self.post("preview", dict(req, templateVersion=foreign, item="wrong"), 422)
+            with closing(db.connect(self.cfg.db_path)) as conn:
+                def change(value):
+                    conn.execute("UPDATE shops SET category=? WHERE id=?", (value,store))
+                change(other)
+                self.post("batch", self.body, 409)
+                change(category)
+                self.submit()
+                change(other)
+                self.run_worker()
+                self.assertEqual(self.status()["reason"], "STALE_CONFIRMATION")
 
     def test_public_dual(self):
         self.seed("hotpot-classic@1")

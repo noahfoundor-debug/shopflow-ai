@@ -5,13 +5,20 @@ existing data directory is safe.
 """
 import hashlib
 import json
+import re
 import sqlite3
 import time
 
 SCHEMA_VERSION = 6
 DEFAULT_TENANT = "local"
-SUPPORTED_CATEGORIES = ("hotpot",)
-CATEGORY_LABELS = {"hotpot": "火锅"}
+INDUSTRIES = {
+    "hotpot": dict(label="火锅", aliases=("huoguo",), legacy_jobs=True),
+    "bathhouse": dict(label="洗浴中心", aliases=(), approved_scenes=True),
+}
+SUPPORTED_CATEGORIES = tuple(INDUSTRIES)
+CATEGORY_LABELS = {k: v["label"] for k,v in INDUSTRIES.items()}
+INDUSTRY_IDS = {alias: k for k,v in INDUSTRIES.items()
+                for alias in (k, v["label"], *v["aliases"])}
 
 
 def now_ms():
@@ -67,6 +74,11 @@ CREATE TABLE IF NOT EXISTS attempts (
     created_at INTEGER NOT NULL, artifact BLOB
 );
 CREATE INDEX IF NOT EXISTS pending_jobs ON attempts(state,lease_expires_at);
+CREATE TABLE IF NOT EXISTS approved_scenes (
+    shop_id TEXT NOT NULL REFERENCES shops(id), slot TEXT NOT NULL, asset_hash TEXT NOT NULL,
+    PRIMARY KEY(shop_id, slot, asset_hash)
+);
+
 CREATE TABLE IF NOT EXISTS synthetic_profiles (
     shop_id TEXT REFERENCES shops(id), template TEXT, captions TEXT NOT NULL,
     audio TEXT NOT NULL, preview_hash TEXT NOT NULL, preview_digest TEXT NOT NULL, PRIMARY KEY(shop_id,template)
@@ -404,6 +416,56 @@ TEMPLATES = [
 ]
 
 
+BATH_CAPTIONS = {"storefront": "门头迎宾", "interior": "宽敞大厅",
+                 "amenity": "设施空景", "lounge": "静享休息区"}
+for key, title, names in (
+    ("bathhouse-tour", "到店漫游", ["storefront", "interior", "lounge"]),
+    ("bathhouse-relax", "休闲时光", ["storefront", "interior", "amenity", "lounge"]),
+):
+    note = "仅限授权合成公共空景，禁止顾客、私密空间和个人信息"
+    TEMPLATES.append(dict(template_id=key, version=1, name=title, category="bathhouse",
+        description=note, duration_ms=len(names)*5000, aspect_ratio="9:16", min_photos=len(names),
+        slots=[dict(slot=n, label=BATH_CAPTIONS[n], description=note, required=True,
+                    startMs=i*5000, endMs=(i+1)*5000) for i,n in enumerate(names)],
+        material_requirements=dict(min_photos=len(names), preferred_aspect="9:16",
+            accepted_formats=["jpeg","png","webp"], required_slots=names, optional_slots=[],
+            requires_person_consent=False, notes=note)))
+
+RENDER_CONFIG = {t["template_id"]+"@"+str(t["version"]): t
+                for t in TEMPLATES if t["template_id"] in
+                ("hotpot-classic", "hotpot-signature", "bathhouse-tour", "bathhouse-relax")}
+
+
+RENDER_SLOTS = {v: t["material_requirements"]["required_slots"] for v,t in RENDER_CONFIG.items()}
+
+
+def _upgrade_category(conn):
+    # Released schemas use plain TEXT. Preserve custom indexes and triggers on
+    # installations with the earlier single-category CHECK.
+    sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='shops'").fetchone()[0]
+    updated = re.sub(r"""(?i)CHECK\s*\(\s*category\s*(?:IN\s*\(\s*['"]hotpot['"]\s*\)|=\s*['"]hotpot['"])\s*\)""",
+                     "CHECK(category IN ('hotpot','bathhouse'))", sql)
+    if updated == sql:
+        return
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        extras = conn.execute("SELECT sql FROM sqlite_master WHERE tbl_name='shops' "
+                              "AND type IN ('index','trigger') AND sql IS NOT NULL").fetchall()
+        conn.execute("CREATE TABLE shops_new " + updated[updated.index("("):])
+        conn.execute("INSERT INTO shops_new SELECT * FROM shops")
+        conn.execute("DROP TABLE shops")
+        conn.execute("ALTER TABLE shops_new RENAME TO shops")
+        for row in extras:
+            conn.execute(row[0])
+        if conn.execute("PRAGMA foreign_key_check").fetchone():
+            raise sqlite3.IntegrityError("category migration foreign key violation")
+        conn.commit()
+    finally:
+        conn.rollback()
+        conn.execute("PRAGMA foreign_keys=ON")
+
+
 def _migrate_photos_unique(conn):
     """Upgrade legacy photos(UNIQUE(shop_id,sha256)) to include slot.
 
@@ -492,6 +554,7 @@ def init_db(db_path):
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA synchronous = NORMAL")
         conn.executescript(SCHEMA_SQL)
+        _upgrade_category(conn)
         _migrate_photos_unique(conn)
         _migrate_preview_sessions_columns(conn)
         conn.execute("BEGIN IMMEDIATE")
