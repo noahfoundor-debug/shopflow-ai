@@ -255,4 +255,66 @@ batch_example("cancel", True)["attempt"] = "a2"
 for name, state in (("cancel","cancelled"), ("retry","queued")):
     result = lp["/v1/"+name]["post"]["responses"]["200"]["content"]["application/json"]
     result["schema"]["properties"]["state"]["enum"] = [state]
+# INT06 extends only the local copy. The opaque ticket is never a delivery ID.
+from copy import deepcopy
+
+sha_spec = dict(type="string", pattern="^[0-9a-f]{64}$")
+sample_hash = "ab"*32
+security = dev + [{"ShopToken":[]}, {"session":[]}]
+guard = ("Authenticate before lookup. Recheck store, grant, current snapshot/version and file "
+         "digest on every artifact access including replay. No default commercial grant. ")
+key_rule = ("Keys scoped by tenant/store/principal/operation. Same body replays committed writes, "
+            "different body conflicts. Do not cache rollbacks, validation failures or transient 5xx. ")
+descriptions = {
+    "review": "Human decision only. Require an authorized reviewer distinct from the submitter. "
+              "Bind to current attempt and actual output SHA256 after server-only automatic pass.",
+    "deliver": "Both reviews must pass on this attempt and output. Return an expiring ticket.",
+    "download": "Recheck ticket and permissions every time. Accept video/mp4 (default) or application/json "
+                "for its manifest. Never replay cached bytes after revocation.",
+    "revoke": "Invalidate access to all derivatives of assetHash, including old preview links and tickets. "
+              "An authorized repeat of the revocation itself is safe.",
+}
+errors = {k:deepcopy(v) for k,v in lp["/v1/batch"]["post"]["responses"].items() if k!="200"}
+for name, description in descriptions.items():
+    endpoint = lp["/v1/"+name]["post"]
+    endpoint.update(security=security, description=guard+key_rule+description)
+    endpoint["responses"].update(deepcopy(errors))
+    request = endpoint["requestBody"]["content"]["application/json"]
+    if name == "revoke":
+        request["schema"]["properties"]["assetHash"] = sha_spec
+    if name in ("review","deliver"):
+        media = request if name=="review" else endpoint["responses"]["200"]["content"]["application/json"]
+        media["schema"]["properties"]["outputHash"] = sha_spec
+        media["example"]["outputHash"] = sample_hash
+
+manifest = dict(deliveryId="d1", attempt="r", outputHash=sample_hash)
+download = lp["/v1/download"]["post"]["responses"]["200"]["content"]
+download.update(content(manifest))
+download["application/json"]["schema"]["properties"]["outputHash"] = sha_spec
+result = dict(attempt="r", outputHash=sample_hash, autoReview="passed", humanReview="pending",
+              previewUrl="/api/shops/A/attempts/r/preview/short", deliveryId=None,
+              canDownload=False, issues=[])
+result_schema = schema(dict(result, issues=["REVOKED"]))
+fields = result_schema["properties"]
+for field in ("autoReview","humanReview"):
+    fields[field]["enum"] = ["pending","passed","rejected"]
+fields["issues"]["minItems"] = 0
+fields["outputHash"] = dict(sha_spec, type=["string","null"])
+fields["deliveryId"]["type"] = ["string","null"]
+fields["previewUrl"] = dict(type=["string","null"],pattern=r"^/(?!/)[^\\\s]+$")
+result_schema["allOf"] = [{
+    "if":{"properties":{"canDownload":{"const":True}}},
+    "then":{"properties":{"autoReview":{"const":"passed"}, "humanReview":{"const":"passed"},
+                          "outputHash":{"type":"string"}, "deliveryId":{"type":"string"}}}
+}]
+result_responses = deepcopy(errors)
+result_responses["200"] = dict(description="Current result", content={"application/json":dict(
+    schema=result_schema, example=result)})
+lp["/api/shops/{store}/attempts/{attempt}/result"] = dict(get=dict(
+    operationId="attemptResult", security=security, responses=result_responses,
+    parameters=[{"in":"path","name":key,"required":True,"schema":schema(key)}
+                for key in ("store","attempt")],
+    description=guard+"Read fresh metadata. Tenant comes from identity. Only authorized reviewers "
+    "receive a short-lived same-origin authenticated previewUrl. Return null for unavailable hash, "
+    "URL or ID. Redact revoked results and disable download. Issues are machine codes."))
 (root/"openapi.local.json").write_bytes((json.dumps(local, ensure_ascii=False, indent=2)+"\n").encode())

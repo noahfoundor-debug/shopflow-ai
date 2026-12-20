@@ -4492,10 +4492,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -4508,7 +4514,7 @@
             }
           },
           "403": {
-            "description": "DENIED",
+            "description": "DENIED or REVOKED (revoked or expired grant)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4526,23 +4532,41 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED",
+                        "REVOKED"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "DENIED",
-                  "retryable": false
+                "examples": {
+                  "DENIED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "DENIED",
+                      "retryable": false
+                    }
+                  },
+                  "REVOKED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "REVOKED",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "CONFLICT",
+            "description": "CONFLICT or STALE_CONFIRMATION (old revision, changed snapshot or template)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4560,17 +4584,35 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT",
+                        "STALE_CONFIRMATION"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "CONFLICT",
-                  "retryable": false
+                "examples": {
+                  "CONFLICT": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "CONFLICT",
+                      "retryable": false
+                    }
+                  },
+                  "STALE_CONFIRMATION": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "STALE_CONFIRMATION",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
@@ -4594,10 +4636,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -4628,10 +4676,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -4662,10 +4716,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -4673,6 +4733,86 @@
                   "trace": "tr",
                   "code": "BUSY",
                   "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
                 }
               }
             }
@@ -4708,7 +4848,7 @@
                   },
                   "outputHash": {
                     "type": "string",
-                    "minLength": 1
+                    "pattern": "^[0-9a-f]{64}$"
                   },
                   "passed": {
                     "type": "boolean"
@@ -4723,13 +4863,26 @@
                 "tenant": "t",
                 "store": "A",
                 "attempt": "r",
-                "outputHash": "mp4",
+                "outputHash": "abababababababababababababababababababababababababababababababab",
                 "passed": true,
                 "reason": "OK"
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "ShopToken": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "description": "Authenticate before lookup. Recheck store, grant, current snapshot/version and file digest on every artifact access including replay. No default commercial grant. Keys scoped by tenant/store/principal/operation. Same body replays committed writes, different body conflicts. Do not cache rollbacks, validation failures or transient 5xx. Human decision only. Require an authorized reviewer distinct from the submitter. Bind to current attempt and actual output SHA256 after server-only automatic pass."
       }
     },
     "/v1/deliver": {
@@ -4772,7 +4925,7 @@
                     },
                     "outputHash": {
                       "type": "string",
-                      "minLength": 1
+                      "pattern": "^[0-9a-f]{64}$"
                     },
                     "expiresMs": {
                       "type": "integer",
@@ -4783,7 +4936,7 @@
                 "example": {
                   "trace": "tr",
                   "ticket": "dl",
-                  "outputHash": "mp4",
+                  "outputHash": "abababababababababababababababababababababababababababababababab",
                   "expiresMs": 2000000000000
                 }
               }
@@ -4808,10 +4961,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -4824,7 +4983,7 @@
             }
           },
           "403": {
-            "description": "DENIED",
+            "description": "DENIED or REVOKED (revoked or expired grant)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4842,23 +5001,41 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED",
+                        "REVOKED"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "DENIED",
-                  "retryable": false
+                "examples": {
+                  "DENIED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "DENIED",
+                      "retryable": false
+                    }
+                  },
+                  "REVOKED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "REVOKED",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "CONFLICT",
+            "description": "CONFLICT or STALE_CONFIRMATION (old revision, changed snapshot or template)",
             "content": {
               "application/json": {
                 "schema": {
@@ -4876,17 +5053,35 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT",
+                        "STALE_CONFIRMATION"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "CONFLICT",
-                  "retryable": false
+                "examples": {
+                  "CONFLICT": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "CONFLICT",
+                      "retryable": false
+                    }
+                  },
+                  "STALE_CONFIRMATION": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "STALE_CONFIRMATION",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
@@ -4910,10 +5105,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -4944,10 +5145,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -4978,10 +5185,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -4989,6 +5202,86 @@
                   "trace": "tr",
                   "code": "BUSY",
                   "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
                 }
               }
             }
@@ -5028,7 +5321,20 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "ShopToken": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "description": "Authenticate before lookup. Recheck store, grant, current snapshot/version and file digest on every artifact access including replay. No default commercial grant. Keys scoped by tenant/store/principal/operation. Same body replays committed writes, different body conflicts. Do not cache rollbacks, validation failures or transient 5xx. Both reviews must pass on this attempt and output. Return an expiring ticket."
       }
     },
     "/v1/download": {
@@ -5055,6 +5361,36 @@
                   "type": "string",
                   "format": "binary"
                 }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "deliveryId",
+                    "attempt",
+                    "outputHash"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "deliveryId": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "attempt": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "outputHash": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  }
+                },
+                "example": {
+                  "deliveryId": "d1",
+                  "attempt": "r",
+                  "outputHash": "abababababababababababababababababababababababababababababababab"
+                }
               }
             }
           },
@@ -5077,10 +5413,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -5093,7 +5435,7 @@
             }
           },
           "403": {
-            "description": "DENIED",
+            "description": "DENIED or REVOKED (revoked or expired grant)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5111,23 +5453,41 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED",
+                        "REVOKED"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "DENIED",
-                  "retryable": false
+                "examples": {
+                  "DENIED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "DENIED",
+                      "retryable": false
+                    }
+                  },
+                  "REVOKED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "REVOKED",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "CONFLICT",
+            "description": "CONFLICT or STALE_CONFIRMATION (old revision, changed snapshot or template)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5145,17 +5505,35 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT",
+                        "STALE_CONFIRMATION"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "CONFLICT",
-                  "retryable": false
+                "examples": {
+                  "CONFLICT": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "CONFLICT",
+                      "retryable": false
+                    }
+                  },
+                  "STALE_CONFIRMATION": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "STALE_CONFIRMATION",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
@@ -5179,10 +5557,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -5213,10 +5597,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -5247,10 +5637,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -5258,6 +5654,86 @@
                   "trace": "tr",
                   "code": "BUSY",
                   "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
                 }
               }
             }
@@ -5297,7 +5773,20 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "ShopToken": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "description": "Authenticate before lookup. Recheck store, grant, current snapshot/version and file digest on every artifact access including replay. No default commercial grant. Keys scoped by tenant/store/principal/operation. Same body replays committed writes, different body conflicts. Do not cache rollbacks, validation failures or transient 5xx. Recheck ticket and permissions every time. Accept video/mp4 (default) or application/json for its manifest. Never replay cached bytes after revocation."
       }
     },
     "/v1/revoke": {
@@ -5363,10 +5852,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -5379,7 +5874,7 @@
             }
           },
           "403": {
-            "description": "DENIED",
+            "description": "DENIED or REVOKED (revoked or expired grant)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5397,23 +5892,41 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED",
+                        "REVOKED"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "DENIED",
-                  "retryable": false
+                "examples": {
+                  "DENIED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "DENIED",
+                      "retryable": false
+                    }
+                  },
+                  "REVOKED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "REVOKED",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "CONFLICT",
+            "description": "CONFLICT or STALE_CONFIRMATION (old revision, changed snapshot or template)",
             "content": {
               "application/json": {
                 "schema": {
@@ -5431,17 +5944,35 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT",
+                        "STALE_CONFIRMATION"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
-                "example": {
-                  "trace": "tr",
-                  "code": "CONFLICT",
-                  "retryable": false
+                "examples": {
+                  "CONFLICT": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "CONFLICT",
+                      "retryable": false
+                    }
+                  },
+                  "STALE_CONFIRMATION": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "STALE_CONFIRMATION",
+                      "retryable": false
+                    }
+                  }
                 }
               }
             }
@@ -5465,10 +5996,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
                     }
                   }
                 },
@@ -5499,10 +6036,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -5533,10 +6076,16 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
                     },
                     "retryable": {
-                      "type": "boolean"
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
                     }
                   }
                 },
@@ -5544,6 +6093,86 @@
                   "trace": "tr",
                   "code": "BUSY",
                   "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
                 }
               }
             }
@@ -5572,7 +6201,7 @@
                   },
                   "assetHash": {
                     "type": "string",
-                    "minLength": 1
+                    "pattern": "^[0-9a-f]{64}$"
                   }
                 }
               },
@@ -5583,7 +6212,20 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "ShopToken": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "description": "Authenticate before lookup. Recheck store, grant, current snapshot/version and file digest on every artifact access including replay. No default commercial grant. Keys scoped by tenant/store/principal/operation. Same body replays committed writes, different body conflicts. Do not cache rollbacks, validation failures or transient 5xx. Invalidate access to all derivatives of assetHash, including old preview links and tickets. An authorized repeat of the revocation itself is safe."
       }
     },
     "/api/shops": {
@@ -6225,6 +6867,504 @@
             "description": "Unsatisfiable"
           }
         }
+      }
+    },
+    "/api/shops/{store}/attempts/{attempt}/result": {
+      "get": {
+        "operationId": "attemptResult",
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "ShopToken": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "LOGIN",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LOGIN",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "DENIED or REVOKED (revoked or expired grant)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED",
+                        "REVOKED"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "examples": {
+                  "DENIED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "DENIED",
+                      "retryable": false
+                    }
+                  },
+                  "REVOKED": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "REVOKED",
+                      "retryable": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "CONFLICT or STALE_CONFIRMATION (old revision, changed snapshot or template)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT",
+                        "STALE_CONFIRMATION"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "examples": {
+                  "CONFLICT": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "CONFLICT",
+                      "retryable": false
+                    }
+                  },
+                  "STALE_CONFIRMATION": {
+                    "value": {
+                      "trace": "tr",
+                      "code": "STALE_CONFIRMATION",
+                      "retryable": false
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "LIMIT",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "LIMIT",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "BUSY",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "BUSY",
+                  "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean",
+                      "enum": [
+                        false
+                      ]
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Current result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "attempt",
+                    "outputHash",
+                    "autoReview",
+                    "humanReview",
+                    "previewUrl",
+                    "deliveryId",
+                    "canDownload",
+                    "issues"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "attempt": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "outputHash": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^[0-9a-f]{64}$"
+                    },
+                    "autoReview": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "pending",
+                        "passed",
+                        "rejected"
+                      ]
+                    },
+                    "humanReview": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "pending",
+                        "passed",
+                        "rejected"
+                      ]
+                    },
+                    "previewUrl": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "pattern": "^/(?!/)[^\\\\\\s]+$"
+                    },
+                    "deliveryId": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "minLength": 1
+                    },
+                    "canDownload": {
+                      "type": "boolean"
+                    },
+                    "issues": {
+                      "type": "array",
+                      "minItems": 0,
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  "allOf": [
+                    {
+                      "if": {
+                        "properties": {
+                          "canDownload": {
+                            "const": true
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "autoReview": {
+                            "const": "passed"
+                          },
+                          "humanReview": {
+                            "const": "passed"
+                          },
+                          "outputHash": {
+                            "type": "string"
+                          },
+                          "deliveryId": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  ]
+                },
+                "example": {
+                  "attempt": "r",
+                  "outputHash": "abababababababababababababababababababababababababababababababab",
+                  "autoReview": "passed",
+                  "humanReview": "pending",
+                  "previewUrl": "/api/shops/A/attempts/r/preview/short",
+                  "deliveryId": null,
+                  "canDownload": false,
+                  "issues": []
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "in": "path",
+            "name": "store",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "path",
+            "name": "attempt",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "description": "Authenticate before lookup. Recheck store, grant, current snapshot/version and file digest on every artifact access including replay. No default commercial grant. Read fresh metadata. Tenant comes from identity. Only authorized reviewers receive a short-lived same-origin authenticated previewUrl. Return null for unavailable hash, URL or ID. Redact revoked results and disable download. Issues are machine codes."
       }
     }
   }
