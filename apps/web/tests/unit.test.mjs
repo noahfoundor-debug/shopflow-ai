@@ -1201,3 +1201,49 @@ test("profile invalidation blocks an otherwise matching confirmation",()=>{
   assert.equal(matchesConfirmation({...entry,valid:true,invalidated_at:123,invalidated_reason:"profile"},entry),false);
   assert.equal(matchesConfirmation({...entry,valid:true,needs_reconfirm:true},entry),false);
 });
+
+import {readShopWorkspace} from "../src/api.js";
+
+test("workspace unwraps templates, photos and recommendations after restore and correction",async()=>{
+  let category=catalogFixture.identity.tags["奶茶店"].id;
+  const cinema=catalogFixture.identity.tags["电影院"].id;
+  const api=createApiClient(()=>({mock:false}),async(path,init)=>{
+    if (init.method==="POST") category=JSON.parse(init.body).category;
+    const shop_id="s";
+    if (path.endsWith("/templates")) return Response.json({shop_id,templates:[
+      {template_version:"local-tour@1",applicableCategories:[category],slots:[{slot:"feature"}]}
+    ]});
+    if (path.endsWith("/photos")) return Response.json({shop_id,photos:[]});
+    if (path.endsWith("/recommend")) return Response.json({shop_id,category,recommendations:[]});
+    return Response.json({id:shop_id,name:"样例",...industryFields(category)});
+  });
+  for (const read of [()=>api.getShop("s"),()=>api.correctShop("s",cinema)]) {
+    const {data:shop}=await read();
+    const {templates,list,rec}=await readShopWorkspace(api,shop.id);
+    assert.equal(declaredCategories(templates,shop.category)[0].id,"feature");
+    assert.deepEqual(list.photos,[]);
+    assert.equal(rec.category,shop.category);
+    assert.deepEqual(rec.matches,[]);
+  }
+  assert.equal(category,cinema);
+});
+
+test("explicit mock uses the same data envelope with an empty declaration array",async()=>{
+  const api=createApiClient(()=>({mock:true,tenant:"local",devUser:"staff"}));
+  const {data:shop}=await api.createShop({name:"测试",category:"bathhouse"});
+  assert.deepEqual((await api.getTemplates(shop.id)).data,[]);
+  const result=await readShopWorkspace(api,shop.id);
+  assert.deepEqual(result.templates,[]);
+  assert.equal(result.rec.matches.length,2);
+});
+
+test("invalid real template payloads fail explicitly without a mock fallback",async()=>{
+  for (const bad of [null,{}, {shop_id:"s",templates:{}},{shop_id:"s",templates:[{}]}]) {
+    const api=createApiClient(()=>({mock:false}),async()=>Response.json(bad));
+    await assert.rejects(api.getTemplates("s"),/模板列表响应异常/);
+  }
+  const page=readFileSync(new URL("../src/app.js",import.meta.url),"utf8");
+  assert.match(page,/await readShopWorkspace\(api,state.shop.id/);
+  assert.match(page,/showAlert\("global",error,refreshShopData\)/);
+  assert.doesNotMatch(page,/templatesResult\.value/);
+});
