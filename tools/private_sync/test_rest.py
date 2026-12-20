@@ -1,0 +1,95 @@
+﻿import os
+import tempfile
+import unittest
+from unittest.mock import patch
+import sync as s
+
+
+class RestTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(tmp.name)
+        s.git("init", "-b", "main")
+        s.git("config", "user.name", "Test")
+        s.git("config", "user.email", "test@localhost")
+        s.git("remote", "add", "origin", s.URL)
+        self.old = self.commit("base")
+        s.git("update-ref", s.TRACK, self.old)
+        s.git("branch", "--set-upstream-to=origin/main", "main")
+        self.sha = self.commit("next")
+        self.guard = self.mock("guard", return_value=self.old)
+        self.api = self.mock("api")
+
+    def mock(self, name, **kwargs):
+        p = patch.object(s, name, **kwargs)
+        self.addCleanup(p.stop)
+        return p.start()
+
+    def commit(self, name):
+        with open(name + ".md", "w") as f:
+            f.write(name)
+        s.git("add", name + ".md")
+        s.git("commit", "-m", name)
+        return s.git("rev-parse", "HEAD")
+
+    def test_diverged(self):
+        s.git("switch", "-c", "side", self.old)
+        self.guard.return_value = self.commit("other")
+        with self.assertRaises(RuntimeError):
+            s.rest_sync(self.sha, True)
+        self.api.assert_not_called()
+
+    def test_sensitive_deleted(self):
+        self.commit(".env")
+        s.git("rm", ".env.md")
+        s.git("commit", "-m", "remove")
+        with self.assertRaisesRegex(RuntimeError, "history"):
+            s.rest_sync(s.git("rev-parse", "HEAD"), True)
+        self.api.assert_not_called()
+
+    def test_empty(self):
+        self.guard.return_value = self.sha
+        s.rest_sync(self.sha, True)
+        self.api.assert_not_called()
+        self.assertEqual(s.git("rev-parse", s.TRACK), self.sha)
+
+    def test_preview(self):
+        s.rest_sync(self.sha, False)
+        self.api.assert_not_called()
+        self.assertEqual(s.git("rev-parse", s.TRACK), self.old)
+
+    def test_mismatch(self):
+        self.api.return_value = {"sha": self.old}
+        with self.assertRaisesRegex(RuntimeError, "object mismatch"):
+            s.rest_sync(self.sha, True)
+        self.assertEqual(self.api.call_count, 1)
+
+    def test_privacy_change(self):
+        self.guard.side_effect = [self.old, self.old, RuntimeError("privacy")]
+        self.api.side_effect = [{"sha": oid} for oid in s.plan(self.old+".."+self.sha)]
+        with self.assertRaisesRegex(RuntimeError, "privacy"):
+            s.rest_sync(self.sha, True)
+        self.assertTrue(all(c.args[-1] == "POST" for c in self.api.call_args_list))
+
+    def test_merge(self):
+        s.git("switch", "-c", "side", self.old)
+        side = self.commit("other")
+        s.git("switch", "main")
+        s.git("merge", "-m", "merge", side)
+        tip = s.git("rev-parse", "HEAD")
+        objects = s.plan(self.old+".."+tip)
+        body = objects[tip][1]
+        self.assertEqual(body["parents"], [self.sha, side])
+        self.assertEqual(body["message"], "merge\n")
+        self.guard.side_effect = [self.old]*3 + [tip]
+        self.api.side_effect = [{"sha": oid} for oid in objects] + [
+            {"ref": s.MAIN, "object": {"sha": tip}}]
+        s.rest_sync(tip, True)
+        self.api.assert_called_with("refs/heads/main", {"sha": tip, "force": False}, "PATCH")
+        self.assertEqual(s.git("rev-parse", s.TRACK), tip)
+
+
+if __name__ == "__main__":
+    unittest.main()

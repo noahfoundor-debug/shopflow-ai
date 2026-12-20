@@ -9,3 +9,15 @@
 脚本核对 main、私有仓库身份和写权限、origin 双向地址及远端祖先关系，检查待推提交消息和每个提交的完整树。首次可新增 origin。仅将核准对象非强制推到 main，复读远端 SHA 和私有状态并设置跟踪。可另用 git ls-remote origin refs/heads/main、git rev-parse refs/heads/main 和 git rev-parse 'main@{u}' 对照三处 SHA，用 gh repo view noahfoundor-debug/shopflow-ai --json isPrivate 核对私有状态。
 
 非零退出时先复核远端，推送可能已成功。禁止强推。扫描是启发式检查，仍需人工审查。仅放行已审查的项目 CSV 版本，变更需复审并更新对象清单。
+
+## 已初始化私库的 REST 增量同步
+
+总工验收后将下列占位符替换为独立核准的 40 位提交 SHA。仅预检时去掉 --apply。
+
+    python -B tools/private_sync/sync.py <验收SHA> --rest --apply
+
+仅支持已配置 origin 和 main 上游的指定私库，依赖 gh 登录和官方 API。远端 main 必须存在且是本地 main 的祖先或相同提交。仅读取已提交历史，按依赖顺序上传增量对象，逐一匹配 SHA，保留父序、时区和消息换行。拒绝签名、扩展头和无法原样重建的提交。仅用 force=false 更新 main，回读确认后校准本地 origin/main。空增量不写远端。
+
+请串行操作。REST 复查与更新之间没有原子锁，期间不要变更权限或分支。失败返回非零，可能留下未引用对象，或远端已更新但本地跟踪尚未更新。先复核 gh api repos/noahfoundor-debug/shopflow-ai/git/ref/heads/main --jq .object.sha 和私有状态，重新预检后再执行。不会自动回滚。
+
+全部离线测试运行 python -B -m unittest discover -s tools/private_sync。

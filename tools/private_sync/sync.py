@@ -1,4 +1,7 @@
-﻿import argparse
+import base64
+import datetime as dt
+import hashlib
+import argparse
 import json
 import os
 import re
@@ -166,13 +169,125 @@ def sync(sha, apply):
     print("verified private origin/main", sha)
 
 
+REPO_ID = 1503835721
+
+
+def api(path, body=None, method="GET"):
+    args = ["gh", "api", "--hostname", "github.com", "--method", method,
+            "repos/" + REPO + "/git/" + path]
+    if body is None:
+        return json.loads(run(*args))
+    result = subprocess.run(args + ["--input", "-"], input=json.dumps(body).encode(),
+                            capture_output=True, env=ENV, timeout=90)
+    require(result.returncode == 0, f"REST {method} {path} failed, verify remote main")
+    return json.loads(result.stdout)
+
+
+def guard(sha):
+    accepted(sha)
+    require(target() == "origin" and private() == REPO_ID, "repository changed")
+    ref = api("ref/heads/main")
+    require(ref["ref"] == MAIN and ref["object"]["type"] == "commit",
+            "missing main commit")
+    oid = ref["object"]["sha"]
+    require(re.fullmatch("[0-9a-f]{40}", oid), "invalid remote SHA")
+    return oid
+
+
+def actor(line):
+    match = re.fullmatch(r"(.+) <([^<>]+)> ([0-9]+) ([+-][0-9]{4})", line)
+    require(match, "unsupported commit identity")
+    name, email, stamp, offset = match.groups()
+    zone = dt.datetime.strptime(offset, "%z").tzinfo
+    date = dt.datetime.fromtimestamp(int(stamp), zone)
+    require(date.strftime("%z") == offset, "unsupported offset")
+    return dict(name=name, email=email, date=date.isoformat())
+
+
+def commit_data(raw):
+    header, message = raw.decode().split("\n\n", 1)
+    lines = header.split("\n")
+    require(lines[0].startswith("tree ") and lines[-2].startswith("author ")
+            and lines[-1].startswith("committer ")
+            and all(re.fullmatch("parent [a-f0-9]{40}", x) for x in lines[1:-2]),
+            "unsupported signed or extended commit")
+    return dict(tree=lines[0][5:], parents=[x[7:] for x in lines[1:-2]],
+                author=actor(lines[-2][7:]), committer=actor(lines[-1][10:]),
+                message=message)
+
+
+def plan(revision):
+    pending = set(git("rev-list", "--objects", "--no-object-names", revision).splitlines())
+    objects = {}
+
+    def add(kind, oid):
+        if oid not in pending:
+            return
+        pending.remove(oid)
+        raw = run("git", "cat-file", kind, oid)
+        prefix = f"{kind} {len(raw)}\0".encode()
+        require(hashlib.sha1(prefix + raw).hexdigest() == oid, "local object mismatch")
+        if kind == "commit":
+            body = commit_data(raw)
+            add("tree", body["tree"])
+        elif kind == "tree":
+            entries = []
+            while raw:
+                entry, raw = raw.split(b"\0", 1)
+                mode, path = entry.decode().split(" ", 1)
+                child, raw = raw[:20].hex(), raw[20:]
+                require(mode in ("40000", "100644", "100755"), "unsupported mode")
+                child_type = "tree" if mode == "40000" else "blob"
+                add(child_type, child)
+                entries.append(dict(path=path, mode=mode.zfill(6), type=child_type, sha=child))
+            body = dict(tree=entries)
+        else:
+            body = dict(content=base64.b64encode(raw).decode(), encoding="base64")
+        objects[oid] = (kind + "s", body)
+
+    for oid in git("rev-list", "--topo-order", "--reverse", revision).splitlines():
+        add("commit", oid)
+    require(not pending, "incomplete object plan")
+    return objects
+
+
+def rest_sync(sha, apply):
+    require(git("rev-parse", "--is-shallow-repository") == "false", "shallow")
+    old = guard(sha)
+    require(git("rev-parse", "--symbolic-full-name", "main@{u}") == TRACK,
+            "unexpected upstream")
+    tracked = git("rev-parse", TRACK)
+    git("merge-base", "--is-ancestor", tracked, old)
+    git("merge-base", "--is-ancestor", old, sha)
+    revision = old + ".." + sha
+    audit(revision)
+    objects = plan(revision)
+    print("REST", old, "->", sha, len(objects), "objects")
+    if not apply:
+        return
+    if old != sha:
+        require(guard(sha) == old, "target changed before upload")
+        for oid, (path, body) in objects.items():
+            require(api(path, body, "POST")["sha"] == oid, "REST object mismatch " + oid)
+        require(guard(sha) == old, "target changed before update")
+        result = api("refs/heads/main", dict(sha=sha, force=False), "PATCH")
+        require(result["ref"] == MAIN and result["object"]["sha"] == sha, "update mismatch")
+    require(guard(sha) == sha, "remote verification failed")
+    if tracked != sha:
+        git("update-ref", "--no-deref", TRACK, sha, tracked)
+    accepted(sha)
+    require(git("rev-parse", "main@{u}") == sha, "tracking verification failed")
+    print("verified private origin/main", sha)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("sha")
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--rest", action="store_true")
     args = parser.parse_args()
     try:
-        sync(args.sha, args.apply)
+        (rest_sync if args.rest else sync)(args.sha, args.apply)
     except Exception as error:
         sys.exit(str(error) if isinstance(error, RuntimeError) else type(error).__name__)
 
