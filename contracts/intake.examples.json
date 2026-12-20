@@ -41,7 +41,7 @@
     "sourceEvidence": [
       "fixture:manifest"
     ],
-    "grantId": "grant1",
+    "grantId": "grant2",
     "usage": "production",
     "labels": {
       "catalogVersion": 1,
@@ -278,5 +278,81 @@
     "missingSlots": [
       "interior"
     ]
+  },
+  "sources": {
+    "sources": [
+      {
+        "grantId": "grant1",
+        "intake": "manual_import",
+        "usage": "reference",
+        "expires": 1900000000
+      },
+      {
+        "grantId": "grant2",
+        "intake": "authorized_fetch",
+        "usage": "production",
+        "expires": 1900000000,
+        "sourceRef": "fixture:feed:1",
+        "sourceHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sourceEvidence": [
+          "fixture:manifest"
+        ]
+      }
+    ]
+  },
+  "uploaded": {
+    "sourceRef": "fixture:clip",
+    "sourceHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sourceEvidence": [
+      "fixture:manifest"
+    ]
+  },
+  "autoManual": {
+    "intake": "manual_import",
+    "sourceRef": "fixture:clip",
+    "sourceHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sourceEvidence": [
+      "fixture:manifest"
+    ],
+    "grantId": "grant1",
+    "usage": "reference",
+    "metadata": {
+      "title": "Cinema tour",
+      "description": "Lobby",
+      "subtitles": "Welcome"
+    }
+  },
+  "autoFetch": {
+    "intake": "authorized_fetch",
+    "grantId": "grant2",
+    "sourceRef": "fixture:feed:1",
+    "usage": "production"
+  },
+  "unknown": {
+    "intake": "manual_import",
+    "sourceRef": "fixture:clip",
+    "sourceHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sourceEvidence": [
+      "fixture:manifest"
+    ],
+    "grantId": "grant1",
+    "usage": "reference",
+    "videoId": "v1",
+    "tenant": "demo",
+    "revision": 1,
+    "labels": {
+      "catalogVersion": 1,
+      "industries": [],
+      "scenes": [],
+      "sellingPoints": [],
+      "shots": [],
+      "replaceableTypes": [],
+      "evidence": [
+        "video:decoded"
+      ],
+      "confidence": 0.0
+    },
+    "review": "pending",
+    "history": []
   }
 }

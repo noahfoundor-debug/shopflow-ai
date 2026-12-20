@@ -520,7 +520,7 @@ def generate_intake(root, identity, schema, schemes, dev):
                reasons=["objective", "exact"])
     result = dict(status="matched", matches=[hit], missingSlots=["interior"])
     examples = dict(manual=dict(**source, labels=labels),
-                    fetch=dict(source, intake="authorized_fetch", sourceRef="fixture:feed:1",
+                    fetch=dict(source, grantId="grant2", intake="authorized_fetch", sourceRef="fixture:feed:1",
                                usage="production", labels=dict(labels, industries=[
                                    industry("电影院"), industry("博物馆")])),
                     correct=edit, review=dict(expectedRevision=2, decision="approved",
@@ -529,6 +529,19 @@ def generate_intake(root, identity, schema, schemes, dev):
                     corrected=dict(record, revision=2, labels=corrected), match=query,
                     matched=dict(result, missingSlots=[]),
                     empty=dict(status="no_match", matches=[], missingSlots=["interior"]))
+    metadata = dict(title="Cinema tour", description="Lobby", subtitles="Welcome")
+    staged = {k: source[k] for k in ("sourceRef", "sourceHash", "sourceEvidence")}
+    option = dict(grantId="grant1", intake="manual_import", usage="reference",
+                  expires=1900000000, **staged)
+    registered = dict(option, intake="authorized_fetch", sourceRef="fixture:feed:1",
+                      grantId="grant2", usage="production")
+    examples.update(sources=dict(sources=[{k:v for k,v in option.items() if k not in staged},
+                                          registered]), uploaded=staged,
+                    autoManual=dict(source, metadata=metadata),
+                    autoFetch={k:registered[k] for k in ("intake","grantId","sourceRef","usage")},
+                    unknown=dict(record, history=[], labels=dict(labels, industries=[], scenes=[],
+                        sellingPoints=[], shots=[], replaceableTypes=[], confidence=0.0,
+                        evidence=["video:decoded"])))
     models = {}
     def model(name, example, **refs):
         obj = models[name] = schema(example)
@@ -555,7 +568,19 @@ def generate_intake(root, identity, schema, schemes, dev):
     fields["confidence"] = dict(type="number", minimum=0, maximum=1)
     for key in ("industries", "scenes", "sellingPoints", "shots", "replaceableTypes"):
         fields[key].update(minItems=0, uniqueItems=True)
-    model("Intake", examples["manual"], labels="Labels")
+    model("Metadata", metadata)
+    models["Metadata"]["required"] = []
+    models["Metadata"]["minProperties"] = 1
+    model("Upload", dict(file="bytes", grantId="grant1", usage="reference"))["file"] = dict(
+        type="string", format="binary")
+    model("Staged", staged)
+    model("Source", option)
+    models["Source"]["required"] = ["grantId", "intake", "usage", "expires"]
+    model("Sources", examples["sources"], sources="Source")
+    model("Intake", dict(examples["manual"], metadata=metadata), labels="Labels", metadata="Metadata")
+    models["Intake"]["required"] = ["intake", "sourceRef", "grantId", "usage"]
+    for name in ("Source", "Staged", "Intake"):
+        models[name]["properties"]["sourceRef"]["pattern"] = r"^[A-Za-z0-9_-]+(:[A-Za-z0-9_-]+)*$"
     model("Correction", edit, labels="Labels")
     model("Review", examples["review"])
     model("Event", event, before="Labels", after="Labels")
@@ -568,6 +593,8 @@ def generate_intake(root, identity, schema, schemes, dev):
         return {"application/json": dict(schema={"$ref": "#/components/schemas/"+name})}
 
     for path, method, op, request, response in [
+        ("/api/video-sources", "get", "listVideoSources", None, "Sources"),
+        ("/api/video-uploads", "post", "uploadVideo", "Upload", "Staged"),
         ("", "post", "intakeVideo", "Intake", "Video"),
         ("/{videoId}", "get", "getVideo", None, "Video"),
         ("/{videoId}/corrections", "post", "correctVideo", "Correction", "Video"),
@@ -589,7 +616,11 @@ def generate_intake(root, identity, schema, schemes, dev):
         if "{videoId}" in path:
             operation["parameters"] = [{"in":"path", "name":"videoId", "required":True,
                                         "schema":schema("id")}]
-        paths["/api/videos"+path] = {method:operation}
+        if request == "Upload":
+            operation["requestBody"]["content"] = {"multipart/form-data": media(request)["application/json"]}
+            responses["201"] = responses.pop("200")
+            responses["201"]["description"] = "Staged"
+        paths[path if path.startswith("/api/") else "/api/videos"+path] = {method:operation}
     spec = dict(openapi="3.1.0", info=dict(title="Local video intake", version="1.0.0"),
                 security=dev, components=dict(schemas=models, securitySchemes={
                     key:schemes[key] for key in dev[0]}), paths=paths)

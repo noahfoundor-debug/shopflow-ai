@@ -93,6 +93,44 @@ class Contract(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 validate(dict(fixtures["manual"], **patch), resolve(models["Intake"]))
 
+    def test_unlabelled_sources(self):
+        for key, name in [("sources", "Sources"), ("uploaded", "Staged"), ("unknown", "Video"),
+                          ("autoManual", "Intake"), ("autoFetch", "Intake")]:
+            validate(fixtures[key], resolve(models[name]))
+        request = fixtures["autoFetch"]
+        self.assertNotIn("labels", request)
+        self.assertNotIn("sourceHash", request)
+        for patch in [dict(sourceRef="https://example.invalid/a"), dict(sourceRef="../clip"),
+                      dict(sourceRef="C:/clip"), dict(shopId="A"), dict(authorized=True),
+                      dict(metadata={}), dict(metadata=dict(industry="cinema"))]:
+            with self.assertRaises(AssertionError):
+                validate(dict(request, **patch), resolve(models["Intake"]))
+        upload = api["paths"]["/api/video-uploads"]["post"]
+        self.assertIn("multipart/form-data", upload["requestBody"]["content"])
+        self.assertEqual(models["Upload"]["properties"]["file"]["format"], "binary")
+        with self.assertRaises(AssertionError):
+            validate(dict(grantId="grant1", usage="reference", sourceHash="a"*64), models["Upload"])
+
+    def test_controlled_bytes(self):
+        from hashlib import sha256
+        original = b"offline byte comparison only"
+        registered = dict(fixtures["sources"]["sources"][1], sourceHash=sha256(original).hexdigest())
+
+        def check(body, data, active=True):
+            if not active or any(body[k] != registered[k] for k in ("grantId", "intake", "sourceRef", "usage")):
+                return 403
+            digest = sha256(data).hexdigest()
+            if digest != registered["sourceHash"]:
+                return 403
+            return 201 if body.get("sourceHash", digest) == digest else 400
+
+        body = fixtures["autoFetch"]
+        self.assertEqual(check(body, original), 201)
+        self.assertEqual(check(body, original, False), 403)
+        self.assertEqual(check(dict(body, sourceRef="other"), original), 403)
+        self.assertEqual(check(dict(body, sourceHash="a"*64), original), 400)
+        self.assertEqual(check(dict(body, sourceHash=registered["sourceHash"]), b"changed"), 403)
+
     def test_catalog(self):
         self.assertEqual((len(groups), len(tags)), (45, 782))
         labels = fixtures["fetch"]["labels"]
