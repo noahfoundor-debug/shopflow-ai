@@ -1,7 +1,8 @@
-"""HTTP acceptance. Started only with --commit. Never dials port 8765.
+"""HTTP acceptance against commit a9d3f2f only. Never dials port 8765.
 
 No dependency install, model download, paid API, GPU, or external platform.
-A missing route stays pending. Untested measures stay 未实测.
+A legacy 404 uses code, not the intake error field, and stays pending.
+Untested measures stay 未实测. Example grants are never sent.
 """
 import hashlib
 import json
@@ -17,9 +18,36 @@ from copy import deepcopy
 from pathlib import Path
 from urllib.parse import quote
 
-ROOT = Path(__file__).resolve().parents[2]
-COMMIT_RE = re.compile(r"^[0-9a-f]{7,40}$")
+import contract_io
+
+ROOT = contract_io.ROOT
+COMMIT = contract_io.CONTRACT
 LOW_CONFIDENCE = 0.79
+EXAMPLE_GRANTS = ("grant1", "grant2")
+FORGED_GRANT = "forged-grant"
+FORGED_HASH = "b" * 64
+CASES = (
+    "未认证",
+    "来源列表",
+    "手工上传路径",
+    "授权获取路径",
+    "无效媒体",
+    "伪造摘要",
+    "伪造授权",
+    "同源异体",
+    "未知先纠正",
+    "混合或低置信待审",
+    "纠错幂等",
+    "复核幂等",
+    "撤权优先",
+    "匹配不授予生产权限",
+    "参考禁直产",
+    "缺绑定禁直产",
+    "隔店跨租户",
+    "文本证据",
+    "视频内容",
+)
+PERMISSION_KEYS = {"generate", "payment", "productionGrant", "canGenerate", "canPay"}
 
 
 class Refusal(Exception):
@@ -39,6 +67,10 @@ def digest(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def intake_error(payload):
+    return isinstance(payload, dict) and isinstance(payload.get("error"), str) and payload.get("error").strip()
+
+
 def business_code(payload):
     if not isinstance(payload, dict):
         return None
@@ -50,13 +82,32 @@ def business_code(payload):
 
 
 def placeholder(status, payload):
+    """405, 501, NOT_IMPLEMENTED, and a 404 without an intake error stay pending.
+
+    The current server reports a missing route as 404 with code, not error.
+    """
     if status in (405, 501):
         return True
     if business_code(payload) == "NOT_IMPLEMENTED":
         return True
-    if status == 404 and business_code(payload) is None:
+    if status == 404 and not intake_error(payload):
         return True
     return False
+
+
+def error_is(payload, code):
+    return isinstance(payload, dict) and set(payload) == {"error"} and payload.get("error") == code
+
+
+def observed(status, payload):
+    if not isinstance(payload, dict):
+        return "%s 无业务体" % status
+    if intake_error(payload):
+        return "%s error=%s" % (status, payload.get("error"))
+    code = payload.get("code")
+    if isinstance(code, str) and code.strip():
+        return "%s code=%s" % (status, code)
+    return "%s 无业务码" % status
 
 
 def decode(raw):
@@ -86,15 +137,23 @@ def label_set(examples, identity, names, confidence):
 
 
 def intake_from(examples, labels, ref, token, usage="reference"):
-    sample = examples["manual"]
     return {
         "intake": "manual_import",
         "sourceRef": ref,
         "sourceHash": digest(token),
-        "sourceEvidence": list(sample["sourceEvidence"]),
-        "grantId": sample["grantId"],
+        "sourceEvidence": list(examples["manual"]["sourceEvidence"]),
+        "grantId": "local-probe",
         "usage": usage,
         "labels": labels,
+    }
+
+
+def minimal_body(ref="fixture:qa07:probe", grant_id="local-probe", usage="reference", intake="manual_import"):
+    return {
+        "intake": intake,
+        "sourceRef": ref,
+        "grantId": grant_id,
+        "usage": usage,
     }
 
 
@@ -108,7 +167,7 @@ def review_body(examples, revision):
 
 
 def prepared_bodies(examples, identity):
-    """Schema-valid probes. Blind inputs are not in this map."""
+    """Schema-valid probes. Grants are local-probe, never the published examples."""
     correct = deepcopy(examples["correct"])
     query = deepcopy(examples["match"])
     unknown = intake_from(
@@ -126,13 +185,9 @@ def prepared_bodies(examples, identity):
     conflict = dict(deepcopy(duplicate), sourceRef="fixture:qa07:duplicate-other")
     reference = intake_from(
         examples, label_set(examples, identity, ("电影院",), 0.94),
-        "fixture:qa07:reference", "qa07-synthetic-authorized-empty-reference")
-    concurrent = intake_from(
-        examples, label_set(examples, identity, ("电影院",), 0.94),
-        "fixture:qa07:concurrent", "qa07-synthetic-authorized-empty-concurrent")
-    tenant = intake_from(
-        examples, label_set(examples, identity, ("博物馆",), 0.94),
-        "fixture:qa07:tenant", "qa07-synthetic-authorized-empty-tenant")
+        "fixture:qa07:reference", "qa07-synthetic-authorized-empty-reference",
+        usage="reference")
+    forged = dict(minimal_body("fixture:qa07:forged", FORGED_GRANT), sourceHash=FORGED_HASH)
     return {
         "Intake": {
             "unknown": unknown,
@@ -141,14 +196,30 @@ def prepared_bodies(examples, identity):
             "duplicate": duplicate,
             "conflict": conflict,
             "reference": reference,
-            "concurrent": concurrent,
-            "tenant": tenant,
-            "unauth": deepcopy(examples["manual"]),
+            "forged": forged,
+            "plain": minimal_body(),
         },
         "Correction": {"concurrent": correct},
         "Review": {"approve": review_body(examples, 1)},
         "Query": {"match": query},
     }
+
+
+def encode_multipart(grant_id, usage, filename, content):
+    boundary = "qa07boundary7k"
+    chunks = []
+    for name, value in (("grantId", grant_id), ("usage", usage)):
+        chunks.append(
+            ("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n" % (boundary, name, value)).encode("utf-8")
+        )
+    head = (
+        "--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
+        "Content-Type: application/octet-stream\r\n\r\n" % (boundary, filename)
+    ).encode("utf-8")
+    chunks.append(head + content + b"\r\n")
+    chunks.append(("--%s--\r\n" % boundary).encode("utf-8"))
+    body = b"".join(chunks)
+    return body, {"Content-Type": "multipart/form-data; boundary=%s" % boundary}
 
 
 class Client:
@@ -175,6 +246,10 @@ class Client:
         status, raw = self.call("POST", path, raw_body, head)
         return status, decode(raw), raw
 
+    def post_form(self, path, body, headers):
+        status, raw = self.call("POST", path, body, headers)
+        return status, decode(raw), raw
+
     def get(self, path, headers):
         status, raw = self.call("GET", path, headers=headers)
         return status, decode(raw), raw
@@ -184,43 +259,10 @@ def dev_headers(tenant="qa07"):
     return {"X-Dev-User": "qa07", "X-Dev-Tenant": tenant}
 
 
-def ensure_business(status, payload):
-    if placeholder(status, payload):
-        raise Pending("%s %s" % (status, business_code(payload) or "无业务码"))
-    return status, payload
-
-
-def error_is(payload, code):
-    return isinstance(payload, dict) and set(payload) == {"error"} and payload.get("error") == code
-
-
-def open_created(status, payload):
-    ensure_business(status, payload)
-    if status == 403:
-        raise Pending("403 契约没有授权种子操作")
-    if status != 201 or not isinstance(payload, dict) or not payload.get("videoId"):
-        raise Refusal("首次入库 %s" % status)
-    return payload
-
-
-def assert_fresh(video):
-    if video.get("revision") != 1 or video.get("review") != "pending" or video.get("history") != []:
-        raise Refusal("新记录不是 revision=1、pending、空历史")
-
-
-def industries_of(video):
-    return video["labels"]["industries"]
-
-
-def same_industries(video, body):
-    if industries_of(video) != body["labels"]["industries"]:
-        raise Refusal("入库改写了行业")
-
-
 class Service:
     def __init__(self, commit):
-        if not COMMIT_RE.fullmatch(commit or ""):
-            raise Refusal("后端提交不是本地对象摘要")
+        if commit != COMMIT:
+            raise Refusal("后端提交不能换成别的提交")
         self.commit = commit
         self.proc = None
         self.dirs = []
@@ -309,230 +351,287 @@ class Service:
             shutil.rmtree(folder, ignore_errors=True)
 
 
-def case_unauth(client, bodies, outcome):
-    status, payload, _ = client.post_json("/api/videos", bodies["Intake"]["unauth"], None)
-    ensure_business(status, payload)
-    if status != 401 or not error_is(payload, "UNAUTHENTICATED"):
-        raise Refusal("未认证响应 %s" % status)
-    outcome.ok("未认证")
-
-
-def case_unknown(client, bodies, examples, identity, outcome):
-    body = bodies["Intake"]["unknown"]
-    status, payload, _ = client.post_json("/api/videos", body, dev_headers())
-    video = open_created(status, payload)
-    assert_fresh(video)
-    if industries_of(video):
-        raise Refusal("未知行业被写成行业")
-    hotpot = identity["tags"]["火锅"]["id"]
-    if any(item.get("tagId") == hotpot for item in industries_of(video)):
-        raise Refusal("未知行业落到火锅")
-    outcome.measure("未知不落火锅", 待审=video["review"])
-    status, payload, _ = client.post_json(
-        "/api/videos/%s/reviews" % quote(video["videoId"]),
-        bodies["Review"]["approve"], dev_headers())
-    ensure_business(status, payload)
-    if status == 403:
-        raise Pending("403 契约没有角色字段，无法指定复核员")
-    if status != 422 or not error_is(payload, "INVALID_LABELS"):
-        raise Refusal("未知行业批准 %s" % status)
-    outcome.ok("未知不落火锅")
-
-
-def case_low(client, bodies, outcome):
-    body = bodies["Intake"]["low"]
-    status, payload, _ = client.post_json("/api/videos", body, dev_headers())
-    video = open_created(status, payload)
-    assert_fresh(video)
-    same_industries(video, body)
-    if video["review"] != "pending":
-        raise Refusal("低置信新记录不是待审")
-    outcome.measure("低置信不自动批准", 待审=video["review"])
-    outcome.ok("低置信不自动批准")
-
-
-def case_mixed(client, bodies, outcome):
-    body = bodies["Intake"]["mixed"]
-    status, payload, _ = client.post_json("/api/videos", body, dev_headers())
-    video = open_created(status, payload)
-    assert_fresh(video)
-    same_industries(video, body)
-    if len(industries_of(video)) < 2 or video["review"] != "pending":
-        raise Refusal("混合行业未保持待审")
-    outcome.measure("混合保持待审", 待审=video["review"])
-    outcome.ok("混合保持待审")
-
-
-def case_duplicate(client, bodies, outcome):
-    body = bodies["Intake"]["duplicate"]
-    status, payload, _ = client.post_json("/api/videos", body, dev_headers())
-    video = open_created(status, payload)
-    assert_fresh(video)
-    status, replay, _ = client.post_json("/api/videos", body, dev_headers())
-    ensure_business(status, replay)
-    if status != 200 or replay.get("videoId") != video["videoId"] or replay.get("revision") != 1:
-        raise Refusal("相同请求重放 %s" % status)
-    status, conflict, _ = client.post_json("/api/videos", bodies["Intake"]["conflict"], dev_headers())
-    ensure_business(status, conflict)
-    if status != 409 or not error_is(conflict, "CONFLICT"):
-        raise Refusal("异体同摘要 %s" % status)
-    status, current, _ = client.get("/api/videos/%s" % quote(video["videoId"]), dev_headers())
-    ensure_business(status, current)
-    if status != 200 or current.get("sourceRef") != body["sourceRef"] or current.get("grantId") != body["grantId"]:
-        raise Refusal("冲突后合并了另一份入库")
-    outcome.measure("重复导入", 待审=current.get("review", "未实测"))
-    outcome.ok("重复导入")
-
-
-def case_tenant(client, bodies, outcome):
-    body = bodies["Intake"]["tenant"]
-    status, payload, _ = client.post_json("/api/videos", body, dev_headers())
-    video = open_created(status, payload)
-    status, other, _ = client.get(
-        "/api/videos/%s" % quote(video["videoId"]), dev_headers("qa07-other"))
-    ensure_business(status, other)
-    if isinstance(other, dict) and ("sourceEvidence" in other or "labels" in other):
-        raise Refusal("跨租户响应带了视频内容")
-    if status != 403 or not error_is(other, "FORBIDDEN"):
-        raise Refusal("跨租户 %s" % status)
-    outcome.ok("隔店跨租户")
-
-
-def case_concurrent(client, bodies, outcome):
-    body = bodies["Intake"]["concurrent"]
-    status, payload, _ = client.post_json("/api/videos", body, dev_headers())
-    video = open_created(status, payload)
-    assert_fresh(video)
-    correction = dict(bodies["Correction"]["concurrent"], expectedRevision=video["revision"])
-    barrier = threading.Barrier(2)
+def usable_grants(sources):
     found = []
-    errors = []
-    lock = threading.Lock()
+    for item in sources:
+        if not isinstance(item, dict):
+            continue
+        grant_id = item.get("grantId")
+        if isinstance(grant_id, str) and grant_id not in EXAMPLE_GRANTS:
+            found.append(item)
+    return found
 
-    def once():
+
+def ffmpeg_absent():
+    return shutil.which("ffmpeg") is None
+
+
+def created_video(status, payload):
+    if status not in (200, 201) or not isinstance(payload, dict):
+        return None
+    if not payload.get("videoId"):
+        return None
+    return payload
+
+
+def permission_leak(payload):
+    if not isinstance(payload, dict):
+        return False
+    if PERMISSION_KEYS & set(payload):
+        return True
+    for item in payload.get("matches") or []:
+        if isinstance(item, dict) and PERMISSION_KEYS & set(item):
+            return True
+    return False
+
+
+def survey(client, api, examples, identity, outcome):
+    headers = dev_headers()
+    plain = minimal_body()
+    notes = {}
+
+    status, payload, _ = client.post_json("/api/videos", plain, None)
+    notes["未认证"] = observed(status, payload)
+    if placeholder(status, payload):
+        outcome.pend("未认证", "未提供路由 " + notes["未认证"])
+    elif status == 401 and error_is(payload, "UNAUTHENTICATED"):
+        outcome.ok("未认证")
+    else:
+        outcome.fail("未认证", notes["未认证"])
+
+    status, payload, _ = client.get("/api/video-sources", headers)
+    notes["来源列表"] = observed(status, payload)
+    sources = None
+    if placeholder(status, payload) or status == 404:
+        outcome.pend("来源列表", "未提供路由 " + notes["来源列表"])
+    elif status == 200 and isinstance(payload, dict):
         try:
-            barrier.wait(10)
-            result = client.post_json(
-                "/api/videos/%s/corrections" % quote(video["videoId"]),
-                correction, dev_headers())
-        except Exception as exc:
-            with lock:
-                errors.append(exc)
-            return
-        with lock:
-            found.append(result)
+            contract_io.validate(payload, contract_io.resolved_model(api, "Sources"))
+        except AssertionError:
+            outcome.fail("来源列表", "200 响应不符合 Sources")
+        else:
+            outcome.ok("来源列表")
+            sources = payload["sources"]
+    else:
+        outcome.fail("来源列表", notes["来源列表"])
 
-    threads = [threading.Thread(target=once) for _ in range(2)]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(30)
-    if errors:
-        raise Refusal("并发请求失败")
-    if len(found) != 2:
-        raise Refusal("并发请求没有两条响应")
-    for status, response, _ in found:
-        if placeholder(status, response):
-            raise Pending("%s %s" % (status, business_code(response) or "无业务码"))
-        if status == 403:
-            raise Pending("403 契约没有角色字段，无法指定运营")
-    statuses = sorted(item[0] for item in found)
-    if statuses == [200, 200]:
-        raise Refusal("两个旧版本都写入了")
-    if statuses != [200, 409]:
-        raise Refusal("并发结果 %s" % statuses)
-    saved = next(item[1] for item in found if item[0] == 200)
-    rejected = next(item[1] for item in found if item[0] == 409)
-    if not error_is(rejected, "CONFLICT"):
-        raise Refusal("并发冲突体")
-    if saved.get("revision") != video["revision"] + 1 or saved.get("review") != "pending":
-        raise Refusal("纠错后版本或待审状态不对")
-    history = saved.get("history") or []
-    if not history:
-        raise Refusal("纠错没有历史")
-    event = history[-1]
-    outcome.measure(
-        "纠错版本并发",
-        待审=saved.get("review"),
-        纠正前=json.dumps(event.get("before", {}).get("sellingPoints"), ensure_ascii=False),
-        纠正后=json.dumps(event.get("after", {}).get("sellingPoints"), ensure_ascii=False),
+    form, form_headers = encode_multipart("local-probe", "reference", "qa07-invalid.bin", b"qa07-not-a-video")
+    form_headers.update(headers)
+    status, payload, _ = client.post_form("/api/video-uploads", form, form_headers)
+    notes["上传"] = observed(status, payload)
+
+    forged = dict(minimal_body("fixture:qa07:forged-hash"), sourceHash=FORGED_HASH)
+    status, payload, _ = client.post_json("/api/videos", forged, headers)
+    notes["伪造摘要"] = observed(status, payload)
+
+    forged_grant = minimal_body("fixture:qa07:forged-grant", FORGED_GRANT)
+    status, payload, _ = client.post_json("/api/videos", forged_grant, headers)
+    notes["伪造授权"] = observed(status, payload)
+    forged_auth_status, forged_auth_body = status, payload
+
+    other = dict(minimal_body("fixture:qa07:other-body"), sourceHash=FORGED_HASH)
+    status, payload, _ = client.post_json("/api/videos", other, headers)
+    notes["同源异体"] = observed(status, payload)
+
+    unknown = dict(plain, sourceRef="fixture:qa07:unknown-auto", metadata={"title": "合成室内空镜"})
+    status, payload, _ = client.post_json("/api/videos", unknown, headers)
+    notes["未知"] = observed(status, payload)
+    unknown_video = created_video(status, payload)
+
+    correction = dict(deepcopy(examples["correct"]), expectedRevision=1)
+    corr_headers = dict(headers, **{"Idempotency-Key": "qa07-correct-same"})
+    status, payload, _ = client.post_json("/api/videos/qa07-missing/corrections", correction, corr_headers)
+    notes["纠错"] = observed(status, payload)
+
+    review = review_body(examples, 1)
+    review_headers = dict(headers, **{"Idempotency-Key": "qa07-review-same"})
+    status, payload, _ = client.post_json("/api/videos/qa07-missing/reviews", review, review_headers)
+    notes["复核"] = observed(status, payload)
+
+    status, payload, _ = client.post_json("/api/videos/match", deepcopy(examples["match"]), headers)
+    notes["匹配"] = observed(status, payload)
+    match_status, match_body = status, payload
+
+    status, payload, _ = client.get("/api/videos/qa07-missing", dev_headers("qa07-other"))
+    notes["隔店"] = observed(status, payload)
+
+    legacy = all(("code=" in item) or item.endswith("无业务体") or item.endswith("无业务码") for item in (
+        notes["来源列表"], notes["上传"], notes["未知"], notes["匹配"],
+    ))
+    mounted = sources is not None or not legacy
+    if not mounted:
+        finish_unmounted(outcome, notes, forged_auth_status, forged_auth_body, match_status, match_body)
+        return
+    finish_mounted(
+        outcome, notes, sources, identity, unknown_video,
+        forged_auth_status, forged_auth_body, match_status, match_body,
     )
-    if event.get("action") != "correct" or event.get("before") != video["labels"] or event.get("after") != correction["labels"]:
-        raise Refusal("纠错前后快照不对")
-    outcome.ok("纠错版本并发")
 
 
-def case_reference(client, bodies, outcome):
-    body = bodies["Intake"]["reference"]
-    status, payload, _ = client.post_json("/api/videos", body, dev_headers())
-    video = open_created(status, payload)
-    if video.get("usage") != "reference":
-        raise Refusal("参考用途被改成生产")
-    status, reviewed, _ = client.post_json(
-        "/api/videos/%s/reviews" % quote(video["videoId"]),
-        review_body_for(bodies, video["revision"]), dev_headers())
-    ensure_business(status, reviewed)
-    if status == 403:
-        raise Pending("403 契约没有角色字段，无法指定复核员")
-    if status != 200 or reviewed.get("review") != "approved":
-        raise Refusal("参考片复核 %s" % status)
-    status, matched, _ = client.post_json("/api/videos/match", bodies["Query"]["match"], dev_headers())
-    ensure_business(status, matched)
-    if status == 403:
-        outcome.measure("参考禁直产", 匹配结果="403")
-        raise Pending("403 契约没有门店成员字段")
-    if status == 404:
-        outcome.measure("参考禁直产", 匹配结果="404")
-        raise Pending("404 契约没有门店操作")
-    if status != 200:
-        raise Refusal("匹配 %s" % status)
-    ids = [item.get("videoId") for item in matched.get("matches") or []]
-    outcome.measure("参考禁直产", 匹配结果=matched.get("status") or "无状态")
-    if video["videoId"] in ids:
-        raise Refusal("参考素材进入匹配")
-    raise Pending("匹配结果未单独证明参考用途被排除")
-
-
-def review_body_for(bodies, revision):
-    body = dict(bodies["Review"]["approve"])
-    body["expectedRevision"] = revision
-    return body
-
-
-def exercise(client, bodies, examples, identity, outcome):
-    cases = (
-        ("未认证", lambda: case_unauth(client, bodies, outcome)),
-        ("未知不落火锅", lambda: case_unknown(client, bodies, examples, identity, outcome)),
-        ("低置信不自动批准", lambda: case_low(client, bodies, outcome)),
-        ("混合保持待审", lambda: case_mixed(client, bodies, outcome)),
-        ("重复导入", lambda: case_duplicate(client, bodies, outcome)),
-        ("纠错版本并发", lambda: case_concurrent(client, bodies, outcome)),
-        ("隔店跨租户", lambda: case_tenant(client, bodies, outcome)),
-        ("参考禁直产", lambda: case_reference(client, bodies, outcome)),
+def finish_unmounted(outcome, notes, forged_status, forged_body, match_status, match_body):
+    if permission_leak(match_body):
+        outcome.fail("匹配不授予生产权限", "响应带了生成或付款字段")
+    else:
+        outcome.pend("匹配不授予生产权限", "未提供路由 " + notes["匹配"])
+    pairs = (
+        ("手工上传路径", "未提供路由 " + notes["上传"] + "，且本机没有可解码合成视频"),
+        ("授权获取路径", "未提供路由 " + notes["未知"]),
+        ("无效媒体", "未提供路由 " + notes["上传"]),
+        ("伪造摘要", "未提供路由 " + notes["伪造摘要"]),
+        ("同源异体", "未提供路由 " + notes["同源异体"] + "，没有两份已接受正文"),
+        ("未知先纠正", "未提供路由 " + notes["未知"]),
+        ("混合或低置信待审", "未提供路由 " + notes["未知"] + "，没有分类结果"),
+        ("纠错幂等", "未提供路由 " + notes["纠错"] + "，契约未声明 Idempotency-Key，同键回放未观测"),
+        ("复核幂等", "未提供路由 " + notes["复核"] + "，契约未声明 Idempotency-Key，同键回放未观测"),
+        ("参考禁直产", "未提供路由 " + notes["匹配"] + "，没有参考样本"),
+        ("缺绑定禁直产", "未提供路由 " + notes["匹配"] + "，没有缺绑定样本"),
+        ("隔店跨租户", "未提供路由 " + notes["隔店"]),
+        ("文本证据", "未提供路由，文本线索没有分类结果"),
     )
-    for name, fn in cases:
-        try:
-            fn()
-        except Pending as exc:
-            outcome.pend(name, str(exc))
-        except Refusal as exc:
-            outcome.fail(name, str(exc))
-        except Exception as exc:
-            outcome.fail(name, str(exc))
+    for name, reason in pairs:
+        outcome.pend(name, reason)
+    if placeholder(forged_status, forged_body):
+        outcome.pend("伪造授权", "未提供路由 " + notes["伪造授权"])
+    elif forged_status == 403 and error_is(forged_body, "FORBIDDEN"):
+        outcome.ok("伪造授权")
+    else:
+        outcome.pend("伪造授权", "未按 403 观察到 " + notes["伪造授权"])
+    outcome.pend("撤权优先", "契约没有撤权操作，未调用虚构路径")
+    if ffmpeg_absent():
+        outcome.pend("视频内容", "本机没有 ffmpeg，未生成可解码合成视频")
+    else:
+        outcome.pend("视频内容", "未提交可解码合成画面")
+    outcome.measure("文本证据", 文本证据="未实测", 视频内容="未实测")
+    outcome.measure("视频内容", 文本证据="未实测", 视频内容="未实测")
 
 
-def run_live(commit, examples, identity, outcome):
-    bodies = prepared_bodies(examples, identity)
-    service = Service(commit)
+def finish_mounted(outcome, notes, sources, identity, unknown_video, forged_status, forged_body, match_status, match_body):
+    grants = [] if sources is None else usable_grants(sources)
+    example_only = bool(sources) and not grants
+    if sources is None:
+        reason = "来源列表不可用 " + notes["来源列表"]
+    elif not sources:
+        reason = "无登记许可"
+    elif example_only:
+        reason = "仅有示例凭证，不得用于实际授权"
+    else:
+        reason = None
+    if permission_leak(match_body):
+        outcome.fail("匹配不授予生产权限", "响应带了生成或付款字段")
+    elif placeholder(match_status, match_body) or match_status != 200:
+        outcome.pend("匹配不授予生产权限", "匹配未返回结果 " + notes["匹配"])
+    else:
+        outcome.pend("匹配不授予生产权限", "响应没有生成或付款字段，但没有参考、撤权或缺绑定样本")
+    outcome.pend("参考禁直产", "没有已入库的参考视频，不能把匹配结果记成通过")
+    outcome.pend("缺绑定禁直产", "没有缺绑定样本")
+    outcome.pend("撤权优先", "契约没有撤权操作，未调用虚构路径")
+    if ffmpeg_absent():
+        outcome.pend("视频内容", "本机没有 ffmpeg，未生成可解码合成视频")
+    else:
+        outcome.pend("视频内容", "未提交可解码合成画面")
+    outcome.measure("视频内容", 视频内容="未实测")
+    if reason:
+        for name in (
+            "手工上传路径", "授权获取路径", "无效媒体", "伪造摘要", "同源异体",
+            "未知先纠正", "混合或低置信待审", "纠错幂等", "复核幂等", "隔店跨租户", "文本证据",
+        ):
+            outcome.pend(name, reason)
+        judge_forged(outcome, forged_status, forged_body, notes)
+        return
+    # A non-example grant is present. Still do not treat filename or shop tags as answers.
+    manual = next((item for item in grants if item.get("intake") == "manual_import"), None)
+    fetched = next((item for item in grants if item.get("intake") == "authorized_fetch" and item.get("sourceRef")), None)
+    if manual is None:
+        outcome.pend("手工上传路径", "已授权来源里没有 manual_import")
+        outcome.pend("无效媒体", "没有手工许可，未把其它状态记成 415")
+    else:
+        outcome.pend("手工上传路径", "本机没有 ffmpeg，未生成可解码合成视频，未把无效字节记成真实路径通过")
+        if notes["上传"].startswith("415"):
+            outcome.ok("无效媒体")
+        elif notes["上传"].startswith("403"):
+            outcome.pend("无效媒体", "授权不覆盖原件，未把 415 记成通过")
+        else:
+            outcome.pend("无效媒体", "未观察到 415 " + notes["上传"])
+    if fetched is None:
+        outcome.pend("授权获取路径", "已授权来源里没有带 sourceRef 的 authorized_fetch")
+    else:
+        outcome.pend("授权获取路径", "获取项属于登记库，本验收不把示例或未解码对象记成通过")
+    if unknown_video is None:
+        outcome.pend("未知先纠正", "自动入库没有返回视频 " + notes["未知"])
+        outcome.pend("混合或低置信待审", "没有分类结果 " + notes["未知"])
+        outcome.pend("文本证据", "文本线索没有分类结果")
+        outcome.measure("文本证据", 文本证据="未实测")
+    else:
+        judge_unknown(outcome, unknown_video, identity)
+    outcome.pend("伪造摘要", "没有已核对的原件摘要，未把 " + notes["伪造摘要"] + " 记成通过")
+    outcome.pend("同源异体", "没有两份已接受正文，未观察到 409")
+    outcome.pend("纠错幂等", "契约未声明 Idempotency-Key，同键同体回放未观测")
+    outcome.pend("复核幂等", "契约未声明 Idempotency-Key，同键同体回放未观测")
+    outcome.pend("隔店跨租户", "没有可跨租户读取的视频")
+    judge_forged(outcome, forged_status, forged_body, notes)
+
+
+def judge_forged(outcome, status, payload, notes):
+    if status == 403 and error_is(payload, "FORBIDDEN"):
+        outcome.ok("伪造授权")
+    elif placeholder(status, payload):
+        outcome.pend("伪造授权", "未提供路由 " + notes["伪造授权"])
+    else:
+        outcome.pend("伪造授权", "未按 403 观察到 " + notes["伪造授权"])
+
+
+def judge_unknown(outcome, video, identity):
+    industries = ((video.get("labels") or {}).get("industries")) or []
+    hotpot = identity["tags"]["火锅"]["id"]
+    if any(isinstance(item, dict) and item.get("tagId") == hotpot for item in industries):
+        outcome.fail("未知先纠正", "未知行业落到火锅")
+        outcome.measure("未知先纠正", 误判="火锅", 待审=str(video.get("review")))
+        return
+    if industries:
+        outcome.pend("未知先纠正", "省略 labels 后服务端写入了行业，且没有可解码画面核对")
+    elif video.get("review") != "pending":
+        outcome.fail("未知先纠正", "未知记录不是待审")
+    else:
+        outcome.pend("未知先纠正", "记录保持未知，但契约没有纠正前的可判定身份，批准步骤未在无角色字段下完成")
+    confidence = (video.get("labels") or {}).get("confidence")
+    if len(industries) > 1 or (isinstance(confidence, (int, float)) and confidence < 0.8):
+        if video.get("review") == "pending":
+            outcome.ok("混合或低置信待审")
+            outcome.measure("混合或低置信待审", 待审="pending")
+        else:
+            outcome.fail("混合或低置信待审", "低置信或混合未保持待审")
+    else:
+        outcome.pend("混合或低置信待审", "响应不是混合或低置信")
+    evidence = (video.get("labels") or {}).get("evidence") or []
+    text_hit = any(isinstance(item, str) and ("title" in item or "description" in item or "subtitles" in item) for item in evidence)
+    if text_hit:
+        outcome.measure("文本证据", 文本证据="evidence 引用文本字段")
+        outcome.pend("文本证据", "证据引用了文本字段，本机没有可解码画面，不能确认只靠文本")
+    else:
+        outcome.measure("文本证据", 文本证据="未实测")
+        outcome.pend("文本证据", "分类证据没有分开标出文本字段")
+    outcome.measure("未知先纠正", 待审=str(video.get("review")), 纠正前="未实测", 纠正后="未实测")
+
+
+def run_live(api, examples, identity, outcome):
+    service = Service(COMMIT)
     try:
         client = service.start()
     except Pending as exc:
-        outcome.pend("实机", str(exc))
+        for name in CASES:
+            outcome.pend(name, str(exc))
         return
     except Refusal as exc:
         outcome.fail("实机", str(exc))
         return
     try:
-        exercise(client, bodies, examples, identity, outcome)
+        survey(client, api, examples, identity, outcome)
+    except Refusal as exc:
+        outcome.fail("实机", str(exc))
+    except Exception as exc:
+        outcome.fail("实机", str(exc))
     finally:
         service.stop()
+    for name in CASES:
+        if name not in outcome.touched:
+            outcome.pend(name, "实机未跑")

@@ -1,77 +1,38 @@
-"""Absences in the intake contract. Requests never invent these fields."""
+"""Absences in the a9d3f2f intake contract. Requests never invent these fields."""
+import json
 
 # kind schema: the field must stay off that component schema.
+# kind header: the operation parameters must not name that header.
 # kind paths: the OpenAPI document has only the intake paths.
 # kind tag: the identity table has the group and no tag of that name.
 GAPS = (
     {
         "file": "contracts/openapi.intake.json",
-        "operation": "intakeVideo",
-        "field": "title",
-        "kind": "schema",
-        "schema": "Intake",
-        "checks": ("盲测",),
+        "operation": "correctVideo",
+        "field": "Idempotency-Key",
+        "kind": "header",
+        "checks": ("纠错幂等",),
     },
     {
         "file": "contracts/openapi.intake.json",
-        "operation": "intakeVideo",
-        "field": "description",
-        "kind": "schema",
-        "schema": "Intake",
-        "checks": ("盲测",),
+        "operation": "reviewVideo",
+        "field": "Idempotency-Key",
+        "kind": "header",
+        "checks": ("复核幂等",),
     },
     {
         "file": "contracts/openapi.intake.json",
-        "operation": "intakeVideo",
-        "field": "subtitles",
-        "kind": "schema",
-        "schema": "Intake",
-        "checks": ("盲测",),
-    },
-    {
-        "file": "contracts/openapi.intake.json",
-        "operation": "intakeVideo",
-        "field": "title",
-        "kind": "schema",
-        "schema": "Labels",
-        "checks": ("盲测",),
-    },
-    {
-        "file": "contracts/openapi.intake.json",
-        "operation": "intakeVideo",
-        "field": "description",
-        "kind": "schema",
-        "schema": "Labels",
-        "checks": ("盲测",),
-    },
-    {
-        "file": "contracts/openapi.intake.json",
-        "operation": "intakeVideo",
-        "field": "subtitles",
-        "kind": "schema",
-        "schema": "Labels",
-        "checks": ("盲测",),
-    },
-    {
-        "file": "contracts/openapi.intake.json",
-        "operation": "（无分类操作）",
-        "field": "分类结果",
+        "operation": "（无登记操作）",
+        "field": "授权登记",
         "kind": "paths",
-        "checks": ("盲测", "首选命中", "漏标", "误判"),
-    },
-    {
-        "file": "contracts/openapi.intake.json",
-        "operation": "（无授权种子操作）",
-        "field": "授权绑定",
-        "kind": "paths",
-        "checks": ("重复导入", "参考禁直产"),
+        "checks": ("手工上传路径", "授权获取路径"),
     },
     {
         "file": "contracts/openapi.intake.json",
         "operation": "（无撤权操作）",
         "field": "撤权",
         "kind": "paths",
-        "checks": ("撤权",),
+        "checks": ("撤权优先",),
     },
     {
         "file": "contracts/openapi.intake.json",
@@ -127,7 +88,7 @@ GAPS = (
         "field": "role",
         "kind": "schema",
         "schema": "Video",
-        "checks": ("隔店", "撤权"),
+        "checks": ("隔店", "撤权优先"),
     },
     {
         "file": "contracts/openapi.intake.json",
@@ -148,7 +109,7 @@ GAPS = (
         "operation": "预览、确认、入批、执行及交付",
         "field": "（openapi.intake.json 无此路径）",
         "kind": "paths",
-        "checks": ("撤权",),
+        "checks": ("撤权优先",),
     },
     {
         "file": "contracts/catalog.identity.json",
@@ -166,13 +127,23 @@ def line(gap):
     return "文件 %s 操作 %s 字段 %s%s" % (gap["file"], gap["operation"], gap["field"], where)
 
 
-def confirm(api, identity, field_names, paths, operations, expected_paths, expected_operations):
+def confirm(api, identity, field_names, paths, operations, expected_paths, expected_operations, blobs):
     """Fail when a recorded absence is no longer true, so the harness is updated."""
     problems = []
     for gap in GAPS:
         kind = gap["kind"]
         if kind == "schema" and gap["field"] in field_names(api, gap["schema"]):
             problems.append(line(gap) + " 已出现在 " + gap["schema"])
+        elif kind == "header":
+            text = None
+            for item in api["paths"].values():
+                for operation in item.values():
+                    if isinstance(operation, dict) and operation.get("operationId") == gap["operation"]:
+                        text = json.dumps(operation, ensure_ascii=False)
+            if text is None:
+                problems.append(line(gap) + " 操作不存在")
+            elif gap["field"] in text:
+                problems.append(line(gap) + " 已出现在操作声明")
         elif kind == "tag":
             if gap["field"] in identity["tags"]:
                 problems.append(line(gap) + " 已有同名标签")
@@ -187,4 +158,7 @@ def confirm(api, identity, field_names, paths, operations, expected_paths, expec
     names = {item["name"] for item in api["components"]["securitySchemes"].values()}
     if names != {"X-Dev-User", "X-Dev-Tenant"}:
         problems.append("身份头变化 " + ",".join(sorted(names)))
+    for path, text in blobs.items():
+        if "Idempotency-Key" in text:
+            problems.append("文件 %s 出现 Idempotency-Key" % path)
     return problems
