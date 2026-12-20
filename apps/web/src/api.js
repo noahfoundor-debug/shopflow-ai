@@ -100,14 +100,14 @@ export function createApiClient(getSettings, fetchImpl) {
         headers,
         body,
         signal: options.signal,
-        credentials: "same-origin",
+        credentials: "same-origin", redirect:"error", cache:"no-store",
       });
     } catch (error) {
       if (error?.name === "AbortError") throw error;
       throw new ApiError(`请求 ${path} 网络失败`, { kind: "network", path, details: error });
     }
 
-    const payload = await readPayload(response);
+    const payload = response.ok && options.binary ? await response.blob() : await readPayload(response);
     const mock = response.headers.get("x-shopflow-mock") === "1";
     if (!response.ok) {
       const bodyObj = isPlainObject(payload) ? payload : {};
@@ -212,7 +212,7 @@ export function createApiClient(getSettings, fetchImpl) {
           method: "GET",
           headers: buildHeaders({ skipAccept: true }),
           signal,
-          credentials: "same-origin",
+          credentials: "same-origin", redirect:"error", cache:"no-store",
         });
       } catch (error) {
         if (error?.name === "AbortError") throw error;
@@ -294,9 +294,9 @@ export function eligible(rows, store) {
   for (const row of rows) {
     const {item, revision, confirmation} = row;
     const reason = row.store !== store ? "跨店禁止提交" :
-      !confirmation ? "尚未确认" :
+      row.exclusion || (!confirmation ? "尚未确认" :
       !row.valid || !item || !Number.isInteger(revision) || revision < 1 ? "确认已失效，请重新确认" :
-      items.has(item) ? "重复条目" : "";
+      items.has(item) ? "重复条目" : "");
     if (reason) errors.push(row.key + " · " + reason);
     else items.set(item, {item, revision, confirmation});
   }
@@ -344,3 +344,55 @@ export function batchClient(request) {
     } finally { pending = false; }
   };
 }
+
+export function localMedia(path) {
+  return typeof path === "string" && /^\/(?!\/)[^\\\s\x00-\x1f]+$/.test(path);
+}
+
+export function parseResult(r, attempt) {
+  const states = ["pending","passed","rejected"];
+  if (!attempt || r?.attempt !== attempt || !states.includes(r.autoReview) ||
+      !states.includes(r.humanReview) || typeof r.canDownload !== "boolean" ||
+      Object.keys(r).length !== 8 || !Array.isArray(r.issues) ||
+      !r.issues.every(x=>typeof x==="string" && x.length) ||
+      (r.canDownload && !deliveryGate(r).download) || !(r.outputHash === null ||
+        typeof r.outputHash === "string" && /^[a-f0-9]{64}$/.test(r.outputHash)) ||
+      !(r.previewUrl === null || localMedia(r.previewUrl)) ||
+      !(r.deliveryId === null || typeof r.deliveryId === "string" && r.deliveryId.trim()))
+    throw Error("复核结果格式错误或生成记录不匹配");
+  return r;
+}
+
+export function deliveryGate(r) {
+  const dual = !!r.outputHash && r.autoReview === "passed" && r.humanReview === "passed";
+  return {review:!!(r.outputHash && r.previewUrl && r.autoReview === "passed" && !r.deliveryId),
+    deliver:dual && !r.deliveryId, download:dual && !!r.deliveryId && r.canDownload};
+}
+
+export function decision(r, passed, reason) {
+  if (!deliveryGate(r).review || typeof passed !== "boolean" || (!passed && !reason.trim()))
+    throw Error("请选择审核结论，驳回时必须填写原因");
+  return {attempt:r.attempt,outputHash:r.outputHash,passed,reason:reason.trim() || "OK"};
+}
+
+export function batchExclusion(match,bindings=[]) {
+  const duration = new Map([["hotpot-classic@1",15000],["hotpot-signature@1",20000]]);
+  if (!duration.has(match?.templateVersion) || match.aspectRatio !== "9:16" ||
+      match.durationMs !== duration.get(match.templateVersion) ||
+      bindings.some(b=>b.slot==="person") || match.slots?.some(s=>s.slot==="person" && s.required))
+    return "不可入批，仅支持无人物竖版 classic@1（15 秒）或 signature@1（20 秒），可预览原片";
+  return "";
+}
+
+export async function verifyArtifact(blob,ext,result) {
+  const type = blob.type.split(";")[0];
+  if (ext==="json" && type==="application/json") {
+    const m = JSON.parse(await blob.text());
+    if (Object.keys(m).length===3 && m.deliveryId===result.deliveryId &&
+        m.attempt===result.attempt && m.outputHash===result.outputHash) return blob;
+  }
+  if (ext==="mp4" && type==="video/mp4" && blob.size &&
+      sha256Bytes(new Uint8Array(await blob.arrayBuffer()))===result.outputHash) return blob;
+  throw Error("文件类型、清单或摘要不符，已阻止下载");
+}
+import { sha256Bytes } from "./sha256.js";
