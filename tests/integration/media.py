@@ -13,6 +13,7 @@ def generate(target):
     if not exe:
         raise SystemExit("Missing FFmpeg with libx264")
     command = [exe, "-nostdin", "-v", "error", "-xerror"]
+    print(exe, subprocess.check_output([exe, "-version"]).splitlines()[0].decode())
     subprocess.run(command + [
         "-n", "-f", "lavfi", "-i", "testsrc2=size=360x640:rate=24:duration=5",
         "-c:v", "libx264", "-threads", "1", "-crf", "29", "-pix_fmt", "yuv420p",
@@ -25,4 +26,10 @@ def generate(target):
 
 
 if __name__ == "__main__":
-    generate(Path(sys.argv[1]))
+    from tempfile import TemporaryDirectory
+    with TemporaryDirectory() as tmp:
+        target = Path(tmp)/"original.mp4"
+        generate(target)
+        if "--browser" in sys.argv:
+            from playback import verify
+            verify(target)

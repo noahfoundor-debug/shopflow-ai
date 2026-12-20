@@ -11,6 +11,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from media import generate
+from photos import photos
 
 root = Path(__file__).resolve().parents[2]
 paths = json.loads((root/"contracts/openapi.local.json").read_bytes())["paths"]
@@ -20,12 +21,12 @@ def example(path, kind="application/json"):
     return paths[path]["post"]["requestBody"]["content"][kind]["example"].copy()
 
 
-def multipart(fields, photo):
+def multipart(fields, photo, role):
     boundary = uuid4().hex
     parts = [f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'
              for k, v in fields.items()]
     parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; '
-                 'filename="dish.png"\r\nContent-Type: image/png\r\n\r\n')
+                 f'filename="{role}.png"\r\nContent-Type: image/png\r\n\r\n')
     return (''.join(parts).encode() + photo + f'\r\n--{boundary}--\r\n'.encode(),
             "multipart/form-data; boundary=" + boundary)
 
@@ -57,22 +58,36 @@ def run(call):
     assert isinstance(store, str) and store and store not in (".", "..")
     assert created == dict(shop, id=store) == call("/api/shops/" + quote(store, safe=""))
     fields = example("/v1/upload", "multipart/form-data")
-    photo = base64.b64decode(fields.pop("file"), validate=True)
-    assert len(photo) == fields["size"] and hashlib.sha256(photo).hexdigest() == fields["sha256"]
+    boundary = base64.b64decode(fields.pop("file"), validate=True)
+    assert len(boundary) == fields["size"] and hashlib.sha256(boundary).hexdigest() == fields["sha256"]
     fields.update(store=store, tenant=os.getenv("SHOPFLOW_TENANT", "t"))
-    asset = call("/v1/upload", *multipart(fields, photo))["assetHash"]
-    assert re.fullmatch("[0-9a-f]{64}", asset)
+    assets = []
+    for role, photo in photos():
+        fields.update(size=len(photo), sha256=hashlib.sha256(photo).hexdigest())
+        asset = call("/v1/upload", *multipart(fields, photo, role))["assetHash"]
+        assert re.fullmatch("[0-9a-f]{64}", asset)
+        assets.append(asset)
+    assert len(set(assets)) == 3
     req = example("/v1/recommend")
-    req.update(store=store, tenant=fields["tenant"], photos=[asset])
+    req.update(store=store, tenant=fields["tenant"], photos=assets)
     matches = call("/v1/recommend", req)["matches"]
-    assert any(m["original"] and asset in slot["candidates"] for m in matches for slot in m["slots"])
+    assert any(m["original"] and set(assets).intersection(slot["candidates"])
+               for m in matches for slot in m["slots"])
 
 
 def fixture(path, data=None, kind=None):
     if path.startswith("/api/shops/"):
         path = "/api/shops/{id}"
     if path == "/v1/upload":
-        assert b'filename="dish.png"' in data and b"\x89PNG" in data
+        from email.parser import BytesParser
+        msg = BytesParser().parsebytes(b"Content-Type: " + kind.encode() + b"\r\n\r\n" + data)
+        parts = {p.get_param("name", header="Content-Disposition"): p.get_payload(decode=True)
+                 for p in msg.get_payload()}
+        digest = hashlib.sha256(parts["file"]).hexdigest()
+        assert digest == parts["sha256"].decode() and len(parts["file"]) == int(parts["size"])
+        return {"assetHash": digest}
+    if path == "/v1/recommend":
+        return {"matches": [{"original": "/media/ad1", "slots": [{"candidates": data["photos"]}]}]}
     method = "get" if data is None else "post"
     return paths[path][method]["responses"]["200"]["content"]["application/json"]["example"]
 
