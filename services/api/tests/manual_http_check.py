@@ -24,7 +24,9 @@ if str(TESTS_DIR) not in sys.path:
 
 from test_api import (  # noqa: E402
     API_DIR, JPEG_BYTES, REPO_ROOT, SERVER_PY, ServerProcess, HttpClient,
-    auth_user, build_multipart, create_shop, make_png, upload_photo,
+    auth_user, bindings_for, build_multipart, confirm_payload, create_shop,
+    make_mp4, make_png, playback_payload, post_json, prepare_shop,
+    preview_payload, upload_photo,
 )
 
 COUNT = 0
@@ -72,7 +74,8 @@ def main():
     COUNT_help = help_proc.returncode
     print("returncode=%d; first line: %s" % (help_proc.returncode, help_proc.stdout.splitlines()[0]))
     assert help_proc.returncode == 0
-    for flag in ("--host", "--port", "--data-dir", "--max-upload-bytes", "--access-log"):
+    for flag in ("--host", "--port", "--data-dir", "--max-upload-bytes", "--access-log",
+                 "--preview-dir", "--playback-ttl-ms", "--media-ttl-ms", "--session-ttl-ms"):
         assert flag in help_proc.stdout, flag
 
     tmpdir = tempfile.mkdtemp(prefix="shopflow-be02-manual-")
@@ -186,10 +189,12 @@ def main():
                  ["has_video", "video_status", "photo_count", "template_count"], expect=200)
         assert r.json()["has_video"] is False and r.json()["video_status"] == "not_available"
         print("    missing_hints:", json.dumps(r.json()["missing_hints"], ensure_ascii=False)[:260])
+        rec_hashes = {}
         for i, (seed, slot) in enumerate([(81, "pot"), (82, "dish"), (83, "storefront")]):
             rr = upload_photo(client, rec_id, make_png(18, 32, seed=seed), headers,
                               filename="%s.png" % slot, slot=slot)
             assert rr.status == 201
+            rec_hashes[slot] = rr.json()["sha256"]
         r = show("GET recommend (3 slot photos)", client.request("GET", "/api/shops/%s/recommend" % rec_id, headers=headers),
                  ["has_video", "video_status", "photo_count"], expect=200)
         data = r.json()
@@ -210,6 +215,65 @@ def main():
         show("GET recommend?photos=pot (subset/missing)", client.request(
             "GET", "/api/shops/%s/recommend?photos=%s" % (rec_id, data["recommendations"][0]["slots"][0]["candidates"][0]),
             headers=headers), ["photo_count", "missing_hints"], expect=200)
+
+        # ---- /v1/preview + playback + confirm (photo mode, no preview-dir) ----
+        print("\n== /v1/preview + /v1/playback + /v1/confirm (photo mode) ==")
+        photo_bindings = bindings_for(rec_hashes)
+        p_req = preview_payload(rec_shop, item="photo-item-1", expected_revision=0,
+                                original_id="orig-photo-1", original_version=1,
+                                source_hash=rec_hashes["pot"],
+                                template_version="hotpot-classic@1",
+                                bindings=photo_bindings, params_hash="ph-1")
+        r = show("POST /v1/preview (photo complete)",
+                 post_json(client, "/v1/preview", p_req, headers, key="manual-pv-photo"),
+                 ["item", "revision", "missingSlots", "confirmable"], expect=200)
+        pv_photo = r.json()
+        print("    X-Has-Video=%s X-Video-Status=%s keys=%s" % (
+            r.headers.get("x-has-video"), r.headers.get("x-video-status"), sorted(pv_photo.keys())))
+        assert r.headers.get("x-has-video") == "false"
+        assert set(pv_photo.keys()) == {
+            "trace", "item", "revision", "preview", "sessionId", "original",
+            "missingSlots", "confirmable",
+        }
+        miss_req = preview_payload(rec_shop, item="photo-item-miss", expected_revision=0,
+                                   source_hash=rec_hashes["pot"],
+                                   bindings=bindings_for(rec_hashes, slots=("pot", "dish")),
+                                   params_hash="ph-miss")
+        r = show("POST /v1/preview (missing slots allowed)",
+                 post_json(client, "/v1/preview", miss_req, headers, key="manual-pv-miss"),
+                 ["missingSlots", "confirmable"], expect=200)
+        pv_miss = r.json()
+        assert pv_miss["confirmable"] is False and "storefront" in pv_miss["missingSlots"]
+        r = post_json(client, "/v1/playback",
+                      playback_payload(rec_shop, dict(miss_req, revision=1), pv_miss["sessionId"]),
+                      headers, key="manual-pb-miss")
+        show("POST /v1/playback (missing slots)", r, ["code"], expect=409)
+        print("    X-Missing-Slots:", r.headers.get("x-missing-slots"))
+        r = post_json(client, "/v1/confirm",
+                      confirm_payload(rec_shop, dict(p_req, revision=1,
+                                                     bindings=bindings_for(rec_hashes, slots=("pot", "dish"))),
+                                      "evt_fake"), headers, key="manual-cf-miss")
+        show("POST /v1/confirm (missing slots)", r, ["code"], expect=422)
+        print("    X-Missing-Slots:", r.headers.get("x-missing-slots"))
+        r = show("POST /v1/playback (photo)", post_json(
+            client, "/v1/playback",
+            playback_payload(rec_shop, dict(p_req, revision=1), pv_photo["sessionId"]),
+            headers, key="manual-pb-photo"), ["playbackEvent", "expiresMs"], expect=200)
+        evt_photo = r.json()["playbackEvent"]
+        r = show("POST /v1/confirm (photo)", post_json(
+            client, "/v1/confirm",
+            confirm_payload(rec_shop, dict(p_req, revision=1), evt_photo),
+            headers, key="manual-cf-photo"), ["confirmation"], expect=200)
+        show("GET confirmation status (valid)", client.request(
+            "GET", "/api/shops/%s/confirmations/photo-item-1" % rec_id, headers=headers),
+            ["status", "valid", "revision", "current_revision"], expect=200)
+        r = post_json(client, "/v1/preview", dict(p_req, expectedRevision=1, paramsHash="ph-2"),
+                      headers, key="manual-pv-photo-2")
+        show("POST /v1/preview (revision 2)", r, ["revision", "confirmable"], expect=200)
+        show("GET confirmation status (stale)", client.request(
+            "GET", "/api/shops/%s/confirmations/photo-item-1" % rec_id, headers=headers),
+            ["status", "valid", "needs_reconfirm", "revision", "current_revision",
+             "invalidated_reason"], expect=200)
 
         # ---- contract /v1 endpoints ----
         h_t = {"X-Dev-User": "alice", "X-Dev-Tenant": "t"}
@@ -271,9 +335,127 @@ def main():
                                             r.body[:90].decode("utf-8", "replace")))
             assert r.status in (400, 403, 404), (path, r.status)
             assert b'"openapi"' not in r.body and b"SQLite format" not in r.body
+        for path in ("/web/test_api.py", "/web/app.test.js", "/web/scripts/run.js",
+                     "/web/node_modules/pkg/index.js", "/web/.git/config", "/web/.env",
+                     "/web/assets/test.svg", "/web/assets/app.js"):
+            r = client.raw_request("GET", path)
+            COUNT += 1
+            print("[%-40s] HTTP %-3d %s" % ("GET " + path, r.status,
+                                            r.body[:90].decode("utf-8", "replace")))
+            assert r.status in (403, 404), (path, r.status)
         for path in ("/contracts/openapi.json", "/README.md", "/services/api/server.py"):
             show("GET " + path + " (not static)", client.request("GET", path), ["code", "message"], expect=404)
         show("GET /api/unknown", client.request("GET", "/api/unknown"), ["code", "message"], expect=404)
+
+        # ---- video preview server with temp preview-dir (synthetic mp4, not committed) ----
+        print("\n== video preview server (--preview-dir temp synthetic mp4, --access-log) ==")
+        preview_dir = tempfile.mkdtemp(prefix="shopflow-be02-manual-prevdir-")
+        video_tmpdir = tempfile.mkdtemp(prefix="shopflow-be02-manual-video-")
+        video_server = None
+        try:
+            mp4 = make_mp4(seed=3, total_size=4096)
+            mp4_sha = hashlib.sha256(mp4).hexdigest()
+            (Path(preview_dir) / "hotpot-classic.mp4").write_bytes(mp4)
+            (Path(preview_dir) / "hotpot-signature.mp4").mkdir()
+            video_server = ServerProcess(video_tmpdir, extra_args=[
+                "--preview-dir", preview_dir, "--max-upload-bytes", "200000", "--access-log",
+            ])
+            vc = HttpClient(video_server.port)
+            vbase = "http://127.0.0.1:%d" % video_server.port
+            print("    video server at %s; preview-dir=%s; mp4_sha256=%s" % (
+                vbase, preview_dir, mp4_sha))
+            vshop, vhashes = prepare_shop(vc, name="视频实测店")
+            vauth = {"Authorization": "Bearer " + vshop["shop_token"]}
+            vreq = preview_payload(vshop, item="video-item-1", expected_revision=0,
+                                   original_id="video:hotpot-classic", source_hash=mp4_sha,
+                                   template_version="hotpot-classic@1",
+                                   bindings=bindings_for(vhashes), params_hash="v-1")
+            r = show("POST /v1/preview (video)", post_json(
+                vc, "/v1/preview", vreq, vauth, key="manual-v-pv"),
+                ["item", "revision", "missingSlots", "confirmable"], expect=200)
+            pv_v = r.json()
+            orig_url, prev_url = pv_v["original"], pv_v["preview"]
+            print("    X-Has-Video=%s X-Video-Status=%s" % (
+                r.headers.get("x-has-video"), r.headers.get("x-video-status")))
+            print("    original=%s... preview=%s..." % (orig_url[:48], prev_url[:48]))
+            assert r.headers.get("x-has-video") == "true"
+            assert vshop["shop_token"] not in r.body.decode("utf-8")
+            assert vshop["shop_token"] not in orig_url
+            r = vc.request("HEAD", orig_url)
+            show("HEAD media URL", r, expect=200)
+            print("    Accept-Ranges=%s Content-Type=%s Content-Length=%s" % (
+                r.headers.get("accept-ranges"), r.headers.get("content-type"),
+                r.headers.get("content-length")))
+            r = vc.request("GET", orig_url, headers={"Range": "bytes=bad"})
+            show("GET media invalid Range", r, ["code"], expect=416)
+            print("    Content-Range=%s" % r.headers.get("content-range"))
+            r = vc.request("GET", orig_url, headers={"Range": "bytes=100-199"})
+            show("GET media Range 100-199", r, expect=206, raw=True)
+            print("    Content-Range=%s Content-Length=%s body_len=%d slice_match=%s" % (
+                r.headers.get("content-range"), r.headers.get("content-length"),
+                len(r.body), r.body == mp4[100:200]))
+            assert r.status == 206 and r.body == mp4[100:200]
+            show("GET media reuse after playback", vc.request("GET", orig_url), ["code"], expect=403)
+            r = show("POST /v1/playback (video played)", post_json(
+                vc, "/v1/playback",
+                playback_payload(vshop, dict(vreq, revision=1), pv_v["sessionId"]),
+                vauth, key="manual-v-pb"), ["playbackEvent", "expiresMs"], expect=200)
+            evt_v = r.json()["playbackEvent"]
+            show("POST /v1/confirm (video)", post_json(
+                vc, "/v1/confirm",
+                confirm_payload(vshop, dict(vreq, revision=1), evt_v),
+                vauth, key="manual-v-cf"), ["confirmation"], expect=200)
+            # unplayed video cannot get playback credential
+            r = post_json(vc, "/v1/preview", dict(vreq, item="video-unplayed"), vauth,
+                          key="manual-v-pv2")
+            pv_u = show("POST /v1/preview (unplayed item)", r,
+                        ["revision", "confirmable"], expect=200).json()
+            show("POST /v1/playback (not played yet)", post_json(
+                vc, "/v1/playback",
+                playback_payload(vshop, dict(vreq, item="video-unplayed", revision=1),
+                                 pv_u["sessionId"]), vauth, key="manual-v-pb2"),
+                ["code"], expect=409)
+            # incomplete video preview: preview allowed, playback/confirm forbidden
+            vmiss_req = preview_payload(
+                vshop, item="video-miss", expected_revision=0, source_hash=mp4_sha,
+                template_version="hotpot-classic@1",
+                bindings=bindings_for(vhashes, slots=("pot", "dish")), params_hash="v-miss")
+            r = post_json(vc, "/v1/preview", vmiss_req, vauth, key="manual-v-pv3")
+            pv_vm = show("POST /v1/preview (video missing slot)", r,
+                         ["missingSlots", "confirmable"], expect=200).json()
+            assert pv_vm["confirmable"] is False
+            r = post_json(vc, "/v1/playback",
+                          playback_payload(vshop, dict(vmiss_req, revision=1), pv_vm["sessionId"]),
+                          vauth, key="manual-v-pb3")
+            show("POST /v1/playback (missing slot)", r, ["code"], expect=409)
+            print("    X-Missing-Slots:", r.headers.get("x-missing-slots"))
+            bad_url = orig_url[:-1] + ("A" if orig_url[-1] != "A" else "B")
+            show("GET media tampered token", vc.request("GET", bad_url), ["code"], expect=(403, 404))
+            # hash mismatch by temporarily modifying the temp mp4, then restore
+            r = post_json(vc, "/v1/preview", dict(vreq, item="video-hash"), vauth,
+                          key="manual-v-pv4")
+            hash_url = r.json()["original"]
+            mp4_path = Path(preview_dir) / "hotpot-classic.mp4"
+            mp4_path.write_bytes(mp4 + b"tamper")
+            try:
+                show("GET media hash mismatch", vc.request("GET", hash_url), ["code"], expect=409)
+            finally:
+                mp4_path.write_bytes(mp4)
+            show("HEAD media after hash restore", vc.request("HEAD", hash_url), expect=200)
+            time.sleep(0.1)
+            log_text = "".join(video_server._stderr_lines)
+            token_str = orig_url.rsplit("/", 1)[-1]
+            print("    log check: shop_token_in_log=%s media_token_in_log=%s redacted_lines=%d" % (
+                vshop["shop_token"] in log_text, token_str in log_text,
+                log_text.count("/v1/playback/media/[redacted]")))
+            assert vshop["shop_token"] not in log_text
+            assert token_str not in log_text
+            assert "/v1/playback/media/[redacted]" in log_text
+        finally:
+            if video_server is not None:
+                video_server.stop()
+            shutil.rmtree(preview_dir, ignore_errors=True)
+            shutil.rmtree(video_tmpdir, ignore_errors=True)
 
         print("\nMANUAL HTTP CHECK OK: %d requests verified against %s (data-dir cleaned up)" % (COUNT, base))
         return 0

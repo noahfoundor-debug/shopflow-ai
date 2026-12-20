@@ -8,7 +8,7 @@ import json
 import sqlite3
 import time
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 DEFAULT_TENANT = "local"
 SUPPORTED_CATEGORIES = ("hotpot",)
 CATEGORY_LABELS = {"hotpot": "火锅"}
@@ -101,6 +101,106 @@ CREATE TABLE IF NOT EXISTS schema_meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS revisions (
+    tenant TEXT NOT NULL,
+    shop_id TEXT NOT NULL,
+    item TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    snapshot_hash TEXT NOT NULL,
+    template_id TEXT NOT NULL,
+    template_version TEXT NOT NULL,
+    original_id TEXT NOT NULL,
+    original_version INTEGER NOT NULL,
+    source_hash TEXT NOT NULL,
+    params_hash TEXT NOT NULL,
+    has_video INTEGER NOT NULL DEFAULT 0,
+    confirmable INTEGER NOT NULL DEFAULT 0,
+    missing_slots_json TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    PRIMARY KEY (tenant, shop_id, item, revision)
+);
+CREATE INDEX IF NOT EXISTS idx_revisions_item ON revisions(tenant, shop_id, item, revision DESC);
+
+CREATE TABLE IF NOT EXISTS preview_sessions (
+    session_hash TEXT PRIMARY KEY,
+    tenant TEXT NOT NULL,
+    shop_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    item TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    snapshot_hash TEXT NOT NULL,
+    original_id TEXT NOT NULL,
+    original_version INTEGER NOT NULL,
+    source_hash TEXT NOT NULL,
+    template_version TEXT NOT NULL,
+    has_video INTEGER NOT NULL DEFAULT 0,
+    played_at INTEGER,
+    expires_ms INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_item ON preview_sessions(tenant, shop_id, item);
+
+CREATE TABLE IF NOT EXISTS media_tokens (
+    token_hash TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN ('original', 'preview')),
+    tenant TEXT NOT NULL,
+    shop_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    item TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    snapshot_hash TEXT NOT NULL,
+    session_hash TEXT NOT NULL,
+    template_id TEXT NOT NULL,
+    template_version TEXT NOT NULL,
+    source_hash TEXT NOT NULL,
+    expires_ms INTEGER NOT NULL,
+    used_at INTEGER,
+    created_at INTEGER NOT NULL,
+    FOREIGN KEY(session_hash) REFERENCES preview_sessions(session_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_media_session ON media_tokens(session_hash);
+
+CREATE TABLE IF NOT EXISTS playback_events (
+    event_hash TEXT PRIMARY KEY,
+    tenant TEXT NOT NULL,
+    shop_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    item TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    original_id TEXT NOT NULL,
+    original_version INTEGER NOT NULL,
+    source_hash TEXT NOT NULL,
+    template_version TEXT NOT NULL,
+    snapshot_hash TEXT NOT NULL,
+    session_hash TEXT NOT NULL UNIQUE,
+    has_video INTEGER NOT NULL DEFAULT 0,
+    expires_ms INTEGER NOT NULL,
+    used_at INTEGER,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_events_item ON playback_events(tenant, shop_id, item, revision);
+
+CREATE TABLE IF NOT EXISTS confirmations (
+    id TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL UNIQUE,
+    tenant TEXT NOT NULL,
+    shop_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    item TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    template_version TEXT NOT NULL,
+    snapshot_hash TEXT NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    event_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    invalidated_at INTEGER,
+    invalidated_reason TEXT,
+    FOREIGN KEY(event_hash) REFERENCES playback_events(event_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_confirmations_item ON confirmations(tenant, shop_id, item, created_at DESC);
 """
 
 
@@ -457,3 +557,79 @@ def idem_put(conn, tenant, shop_id, actor, op, key, request_hash, status_code, r
         " VALUES(?,?,?,?,?,?,?,?,?)",
         (tenant, shop_id, actor, op, key, request_hash, status_code, response_body, now_ms()),
     )
+
+
+# ---------------------------------------------------------------------------
+# Token hashing and workflow records (preview / playback / confirm)
+# ---------------------------------------------------------------------------
+
+def hash_token(token):
+    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+def get_template(conn, template_id, version):
+    return conn.execute(
+        "SELECT * FROM templates WHERE template_id = ? AND version = ?",
+        (template_id, int(version)),
+    ).fetchone()
+
+
+def get_latest_revision(conn, tenant, shop_id, item):
+    return conn.execute(
+        "SELECT * FROM revisions WHERE tenant = ? AND shop_id = ? AND item = ?"
+        " ORDER BY revision DESC LIMIT 1",
+        (tenant, shop_id, item),
+    ).fetchone()
+
+
+def get_revision(conn, tenant, shop_id, item, revision):
+    return conn.execute(
+        "SELECT * FROM revisions WHERE tenant = ? AND shop_id = ? AND item = ? AND revision = ?",
+        (tenant, shop_id, item, int(revision)),
+    ).fetchone()
+
+
+def get_session(conn, session_hash):
+    return conn.execute(
+        "SELECT * FROM preview_sessions WHERE session_hash = ?", (session_hash,)
+    ).fetchone()
+
+
+def get_media_token(conn, token_hash):
+    return conn.execute(
+        "SELECT * FROM media_tokens WHERE token_hash = ?", (token_hash,)
+    ).fetchone()
+
+
+def get_event(conn, event_hash):
+    return conn.execute(
+        "SELECT * FROM playback_events WHERE event_hash = ?", (event_hash,)
+    ).fetchone()
+
+
+def get_event_by_session(conn, session_hash):
+    return conn.execute(
+        "SELECT * FROM playback_events WHERE session_hash = ?", (session_hash,)
+    ).fetchone()
+
+
+def get_confirmation_by_token_hash(conn, token_hash):
+    return conn.execute(
+        "SELECT * FROM confirmations WHERE token_hash = ?", (token_hash,)
+    ).fetchone()
+
+
+def list_confirmations(conn, tenant, shop_id):
+    return conn.execute(
+        "SELECT * FROM confirmations WHERE tenant = ? AND shop_id = ?"
+        " ORDER BY created_at DESC, id DESC",
+        (tenant, shop_id),
+    ).fetchall()
+
+
+def get_latest_confirmation(conn, tenant, shop_id, item):
+    return conn.execute(
+        "SELECT * FROM confirmations WHERE tenant = ? AND shop_id = ? AND item = ?"
+        " ORDER BY revision DESC, created_at DESC, id DESC LIMIT 1",
+        (tenant, shop_id, item),
+    ).fetchone()
