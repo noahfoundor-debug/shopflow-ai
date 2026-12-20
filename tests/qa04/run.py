@@ -1,4 +1,4 @@
-﻿"""QA04 contract and optional live checks. No service fallback."""
+"""QA04 contract and optional live checks. No service fallback."""
 import hashlib
 import json
 from pathlib import Path
@@ -255,6 +255,9 @@ def live(cfg):
 if __name__ == "__main__":
     contract()
     offline_checks()
+    if sys.argv[1:] == ['--b8']:
+        import b8
+        sys.exit(b8.run())
     if len(sys.argv) == 2:
         live(json.loads(Path(sys.argv[1]).read_text("utf-8-sig")))
     else:

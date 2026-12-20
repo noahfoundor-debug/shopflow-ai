@@ -12,7 +12,15 @@
 
 可选 batchCases 为按模板版本索引的对象，每项含 confirmed（仅 item、revision、confirmation），正例另含 seconds、portrait=true、person=false。必须包括 hotpot-classic@1（15 秒）、hotpot-signature@1（20 秒）、hotpot-promo@1 和 hotpot-person@1。仅前两种无人物竖版允许建批，其余只预览。配置须来自独立真实确认记录，元数据检查不能替代成片解码。此选项会实际建批。模板拒绝暂按 422 INVALID 或 409 CONFLICT 检查。
 
-四个 POST 均带 tenant、store 和 Idempotency-Key。review 绑定 attempt 和 outputHash，deliver 返回 ticket、expiresMs 和 outputHash。download 同一路径按 Accept 使用不同键，JSON 清单严格限定 deliveryId、attempt、outputHash。GET result 八字段必备，issues 为非空字符串组成的数组，可为空数组。完整矩阵包含尚未自动化的场景。
+四个 POST 均带 tenant、store 和 Idempotency-Key。review 绑定 attempt 和 outputHash，deliver 返回 ticket、expiresMs 和 outputHash。download 同一路径按 Accept 使用不同键，JSON 清单严格限定 deliveryId、attempt、outputHash。GET result 八字段必备，issues 为非空字符串组成的数组，可为空数组。完整矩阵由 --b8 入口执行。
+
+## 公开摘要隔离实测
+
+将现有 ffmpeg、ffprobe 放入进程 PATH，运行 python -B tests/qa04/run.py --b8。入口通过 git archive 提取 c0d9c260e1859475b454145f9022210fe2ee20d9，每次新建临时库，使用 --port 0。断言失败退出 1，缺前置或明确占位退出 2，公开入批及全部实测断言通过退出 0。脱敏日志见 latest.txt。旧 evidence-b8.txt 仅为修复前历史记录。
+
+同店准备 classic 和 signature，均不绑定人物，裁剪为 0.1,0.1,0.8,0.8。复用修复版的测试素材、授权和播放确认准备。服务端渲染仍要求该版本的测试配置，测试端丢弃 profile 返回的摘要，严格按 buildParams 的 originalId、originalVersion、sourceHash、templateVersion、bindings 计算 canonicalJson 的 UTF-8 SHA256。先测无授权，再授权并提交同一组确认项。公开入批失败直接停止，无私有摘要兜底。
+
+独立审核人 GET result 核对两审。第二行 signature 注入 worker 超时，第一行 classic 交付后，重试后人工拒审，再用该公开确认项重新建批获取 signature 成片。两个下载用 ffprobe 检查竖版和时长，用 ffmpeg 解码至 EOF。QA03 两项与下表第八、九项共用。下载检查覆盖 MP4、JSON、新键和成功键回放。混用令牌用本店 X-Shop-Token 和另一店 Bearer。过期通过缩短临时库中的预览和下载有效期触发，另测新键重签。故障注入仅在临时库使确认失效、破坏真实已交付文件再恢复原字节，未写入 delivered。撤权走 HTTP。
 
 ## 实测矩阵
 
@@ -34,3 +42,11 @@
 |鉴权和幂等|四 POST 成功键重放前先验身份，缺身份 401 LOGIN、越权 403 DENIED，同体复用、异体 409 CONFLICT，status 同键在变更后读最新|缓存绕权、重复执行、旧进度或跨租户、店、主体、操作串键|有效身份和可变状态|
 |授权和版本复核|新店无自动商用授权，撤权或过期 403 REVOKED，旧确认、快照或模板变更 409 STALE_CONFIRMATION，均不可重试，旧键也复核|默认授权、错误码不符或可绕过|普通店、授权及版本变更|
 |复核预览|审核前仅有权审核人可用同源鉴权短链，匿名、普通用户和到期访问均拒绝，不能当下载票使用|跨源、无鉴权、过期可读或可替代交付|审核身份和已知有效期|
+
+## latest.txt 实测判定
+
+服务 PID 24168，端口 65089，已退出。未授权 403 REVOKED，授权后公开双条目建批 200，无机器码。混用令牌 403 DENIED，过期拒绝后重签取件 200，撤销后新键和原键均 403 REVOKED。依赖安装、模型下载、付费 API、GPU 租用均为 0。
+
+通过：双审交付、混店隔离、撤销旧链、文件篡改、清单校验、两条 MP4 全解码、已交付行不可取消、相邻失败重试、授权和版本复核。QA03 两项均通过，取消和重试前后取件摘要一致。
+
+其余三项通过，合计 12/12，入口退出码 0。自动拒审时 canDownload 为假，匿名同键重放 review、deliver、revoke 均返回 401 LOGIN，预览凭证冒充下载票返回 403 DENIED。

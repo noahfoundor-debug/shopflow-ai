@@ -1,0 +1,156 @@
+离线契约核对 review attempt outputHash passed reason -> trace state
+离线契约核对 deliver attempt -> trace ticket outputHash expiresMs
+离线契约核对 download ticket -> video/mp4 + application/json
+离线契约核对 revoke assetHash -> trace revoked
+离线校验器自检，空值样本 1，拒绝无效输入 12
+c0d9c260e1859475b454145f9022210fe2ee20d9 pid 24168 port 65089
+hotpot-classic@1 public paramsHash 4de8e43376ce27ea09300347ce93371adc2e1f410830b89c632d223af781ea36 crop 0.1,0.1,0.8,0.8
+hotpot-signature@1 public paramsHash 68de0d6b5d98eb6e85ed4637bda1a366d01c985e36eca1511df0ac4e53827e30 crop 0.1,0.1,0.8,0.8
+batch application/json 403 REVOKED
+public paramsHash dual batch
+batch application/json 200 -
+status application/json 200 -
+[('checking', 'NONE'), ('failed', 'TIMEOUT')]
+status application/json 200 -
+GET application/json 200 -
+deliver application/json 409 CONFLICT
+GET application/json 200 -
+GET application/json 200 -
+reviewer GET result passed pending
+GET application/json 200 -
+GET application/json 401 LOGIN
+GET application/json 403 DENIED
+GET video/mp4 200 -
+download application/json 403 DENIED
+review application/json 403 DENIED
+review application/json 403 DENIED
+deliver application/json 409 CONFLICT
+review application/json 409 CONFLICT
+review application/json 200 -
+review application/json 200 -
+review application/json 409 CONFLICT
+GET application/json 403 DENIED
+GET application/json 200 -
+reviewer GET result passed passed
+deliver application/json 200 -
+review application/json 401 LOGIN
+deliver application/json 401 LOGIN
+deliver application/json 200 -
+download application/json 403 DENIED
+download application/json 403 DENIED
+download application/json 401 LOGIN
+GET application/json 200 -
+download video/mp4 200 -
+download video/mp4 200 -
+download application/json 200 -
+download application/json 200 -
+download application/json 409 CONFLICT
+download video/mp4 403 DENIED
+download application/json 403 DENIED
+download application/json 401 LOGIN
+review application/json 403 DENIED
+deliver application/json 403 DENIED
+download video/mp4 403 DENIED
+mixed credentials PASS
+status application/json 200 -
+cancel application/json 409 CONFLICT
+status application/json 200 -
+GET application/json 200 -
+download video/mp4 200 -
+download video/mp4 200 -
+download application/json 200 -
+download application/json 200 -
+cancel application/json 409 CONFLICT
+status application/json 200 -
+GET application/json 200 -
+download video/mp4 200 -
+download video/mp4 200 -
+download application/json 200 -
+download application/json 200 -
+cancel PASS 816cf725056eb8c249775118d3ed3b1f9cda11956d65056a4b0bef8fe4383689
+retry application/json 200 -
+retry application/json 200 -
+status application/json 200 -
+GET application/json 200 -
+download video/mp4 200 -
+download video/mp4 200 -
+download application/json 200 -
+download application/json 200 -
+status application/json 200 -
+GET application/json 200 -
+download video/mp4 200 -
+download video/mp4 200 -
+download application/json 200 -
+download application/json 200 -
+retry PASS 816cf725056eb8c249775118d3ed3b1f9cda11956d65056a4b0bef8fe4383689
+GET application/json 200 -
+GET application/json 403 DENIED
+review application/json 200 -
+GET application/json 200 -
+GET application/json 200 -
+deliver application/json 409 CONFLICT
+reject PASS
+batch application/json 200 -
+GET application/json 200 -
+GET video/mp4 200 -
+download video/mp4 403 REVOKED
+download video/mp4 403 REVOKED
+download application/json 403 REVOKED
+download application/json 403 REVOKED
+download video/mp4 409 STALE_CONFIRMATION
+download video/mp4 409 STALE_CONFIRMATION
+download application/json 409 STALE_CONFIRMATION
+download application/json 409 STALE_CONFIRMATION
+download video/mp4 200 -
+download video/mp4 200 -
+download application/json 200 -
+download application/json 200 -
+grant/version PASS
+download video/mp4 409 CONFLICT
+download video/mp4 409 CONFLICT
+download application/json 409 CONFLICT
+download application/json 409 CONFLICT
+download video/mp4 200 -
+download video/mp4 200 -
+download application/json 200 -
+download application/json 200 -
+tamper PASS
+download video/mp4 403 DENIED
+download video/mp4 403 DENIED
+download application/json 403 DENIED
+download application/json 403 DENIED
+deliver application/json 403 DENIED
+expiry PASS
+deliver application/json 200 -
+GET application/json 200 -
+reviewer GET result passed pending
+review application/json 200 -
+GET application/json 200 -
+reviewer GET result passed passed
+deliver application/json 200 -
+download video/mp4 200 -
+download application/json 200 -
+GET application/json 200 -
+decode PASS 1e726db426ac18b387fe6a8cc6ae5117 15 360 {'width': 360, 'height': 640, 'duration': '15.000000'}
+decode PASS 8468590cf448e947458fb80fab4db487 20 480 {'width': 360, 'height': 640, 'duration': '20.000000'}
+batch application/json 200 -
+GET application/json 200 -
+GET video/mp4 200 -
+download video/mp4 200 -
+download video/mp4 200 -
+download application/json 200 -
+download application/json 200 -
+renewed download PASS
+revoke application/json 200 -
+revoke application/json 401 LOGIN
+revoke application/json 200 -
+revoke application/json 403 DENIED
+download video/mp4 403 REVOKED
+download video/mp4 403 REVOKED
+download application/json 403 REVOKED
+download application/json 403 REVOKED
+GET application/json 403 REVOKED
+GET application/json 200 -
+revoke PASS
+exited True
+exit 0
