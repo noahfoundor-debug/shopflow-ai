@@ -59,39 +59,80 @@ def referenced(conn, cfg, path):
     return False
 
 
-def reclaim(cfg):
-    # Registry entries are committed with claims. Never enumerate the data root.
-    with queue_db.transaction(cfg) as conn:
-        stale = conn.execute("""SELECT s.* FROM staging_leases s JOIN attempts a USING(attempt)
-            WHERE s.cleaned_ms IS NULL AND NOT (a.state='running' AND a.lease_owner=s.owner
-            AND a.lease_expires_at>?)""", (db.now_ms(),)).fetchall()
-        for row in stale:
-            try:
-                path = staging_path(cfg, row["attempt"], row["owner"])
-                if path.exists():
-                    if referenced(conn, cfg, path):
-                        continue
+def check_tree(path):
+    # Reject the entire tree before removing anything, including nested junctions.
+    for child in path.iterdir():
+        info = child.lstat()
+        if (stat.S_ISLNK(info.st_mode) or
+                getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            raise ValueError("redirected child")
+        if stat.S_ISDIR(info.st_mode):
+            check_tree(child)
+
+
+def cleanup(conn, cfg, attempt, owner, *, released=False):
+    """Caller holds BEGIN IMMEDIATE. Only the exiting holder can release live staging."""
+    row = conn.execute("""SELECT s.cleaned_ms,a.state,a.lease_owner,a.lease_expires_at
+        FROM staging_leases s JOIN attempts a USING(attempt)
+        WHERE s.attempt=? AND s.owner=?""", (attempt, owner)).fetchone()
+    if row and row["cleaned_ms"] is not None:
+        return True
+    reason = None
+    if not row:
+        reason = "UNREGISTERED"
+    elif (row["state"] == "running" and row["lease_owner"] == owner
+          and row["lease_expires_at"] > db.now_ms() and not released):
+        reason = "ACTIVE"
+    else:
+        try:
+            path = staging_path(cfg, attempt, owner)
+            if path.exists():
+                check_tree(path)
+                if referenced(conn, cfg, path):
+                    reason = "REFERENCED"
+                else:
                     shutil.rmtree(path)
-            except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
-                conn.execute("UPDATE staging_leases SET error=? WHERE owner=?",
-                             (type(exc).__name__, row["owner"]))
-            else:
-                conn.execute("UPDATE staging_leases SET cleaned_ms=? WHERE owner=?",
-                             (db.now_ms(), row["owner"]))
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as exc:
+            reason = type(exc).__name__
+    now = db.now_ms()
+    conn.execute("""CREATE TABLE IF NOT EXISTS staging_audit (
+        attempt TEXT, owner TEXT, outcome TEXT, checked_ms INTEGER)""")
+    # Avoid logging identical skips on every idle worker poll.
+    if not conn.execute("""SELECT 1 FROM staging_audit WHERE rowid=(
+            SELECT MAX(rowid) FROM staging_audit WHERE owner=? AND attempt=?) AND outcome=?""",
+            (owner, attempt, reason or "CLEANED")).fetchone():
+        conn.execute("INSERT INTO staging_audit VALUES(?,?,?,?)",
+                     (attempt, owner, reason or "CLEANED", now))
+    if row:
+        conn.execute("UPDATE staging_leases SET error=?,cleaned_ms=? WHERE owner=?",
+                     (reason, None if reason else now, owner))
+    return reason is None
+
+
+def reclaim(cfg):
+    with queue_db.transaction(cfg) as conn:
+        rows = conn.execute("SELECT attempt,owner FROM staging_leases WHERE cleaned_ms IS NULL").fetchall()
+        for row in rows:
+            cleanup(conn, cfg, row["attempt"], row["owner"])
 
 
 @contextmanager
 def private_directory(cfg, attempt, owner):
     with queue_db.transaction(cfg) as conn:
-        if not conn.execute("""SELECT 1 FROM attempts WHERE attempt=? AND lease_owner=?
-                AND state='running' AND lease_expires_at>?""", (attempt, owner, db.now_ms())).fetchone():
-            raise TimeoutError("lease expired")
+        if not conn.execute("""SELECT 1 FROM attempts a JOIN staging_leases s USING(attempt)
+                WHERE a.attempt=? AND a.lease_owner=? AND s.owner=a.lease_owner
+                AND s.cleaned_ms IS NULL AND state='running' AND lease_expires_at>?""",
+                (attempt, owner, db.now_ms())).fetchone():
+            raise TimeoutError("unregistered or expired lease")
         path = staging_path(cfg, attempt, owner)
         path.mkdir()
     try:
         yield path
     finally:
-        shutil.rmtree(path)
+        with queue_db.transaction(cfg) as conn:
+            cleaned = cleanup(conn, cfg, attempt, owner, released=True)
+        if not cleaned:
+            raise PermissionError("staging cleanup refused")
 
 
 def claim(cfg):
