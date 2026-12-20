@@ -118,6 +118,8 @@ BATCH_LEDGERS = {
 REVIEW_LEDGERS = {
     ("ops/progress.csv", "e4e8563031312a3b6b6d028a9e5dfe9943e55e10"),
     ("ops/usage.csv", "508b5b227f091644f62c813649194268215829e8"),
+    ("ops/progress.csv", "3d05f51cd72f809c5c272613050e958a10ffbee6"),
+    ("ops/usage.csv", "e08b8f2a8a132da78fe1b13fa0b643b52ad4b5d1"),
 }
 
 LEDGERS = BATCH_LEDGERS | REVIEW_LEDGERS | {
@@ -220,6 +222,22 @@ REVIEW_MATCHES = {
     ("tests/integration/result_flow.py", "6900fb300b955eb407daf9abb748b6e09045cf78"): {(1697, 1710)},
     ("tests/qa03/run.py", "2a4d315dbdcc4dfb2b87bf8571d175128b93f1f7"): {(16910, 16924)},
     ("tests/qa04/b8.py", "0a2dda1df1e6c92d4dac0769f711b977817b72f9"): {(1100, 1114)},
+    ("tests/integration/result_flow.py", "47c12f7798c65d204ade810450866cda0a6963bb"): {
+        (1697, 1710)
+    },
+    ("apps/web/src/app.js", "57ec565472a0d4ff61f7f65defcfd2603112a490"): {
+        (1281, 1308), (62941, 62955), (63053, 63078)
+    },
+    ("apps/web/tests/unit.test.mjs", "5d02ee7b199dc066f5a34adfdd8f5a112f8514e8"): {
+        (4272, 4302), (15694, 15712), (34018, 34032), (37638, 37650),
+        (37849, 37862), (38282, 38296), (39063, 39077)
+    },
+    ("apps/web/src/store.js", "9f42a96eb402b647f2de173055d5c7e33f7637fb"): {
+        (2136, 2149)
+    },
+    ("tests/qa04/b8.py", "fbeada07c115299233f9ab0337911f0ef1023176"): {
+        (1130, 1144)
+    },
 }
 
 
