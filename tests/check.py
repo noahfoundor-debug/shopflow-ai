@@ -91,8 +91,27 @@ print("13 API examples, negative schemas and scoped mock OK")
 def rows(name):
     return list(csv.DictReader(read("ops/"+name+".csv").splitlines()))
 progress=rows("progress")
-assert len({r["task"] for r in progress if r["reply"]})==3
-assert len({r["reply"] for r in progress if r["reply"]})==4
+original = {
+    ("FE01", "msg_ee7150ebdfff", "msg_62a0a78c0662"),
+    ("FE01", "msg_cb389ad02bc9", "msg_3639dac43aae"),
+    ("BE01", "msg_2744a551067f", "msg_1293e953820b"),
+    ("QA01", "msg_024ba9291833", "msg_ee45349f1fc9"),
+}
+
+def valid_phase_one(records):
+    tasks = {task for task, _, _ in original}
+    entries = [(r["task"], r["dispatch"], r["reply"]) for r in records if r["task"] in tasks]
+    return len(entries) == len(original) and set(entries) == original
+
+assert valid_phase_one(progress)
+assert valid_phase_one(progress + [dict(task="NEW", dispatch="d", reply="r")])
+for index, row in enumerate(progress):
+    if row["task"] in {task for task, _, _ in original}:
+        remaining = progress[:index] + progress[index+1:]
+        assert not valid_phase_one(remaining)
+        assert not valid_phase_one(progress + [row])
+        assert not valid_phase_one(remaining + [dict(row, reply="wrong")])
+        assert not valid_phase_one(remaining + [dict(row, dispatch="wrong")])
 for r in progress:
     if r["reply"]:
         assert r["dispatch"] and r["dispatch"]!=r["reply"]
@@ -119,7 +138,7 @@ for name in ("usage","example"):
         print(name,*k,v)
 for f in Path("docs").glob("*.md"):
     assert f.name in read("README.md")
-print("3/3 replies, 4 dispatches and docs index OK")
+print("Phase one: 3 tasks, 4 original dispatch/reply pairs and docs index OK")
 # Offline policy examples only. No token is signed or transported here.
 from copy import deepcopy
 

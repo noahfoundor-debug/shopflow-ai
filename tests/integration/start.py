@@ -15,7 +15,14 @@ parser.add_argument("--port", type=int, default=0)
 parser.add_argument("--data-dir", type=Path)
 parser.add_argument("--accept", action="store_true")
 parser.add_argument("--video", action="store_true")
+parser.add_argument("--batch", action="store_true")
 args = parser.parse_args()
+if args.batch:
+    args.accept = args.video = True
+    if not all((root / p).is_file() for p in (
+            "services/api/tests/batch_fixture.py", "services/api/batch_queue.py", "workers/batch_worker.py")):
+        print("PENDING batch backend or fixture")
+        sys.exit(2)
 if args.accept and (args.port or args.data_dir):
     parser.error("Acceptance requires an isolated port and temporary data")
 
@@ -82,7 +89,11 @@ def launch(tmp):
                                    "--user-data-dir="+str(tmp/"profile"), "about:blank"]) as browser:
                 try:
                     result = subprocess.run(["node", str(Path(__file__).with_name("accept.mjs")), url,
-                                             str(tmp), evidence, "video" if args.video else "photo"], timeout=120)
+                                             str(tmp), evidence, "video" if args.video else "photo",
+                                             sys.executable if args.batch else ""], timeout=200, env=env)
+                    assert json.loads(check(port, "/health"))["status"] == "ok"
+                    assert check(port, page) == (root/"apps/web/index.html").read_bytes()
+                    print("PASS post-run health and checkout page")
                     if result.returncode:
                         raise SystemExit(result.returncode)
                     import sqlite3

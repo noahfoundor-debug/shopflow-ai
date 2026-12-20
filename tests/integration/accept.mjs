@@ -5,6 +5,8 @@ import {setTimeout as sleep} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 
 const [url, tmp, output, mode] = process.argv.slice(2);
+const python = process.argv[6];
+const batchRequests = [];
 const origin = new URL(url).origin;
 const playedHeaders=[];
 const active = join(tmp,'profile','DevToolsActivePort');
@@ -17,6 +19,10 @@ let seq=0;
 const pending=new Map(), events=[];
 ws.onmessage=({data})=>{
   const {id,result,error,method,params}=JSON.parse(data);
+  if(python && method==='Network.requestWillBeSent' && params.request.url.startsWith(origin+'/v1/') &&
+      /\/(batch|retry|cancel)$/.test(params.request.url)){
+    batchRequests.push({request:params.request, requestId:params.requestId});
+  }
   if(method==='Network.requestWillBeSent' && params.request.url===origin+'/v1/playback'){
     playedHeaders.push(Object.entries(params.request.headers).find(([k])=>k.toLowerCase()==='x-played-ranges')?.[1]);
   }
@@ -213,6 +219,10 @@ if(mode==='video'){
   await sleep(700);
   await wait('document.querySelectorAll(".template-card.is-selected").length===2 && !confirmResult.hidden && studioSubtitle.innerText.includes("hotpot-promo")');
   await sleep(500);
+}
+if(python){
+  const {exercise} = await import('./batch_browser.mjs');
+  await exercise({python,tmp,id,origin,js,wait,send,shot,batchRequests,events});
 }
 await js(`document.querySelector('${promo} button[data-action=remove]').click()`);
 await wait('studioSubtitle.innerText.includes("hotpot-classic") && document.querySelectorAll(".template-card.is-selected").length===1');
