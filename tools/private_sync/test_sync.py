@@ -33,6 +33,21 @@ class Tests(unittest.TestCase):
         self.assertTrue(sync.inspect(b"api_key=" + b"x"*12, "unit.mjs"))
         self.assertTrue(sync.inspect(b"\x00", "unit.mjs"))
 
+    def test_chinese_fields(self):
+        for hex_bytes in ("e5ba97e5908d", "e59586e5aeb6e5908de7a7b0",
+                          "e997a8e5ba97e5908de7a7b0", "e59cb0e59d80", "e794b5e8af9d"):
+            key = bytes.fromhex(hex_bytes).decode("utf8")
+            for escaped in (False, True):
+                record = {"items": [[{"detail": {key: "demo"}}]]}
+                data = sync.json.dumps(record, ensure_ascii=escaped).encode()
+                self.assertNotIn(b"?", data)
+                self.assertIn(br"\u" if escaped else bytes.fromhex(hex_bytes), data)
+                self.assertEqual(sync.inspect(data, "data.json"), "merchant record")
+            schema = {"properties": {key: {"type": "string"}}}
+            self.assertIsNone(sync.inspect(sync.json.dumps(schema).encode(), "schema.json"))
+        self.assertIsNone(sync.inspect(b'{"items":[{"title":"sample","count":2}]}', "data.json"))
+        self.assertIsNone(sync.inspect(b'{"??":"sample"}', "data.json"))
+
     def test_exact_images(self):
         self.assertEqual(len(sync.IMAGES), 19)
         name = "tests/a.png"

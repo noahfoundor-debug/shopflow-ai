@@ -37,6 +37,23 @@ class RestTests(unittest.TestCase):
         s.git("commit", "-m", name)
         return s.git("rev-parse", "HEAD")
 
+    def test_deleted_chinese_record(self):
+        for raw in (bytes.fromhex("e5ba97e5908d"), br"\u5730\u5740"):
+            with open("data.json", "wb") as stream:
+                stream.write(b'{"' + raw + b'":"demo"}')
+            s.git("add", "data.json")
+            s.git("commit", "-m", "add sample")
+            s.git("rm", "data.json")
+            s.git("commit", "-m", "remove sample")
+            tip = s.git("rev-parse", "HEAD")
+            for route in (s.sync, s.rest_sync):
+                with self.subTest(route=route.__name__, field=raw):
+                    with self.assertRaisesRegex(RuntimeError, "history requires review"):
+                        route(tip, False)
+            self.guard.return_value = self.remote.return_value = tip
+        self.api.assert_not_called()
+        self.network.assert_not_called()
+
     def test_git_empty(self):
         self.remote.return_value = self.sha
         s.sync(self.sha, True)

@@ -117,6 +117,13 @@ LEDGERS = {
 }
 
 TOKEN_FIXTURES = {
+    # ea0c443: variable references, mock responses, negative authentication tests.
+    ("apps/web/src/app.js", "f3851d14ce1d7d719dedc4d94e7ebec5bfbf416f"),
+    ("apps/web/tests/unit.test.mjs", "e4a5e6240298f26cdf568ed8fb501f81d157efef"),
+    ("services/api/server.py", "5ea05885ab5de7fe9a93dd9b072ed609bf7861ad"),
+    ("services/api/tests/manual_http_check.py", "f44d27b79e03f6aa08ebe13a24fe439f61f20aec"),
+    ("services/api/tests/test_api.py", "eb17210628d9fce56bafe88a233e834f88fbd8b5"),
+    # Earlier reviewed versions.
     ("apps/web/src/store.js", "022a0e8eae904779b17225cdee86eb41226487bc"),
     ("apps/web/src/store.js", "2907c15cc59262bb9bb075f81c36b8f8f9df4c05"),
     ("apps/web/tests/serve.py", "2dca9ac6f0ddf0e9fc08a6e4349e970825084923"),
@@ -144,7 +151,12 @@ def merchant_record(value):
     for key, item in value.items():
         field = key.lower().replace("_", "").replace("-", "")
         if field in {"shopname", "storename", "address", "shopaddress", "storeaddress",
-                     "contact", "phone", "mobile", "??", "??", "????"}:
+                     "contact", "phone", "mobile",
+                     "\u5e97\u540d", "\u5546\u5bb6\u540d\u79f0",
+                     "\u95e8\u5e97\u540d\u79f0", "\u5730\u5740", "\u7535\u8bdd",
+                     "\u95e8\u5e97\u5730\u5740", "\u8be6\u7ec6\u5730\u5740",
+                     "\u8054\u7cfb\u7535\u8bdd", "\u8054\u7cfb\u4eba",
+                     "\u624b\u673a\u53f7", "\u624b\u673a\u53f7\u7801"}:
             if isinstance(item, (str, int, float)) and str(item).strip():
                 return True
         if merchant_record(item):
