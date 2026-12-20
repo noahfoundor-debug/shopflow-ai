@@ -401,6 +401,28 @@ class MediaUnitTests(unittest.TestCase):
 
 
 class DbUnitTests(unittest.TestCase):
+    def test_legacy_category_check(self):
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"legacy.db"
+            with closing(db.connect(path)) as conn:
+                conn.executescript(db.SCHEMA_SQL.replace("category TEXT NOT NULL,",
+                    "category TEXT NOT NULL CHECK(category IN ('hotpot')),", 1))
+                conn.execute("INSERT INTO shops VALUES('old','local','alice','Old','hotpot','token',1)")
+                conn.execute("""INSERT INTO photos(id,shop_id,tenant,sha256,size,format,width,height,
+                    slot,content_type,storage_path,actor,created_at) VALUES
+                    ('p','old','local','abc',1,'png',18,32,'legacy_slot','image/png','p','alice',1)""")
+            db.init_db(path)
+            db.init_db(path)
+            with closing(db.connect(path)) as conn:
+                self.assertEqual(tuple(conn.execute("SELECT category,slot FROM shops JOIN photos "
+                    "ON shops.id=photos.shop_id").fetchone()), ("hotpot","legacy_slot"))
+                for category in db.INDUSTRIES:
+                    conn.execute("INSERT INTO shops VALUES(?,'local','alice','New',?,?,1)",
+                                 (category,category,category))
+                self.assertFalse(conn.execute("PRAGMA foreign_key_check").fetchall())
+                self.assertFalse(conn.execute("SELECT 1 FROM authorization").fetchall())
+
     def test_init_idempotent_and_templates_seeded(self):
         temp_dir = tempfile.mkdtemp(prefix="shopflow-be02-unit-")
         try:
@@ -822,7 +844,7 @@ class MainApiTests(unittest.TestCase):
         self.assertEqual(r.status, 200)
         body = r.json()
         self.assertGreaterEqual(body["count"], 3)
-        self.assertEqual({t["category"] for t in body["templates"]}, {"hotpot", "bathhouse"})
+        self.assertEqual({t["category"] for t in body["templates"]}, {t["category"] for t in db.TEMPLATES})
         filtered = self.client.request("GET", "/api/templates?category=hotpot").json()
         self.assertGreaterEqual(filtered["count"], 3)
         for t in filtered["templates"]:

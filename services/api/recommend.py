@@ -1,5 +1,5 @@
 """Deterministic rule-based template recommendation (no model / no paid API)."""
-from db import CATEGORY_LABELS
+from db import CATEGORY_LABELS, applicable
 
 VIDEO_NOTE = (
     "本店模板暂无可用授权原片视频：has_video=false，"
@@ -72,7 +72,7 @@ def rank_templates(shop, photos, templates, videos=None):
     videos = videos or {}
     results = []
     for t in templates:
-        if t["category"] != category:
+        if not applicable(t, category):
             continue
         video = videos.get(t["template_id"]) or {}
         has_video = bool(video.get("available"))
@@ -136,7 +136,7 @@ def rank_templates(shop, photos, templates, videos=None):
         if total > 0 and missing_required and all(p["slot"] == "general" for p in photos):
             missing_hints.append({
                 "kind": "slot_tags",
-                "message": "已上传照片均未标记槽位（slot=general）；请上传时附带 slot 字段（如 pot/dish/storefront/menu/interior/person）",
+                "message": "已上传照片均未标记槽位（slot=general）；请上传时附带 slot 字段（如 storefront/interior/dish/drink/room/amenity/lounge）",
             })
 
         slot_details = []
@@ -178,7 +178,7 @@ def rank_templates(shop, photos, templates, videos=None):
             "missing_hints": missing_hints,
             "has_video": has_video,
             "video_status": "available" if has_video else "not_available",
-            "_sort_key": (-score, -len(covered_required), -int(t["version"]), t["template_id"]),
+            "_sort_key": (-score, t.get("priority", ()), -len(covered_required), -int(t["version"]), t["template_id"]),
         })
     results.sort(key=lambda r: r["_sort_key"])
     for index, rec in enumerate(results, 1):
@@ -204,7 +204,7 @@ def overall_missing_hints(shop, photos, recommendations):
     if not recommendations:
         hints.append({
             "kind": "template",
-            "message": "当前品类（%s）暂无可用模板" % shop["category"],
+            "message": "当前品类（%s）暂无可用模板，请补充授权原片或选择适配的通用模板" % shop["category"],
         })
     return hints
 

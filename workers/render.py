@@ -100,8 +100,8 @@ def render(job: dict, expected_sha256: str, output, *, timeout=90,
         require(job["template"] in TEMPLATES, "unsupported template")
         spec = RENDER_CONFIG[job["template"]]
         category = spec["category"]
-        require(job.get("category") == category or
-                ("category" not in job and INDUSTRIES[category].get("legacy_jobs")),
+        require(job.get("category") in spec["applicable_categories"] or
+                ("category" not in job and INDUSTRIES.get(category, {}).get("legacy_jobs")),
                 "template category mismatch")
         names = TEMPLATES[job["template"]]
         duration = record["seconds"] = len(names)*5

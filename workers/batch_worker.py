@@ -170,7 +170,7 @@ def render_candidate(cfg, snapshot, target):
     else:
         import render
     job, expected = snapshot["render"]
-    preview = cfg.preview_dir / (snapshot["templateId"] + ".mp4")
+    preview = cfg.preview_dir / db.preview_name(snapshot["templateId"], snapshot["store"])
     probe = subprocess.check_output(["ffprobe", "-v", "error", "-select_streams",
         "v", "-show_entries", "stream=width,height,sample_aspect_ratio,duration:stream_side_data=rotation",
         "-of", "json", preview], timeout=10)

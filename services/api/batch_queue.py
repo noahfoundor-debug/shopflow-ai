@@ -78,7 +78,7 @@ def validate(conn, cfg, tenant, store, item, revision, cf, pinned=None):
     except (ValueError, TypeError, KeyError):
         raise Rejected(409, "STALE_CONFIRMATION")
     require(cfg.preview_dir, 409, "STALE_CONFIRMATION")
-    check_file(cfg.preview_dir, snap["templateId"] + ".mp4", snap["sourceHash"])
+    check_file(cfg.preview_dir, db.preview_name(snap["templateId"], store), snap["sourceHash"])
     for binding in snap["bindings"]:
         require(not conn.execute("SELECT 1 FROM revoked_assets WHERE shop_id=? AND asset_hash=?",
                                  (store, binding["assetHash"])).fetchone(), 403, "REVOKED")
@@ -97,8 +97,9 @@ def job_digest(job):
 
 def check_category(conn, store, template):
     shop = conn.execute("SELECT category FROM shops WHERE id=?", (store,)).fetchone()
-    require(shop and shop[0] == template["category"] == db.RENDER_CONFIG.get(template["template_version"], {}).get("category"),
+    require(shop and db.applicable(template, shop[0]),
             409, "STALE_CONFIRMATION")
+    return shop[0]
 
 
 def build_job(conn, cfg, snap):
@@ -109,7 +110,7 @@ def build_job(conn, cfg, snap):
     try:
         names = db.RENDER_SLOTS[version]
         template = workflow.parse_template_version(version, db.list_templates(conn))
-        check_category(conn, store, template)
+        category = check_category(conn, store, template)
         timeline = [(s["slot"], s["startMs"], s["endMs"]) for s in template["slots"] if s["required"]]
         require(template["aspect_ratio"] == "9:16" and
                 template["duration_ms"] == snap["videoDurationMs"] == len(names)*5000 and
@@ -123,14 +124,17 @@ def build_job(conn, cfg, snap):
         audio["path"] = str(cfg.data_dir / audio["path"])
         captions = json.loads(profile["captions"])
         title = conn.execute("SELECT name FROM shops WHERE id=?", (store,)).fetchone()[0]
-        policy = db.INDUSTRIES[template["category"]]
+        rules = db.RENDER_CONFIG[version]["rules"]
+        require(rules["authorized"] and db.profile(conn,store).get("channel","vertical") == rules["channel"],
+                422, "UNSUPPORTED_RENDER_INPUT")
+        policy = db.INDUSTRIES[category]
         slots = {}
         for b in snap["bindings"]:
             if policy.get("approved_scenes"):
                 require(conn.execute("SELECT 1 FROM approved_scenes WHERE shop_id=? AND slot=? AND asset_hash=?",
                                      (store, b["slot"], b["assetHash"])).fetchone(), 403, "REVOKED")
             photo = db.get_photo_by_sha(conn, store, b["assetHash"])
-            require(photo and photo["tenant"] == snap["tenant"], 409, "STALE_CONFIRMATION")
+            require(photo and photo["source"] != "reference" and photo["tenant"] == snap["tenant"], 409, "STALE_CONFIRMATION")
             require((photo["expires_ms"] is None or photo["expires_ms"] > db.now_ms()) and
                     not conn.execute("SELECT 1 FROM revoked_assets WHERE shop_id=? AND asset_hash=?",
                                      (store, b["assetHash"])).fetchone(), 403, "REVOKED")
@@ -140,7 +144,7 @@ def build_job(conn, cfg, snap):
                 path=str(cfg.data_dir / photo["storage_path"]))
         require(sorted(slots) == sorted(names) and len(slots) == len(snap["bindings"]),
                 409, "STALE_CONFIRMATION")
-        return dict(**({} if policy.get("legacy_jobs") else {"category": template["category"]}),
+        return dict(**({} if policy.get("legacy_jobs") else {"category": category}),
                     template=version, slots=slots, title=title, audio=audio,
                     snapshotHash=workflow.hash_snapshot(snap), templateHash=db.digest_json(template))
     except (ValueError, TypeError, KeyError, OverflowError):

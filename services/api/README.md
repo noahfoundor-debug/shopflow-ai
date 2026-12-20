@@ -1,3 +1,45 @@
+# BE06 / P0 全行业商家档案、模板适配和本地成片
+
+## 联调入口与最小差异
+
+从仓库根目录运行。独立分支尚无正式目录时，指向只读契约工作树。合入正式目录后可省略环境变量。需要 Python 3.11、Pillow、微软雅黑，且 PATH 可找到 ffmpeg 和 ffprobe。
+
+```powershell
+$env:SHOPFLOW_CONTRACTS = (Resolve-Path ../int10-industry/contracts).Path
+python -B services/api/tests/test_render_queue.py --demo
+```
+
+演示命令自建临时 SQLite、随机端口和独立合成 worker，逐店真实播放计时、合成、双审和下载，约数分钟。终端显示本地地址和临时凭据，按回车清理。不要共享令牌。普通启动用 `python -B services/api/server.py --port 0 --data-dir <临时目录>`。普通门店无商业授权，无测试管理 HTTP 路由，worker 默认关闭合成。测试用 `python -B -m unittest discover -s services/api/tests`、`python -B services/api/tests/upgrade_check.py` 和 `python -B -m unittest discover -s workers`。
+
+- GET /api/industry-catalog 要求 X-Dev-User 与 X-Dev-Tenant，沿用 dev Bearer 身份解析。返回 catalogVersion、catalog、identity。客户端可按 group、tags、aliases 搜索，按 tagId 保存。仅从 contracts 读取 catalog.json 和 catalog.identity.json，校验 sourceSha256，不读取平台映射。缺目录时目录接口 503，仅保留本地旧模板兼容。原始目录不入库。
+- POST /api/shops 使用 name 和 category（稳定 tagId 或旧店型 ID）。GET /api/shops/{id} 保留原 category，附 groupId、tagId、catalogVersion。旧 hotpot 和 cafe_drinks 保留原值。奶茶店使用 t_199eec74851643639037f9e60a27f917。可选 profile 含 offer（商品、服务、套餐、票种或活动说明）、sellingPoints、priceLimits、goal、channel，均为字符串。POST /api/shops/{id} 以本店身份提交 category 或替换 profile，纠正分类清除旧文案、预览与确认，保留上传。授权仍来自独立授权、素材和音轨记录，档案不能授予权限。
+- /v1/recommend 沿用 industry，按鉴权店铺匹配稳定身份，兼容旧别名。未知、停用和错配禁止制作。GET /api/shops/{id}/templates 增加 applicableCategories、replacement、missingPolicy。按模板声明的适用范围、渠道、素材格式、授权和槽位覆盖筛选排序，目标、标签匹配和时长成本用于同分排序。缺槽可预览，confirmable=false，确认返回 X-Missing-Slots。跨类请求 422 INVALID，过期确认 409 STALE_CONFIRMATION，无渲染能力 422 UNSUPPORTED_RENDER_INPUT。FE04 paramsHash 字段不变，私有摘要继续绑定实际输入。
+- 全目录 45 组、782 标签。十套已约定渲染配置和一套本地通用配置均为 @1、9:16，每槽 5 秒。历史 hotpot-classic、hotpot-signature 保持 15/20 秒。bathhouse-tour 为 storefront/interior/lounge，bathhouse-relax 在 lounge 前加入 amenity。六套探店模板从 storefront/interior 开始，bbq、chinese_restaurant 接 dish，cafe_drinks 接 drink，ktv 接 room，billiards、board_games 接 amenity。通用 local-tour 接 feature，按门店隔离预览文件。仅显式授权的合成空景可进入洗浴渲染，禁止人物、私密空间和个人信息。验证覆盖火锅、洗浴、独立奶茶店、电影院、博物馆及其余兼容模板。
+
+## 本地隔离 HTTP 验收记录
+
+本次 13 条均完成全片解码、双审、交付和下载。表内为本次临时 MP4 的 SHA-256 前 16 位，测试结束后清理媒体。
+
+| 门店分类 | 模板 | 秒 | 摘要前缀 |
+|---|---|---:|---|
+| t_199eec74851643639037f9e60a27f917 | local-tour@1 | 15 | 9bc235b553146e06 |
+| t_b8fb2aa5982e4eab8d01b5389af45ef7 | local-tour@1 | 15 | 4d57d5e55b4fe20d |
+| t_335c404aae7f498b8b20b9209afb9e0d | local-tour@1 | 15 | 9759600616d3e7d2 |
+| bathhouse | bathhouse-tour@1 | 15 | 974eda9fc05a87b7 |
+| bathhouse | bathhouse-relax@1 | 20 | cad7cedd9f70c730 |
+| bbq | bbq-tour@1 | 15 | abf886ac9fdea419 |
+| chinese_restaurant | chinese_restaurant-tour@1 | 15 | 183e9cc8c6aaba11 |
+| cafe_drinks | cafe_drinks-tour@1 | 15 | ec9b792d27775e07 |
+| ktv | ktv-tour@1 | 15 | 07278eb7bbc1779b |
+| billiards | billiards-tour@1 | 15 | e350525261d0408d |
+| board_games | board_games-tour@1 | 15 | ad7e7d071301ad32 |
+| hotpot | hotpot-classic@1 | 15 | fd17272acf2706b4 |
+| hotpot | hotpot-signature@1 | 20 | 64b51e9d14fe9cfd |
+
+## 契约边界
+
+以 2712a65 的目录接口和 d0729d7 原件为准。本地档案更新、稳定 ID 建档、模板描述扩展和 local-tour 尚需公共契约同步。x-render-profiles 目前只列十套。x-video-intake-draft 的 sourceIndustry、tags、evidence、confidence、review/history、grantId 及 ingest/generate 范围仍是草案。未实现外部抓取、平台映射、真实商业授权或视频入库。参考素材不可直接生产。未来在 db.candidates 前接入授权和复核后的版本索引，在 batch_queue.build_job 复核授权。以下历史章节保留原阶段说明，以上述范围为准。
+
 # ShopFlow 本地 API（BE02 一期 + 续作 + 无片/分段播放修复）
 
 本地商家建档、照片上传/真实格式校验、模板种子、规则推荐、`/v1/preview` 预览会话、`/v1/playback` 播放凭证、`/v1/confirm` 逐条确认与同源视频 Range 播放；本轮修复“无片可确认”与“分段播放/跳播校验”。

@@ -4,7 +4,9 @@ All schema creation and seeding is idempotent so restarting the server on an
 existing data directory is safe.
 """
 import hashlib
+import os
 import json
+from pathlib import Path
 import re
 import sqlite3
 import time
@@ -12,13 +14,62 @@ import time
 SCHEMA_VERSION = 6
 DEFAULT_TENANT = "local"
 INDUSTRIES = {
-    "hotpot": dict(label="火锅", aliases=("huoguo",), legacy_jobs=True),
-    "bathhouse": dict(label="洗浴中心", aliases=(), approved_scenes=True),
+    "hotpot": dict(group="food_service", label="火锅", aliases=("huoguo",), legacy_jobs=True),
+    "bathhouse": dict(group="leisure", label="洗浴中心", aliases=(), approved_scenes=True),
+    "bbq": dict(group="food_service", label="烧烤", feature=("dish","炭烤串拼盘")),
+    "chinese_restaurant": dict(group="food_service", label="中餐", feature=("dish","招牌家常菜")),
+    "cafe_drinks": dict(group="food_service", label="茶饮咖啡", feature=("drink","现调饮品")),
+    "ktv": dict(group="leisure", label="KTV", feature=("room","欢唱包厢")),
+    "billiards": dict(group="leisure", label="台球", feature=("amenity","专业球台")),
+    "board_games": dict(group="leisure", label="棋牌室", feature=("amenity","棋牌桌面")),
 }
-SUPPORTED_CATEGORIES = tuple(INDUSTRIES)
+CONTRACTS = Path(os.environ.get("SHOPFLOW_CONTRACTS", Path(__file__).resolve().parents[2]/"contracts"))
+GROUPS, IDENTITY = [], {}
+if (CONTRACTS/"catalog.json").exists() or "SHOPFLOW_CONTRACTS" in os.environ:
+    raw = (CONTRACTS/"catalog.json").read_bytes()
+    IDENTITY = json.loads((CONTRACTS/"catalog.identity.json").read_bytes())
+    if hashlib.sha256(raw).hexdigest() != IDENTITY["sourceSha256"]:
+        raise ValueError("industry catalog digest mismatch")
+    GROUPS = json.loads(raw)
+
+TAGS = IDENTITY.get("tags", {})
+ACTIVE_GROUPS = {g["id"] for g in IDENTITY.get("groups", {}).values() if g["active"]}
+BY_ID = {entry["id"]: entry for entry in TAGS.values()}
+LEGACY = IDENTITY.get("legacy", {})
+for name, entry in TAGS.items():
+    INDUSTRIES[entry["id"]] = dict(group=entry["groupId"], label=name,
+        aliases=entry["aliases"], approved_scenes=True)
+
+
+def active(category):
+    tag = BY_ID.get(LEGACY.get(category, category))
+    if tag is None:
+        return not IDENTITY and category in INDUSTRIES
+    return tag["active"] and tag["groupId"] in ACTIVE_GROUPS
+
+
+SUPPORTED_CATEGORIES = tuple(k for k in INDUSTRIES if active(k))
 CATEGORY_LABELS = {k: v["label"] for k,v in INDUSTRIES.items()}
-INDUSTRY_IDS = {alias: k for k,v in INDUSTRIES.items()
-                for alias in (k, v["label"], *v["aliases"])}
+INDUSTRY_IDS = {alias.lower(): k for k,v in INDUSTRIES.items()
+                for alias in (k, v["label"], *v.get("aliases", ()))}
+
+
+def industry_matches(value, category):
+    requested = INDUSTRY_IDS.get(value.strip().lower())
+    return active(category) and LEGACY.get(requested, requested) == LEGACY.get(category, category)
+
+
+def save_industry(conn, shop_id, category):
+    tag = BY_ID.get(LEGACY.get(category, category))
+    if tag:
+        conn.execute("INSERT OR REPLACE INTO shop_industry VALUES(?,?,?,?)",
+                     (shop_id,tag["groupId"],tag["id"],IDENTITY["version"]))
+
+
+def industry_fields(conn, shop_id):
+    row = conn.execute("SELECT groupId,tagId,catalogVersion FROM shop_industry WHERE shop_id=?",
+                       (shop_id,)).fetchone()
+    return dict(row) if row else {}
 
 
 def now_ms():
@@ -74,6 +125,13 @@ CREATE TABLE IF NOT EXISTS attempts (
     created_at INTEGER NOT NULL, artifact BLOB
 );
 CREATE INDEX IF NOT EXISTS pending_jobs ON attempts(state,lease_expires_at);
+CREATE TABLE IF NOT EXISTS shop_industry (
+    shop_id TEXT PRIMARY KEY REFERENCES shops(id), groupId TEXT NOT NULL,
+    tagId TEXT NOT NULL, catalogVersion INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS merchant_profiles (
+    shop_id TEXT PRIMARY KEY REFERENCES shops(id), data TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS approved_scenes (
     shop_id TEXT NOT NULL REFERENCES shops(id), slot TEXT NOT NULL, asset_hash TEXT NOT NULL,
     PRIMARY KEY(shop_id, slot, asset_hash)
@@ -300,6 +358,7 @@ CREATE TABLE IF NOT EXISTS template_media_tokens (
 
 TEMPLATES = [
     {
+        "render_enabled": True,
         "template_id": "hotpot-classic",
         "version": 1,
         "name": "沸腾锅底招牌",
@@ -327,6 +386,7 @@ TEMPLATES = [
         },
     },
     {
+        "render_enabled": True,
         "template_id": "hotpot-signature",
         "version": 1,
         "name": "烟火气探店",
@@ -423,7 +483,7 @@ for key, title, names in (
     ("bathhouse-relax", "休闲时光", ["storefront", "interior", "amenity", "lounge"]),
 ):
     note = "仅限授权合成公共空景，禁止顾客、私密空间和个人信息"
-    TEMPLATES.append(dict(template_id=key, version=1, name=title, category="bathhouse",
+    TEMPLATES.append(dict(render_enabled=True, template_id=key, version=1, name=title, category="bathhouse",
         description=note, duration_ms=len(names)*5000, aspect_ratio="9:16", min_photos=len(names),
         slots=[dict(slot=n, label=BATH_CAPTIONS[n], description=note, required=True,
                     startMs=i*5000, endMs=(i+1)*5000) for i,n in enumerate(names)],
@@ -431,9 +491,57 @@ for key, title, names in (
             accepted_formats=["jpeg","png","webp"], required_slots=names, optional_slots=[],
             requires_person_consent=False, notes=note)))
 
-RENDER_CONFIG = {t["template_id"]+"@"+str(t["version"]): t
-                for t in TEMPLATES if t["template_id"] in
-                ("hotpot-classic", "hotpot-signature", "bathhouse-tour", "bathhouse-relax")}
+for category, industry in INDUSTRIES.items():
+    if "feature" not in industry:
+        continue
+    feature, caption = industry["feature"]
+    labels = {"storefront": industry["label"]+"门店", "interior": "店内环境", feature: caption}
+    note = "仅限授权合成测试素材，不含人物或个人信息"
+    TEMPLATES.append(dict(render_enabled=True, template_id=category+"-tour", version=1, name=industry["label"]+"探店",
+        category=category, description="从门头走进店内，看看"+caption, duration_ms=15000,
+        aspect_ratio="9:16", min_photos=3,
+        slots=[dict(slot=n, label=label, description=label, required=True,
+                    startMs=i*5000, endMs=(i+1)*5000) for i,(n,label) in enumerate(labels.items())],
+        material_requirements=dict(min_photos=3, preferred_aspect="9:16",
+            accepted_formats=["jpeg","png","webp"], required_slots=list(labels), optional_slots=[],
+            requires_person_consent=False, notes=note)))
+
+generic_labels = {"storefront":"到店一览","interior":"走进店内","feature":"特色展示"}
+TEMPLATES.append(dict(template_id="local-tour", version=1, name="本地探访", category="generic",
+    applicable_categories=list(BY_ID), render_enabled=True, description="展示场所和推广对象",
+    duration_ms=15000, aspect_ratio="9:16", min_photos=3,
+    slots=[dict(slot=n, label=label, description=label, required=True,
+                startMs=i*5000, endMs=(i+1)*5000) for i,(n,label) in enumerate(generic_labels.items())],
+    material_requirements=dict(min_photos=3, preferred_aspect="9:16",
+        accepted_formats=["jpeg","png","webp"], required_slots=list(generic_labels), optional_slots=[],
+        requires_person_consent=False, notes="仅使用本店授权素材，参考片不可用于生产")))
+
+CATALOG = {}
+for spec in TEMPLATES:
+    spec.setdefault("applicable_categories", [spec["category"]])
+    if spec["category"] in LEGACY:
+        spec["applicable_categories"].append(LEGACY[spec["category"]])
+    spec.setdefault("rules", dict(channel="vertical", goal="visit", cost=spec["duration_ms"]//1000,
+                                  replacement="crop", missing="preview_only", authorized=True))
+    CATALOG[spec["template_id"]+"@"+str(spec["version"])] = spec
+
+RENDER_CONFIG = {v: t for v,t in CATALOG.items()
+                 if t.get("render_enabled")
+                 and t["duration_ms"] in (15000,20000) and t["aspect_ratio"] == "9:16"
+                 and "person" not in t["material_requirements"]["required_slots"]}
+
+
+def preview_name(template_id, store):
+    # Generic fixtures have different approved scenes for each shop.
+    if template_id == "local-tour":
+        return template_id + "-" + hashlib.sha256(str(store).encode()).hexdigest() + ".mp4"
+    return template_id + ".mp4"
+
+
+def applicable(template, category):
+    spec = CATALOG.get(template["template_version"])
+    return (active(category) and spec is not None and spec["category"] == template["category"]
+            and category in spec["applicable_categories"])
 
 
 RENDER_SLOTS = {v: t["material_requirements"]["required_slots"] for v,t in RENDER_CONFIG.items()}
@@ -444,7 +552,7 @@ def _upgrade_category(conn):
     # installations with the earlier single-category CHECK.
     sql = conn.execute("SELECT sql FROM sqlite_master WHERE name='shops'").fetchone()[0]
     updated = re.sub(r"""(?i)CHECK\s*\(\s*category\s*(?:IN\s*\(\s*['"]hotpot['"]\s*\)|=\s*['"]hotpot['"])\s*\)""",
-                     "CHECK(category IN ('hotpot','bathhouse'))", sql)
+                     "CHECK(length(trim(category)) > 0)", sql)
     if updated == sql:
         return
     conn.execute("PRAGMA foreign_keys=OFF")
@@ -560,6 +668,8 @@ def init_db(db_path):
         conn.execute("BEGIN IMMEDIATE")
         try:
             ts = now_ms()
+            for shop in conn.execute("SELECT id,category FROM shops WHERE id NOT IN (SELECT shop_id FROM shop_industry)"):
+                save_industry(conn,shop["id"],shop["category"])
             for t in TEMPLATES:
                 conn.execute(
                     "INSERT OR IGNORE INTO templates(template_id, version, name, category, description,"
@@ -590,6 +700,40 @@ def init_db(db_path):
 # ---------------------------------------------------------------------------
 # Shops
 # ---------------------------------------------------------------------------
+
+def profile(conn, shop_id):
+    row = conn.execute("SELECT data FROM merchant_profiles WHERE shop_id=?", (shop_id,)).fetchone()
+    return json.loads(row[0]) if row else {}
+
+
+def describe_template(template):
+    spec = CATALOG.get(template["template_version"])
+    if not spec:
+        return template
+    return dict(template, applicableCategories=spec["applicable_categories"],
+                replacement=spec["rules"]["replacement"], missingPolicy=spec["rules"]["missing"])
+
+
+def candidates(conn, shop, photos, templates):
+    settings = profile(conn, shop["id"])
+    revoked = {r[0] for r in conn.execute("SELECT asset_hash FROM revoked_assets WHERE shop_id=?", (shop["id"],))}
+    photos = [p for p in photos if p["sha256"] not in revoked and p["source"] != "reference"
+              and (p["expires_ms"] is None or p["expires_ms"] > now_ms())]
+    if INDUSTRIES.get(shop["category"], {}).get("approved_scenes"):
+        approved = {(r[0],r[1]) for r in conn.execute(
+            "SELECT slot,asset_hash FROM approved_scenes WHERE shop_id=?", (shop["id"],))}
+        photos = [p for p in photos if (p["slot"],p["sha256"]) in approved]
+    selected = []
+    for t in templates:
+        rules = CATALOG[t["template_version"]]["rules"]
+        if not rules["authorized"] or settings.get("channel", "vertical") != rules["channel"]:
+            continue
+        if not any(p["format"] in t["material_requirements"]["accepted_formats"] for p in photos) and photos:
+            continue
+        selected.append(dict(t, priority=(settings.get("goal", "visit") != rules["goal"],
+                                          t["category"] != shop["category"], rules["cost"])))
+    return photos, selected
+
 
 def get_shop(conn, shop_id):
     return conn.execute("SELECT * FROM shops WHERE id = ?", (shop_id,)).fetchone()
@@ -696,16 +840,11 @@ def parse_template_row(row):
 
 
 def list_templates(conn, category=None):
-    if category:
-        rows = conn.execute(
-            "SELECT * FROM templates WHERE category = ? ORDER BY template_id ASC, version DESC",
-            (category,),
-        ).fetchall()
-    else:
-        rows = conn.execute(
-            "SELECT * FROM templates ORDER BY category ASC, template_id ASC, version DESC"
-        ).fetchall()
-    return [parse_template_row(r) for r in rows]
+    rows = conn.execute("SELECT * FROM templates ORDER BY category, template_id, version DESC")
+    templates = [parse_template_row(r) for r in rows]
+    if category is None:
+        return templates
+    return [t for t in templates if applicable(t, category)]
 
 
 # ---------------------------------------------------------------------------

@@ -27,10 +27,11 @@ class PublicHash(unittest.TestCase):
 
 
 class RenderQueue(BatchFixture):
-    def seed(self, version):
+    def seed(self, version, category=None):
         template = version.split("@")[0]
-        if template.startswith("bathhouse-"):
-            self.shop = api.create_shop(self.client, name="清泉休闲中心", category="bathhouse").json()
+        category = category or db.RENDER_CONFIG[version]["category"]
+        if category != "hotpot":
+            self.shop = api.create_shop(self.client, name="清泉"+db.CATEGORY_LABELS[category], category=category).json()
             self.hashes = {}
             for i, slot in enumerate(render.TEMPLATES[version]):
                 from PIL import Image, ImageDraw
@@ -45,6 +46,35 @@ class RenderQueue(BatchFixture):
                     draw.rectangle((135,270,225,475), fill="steelblue")
                 elif slot == "interior":
                     draw.rectangle((55,360,305,490), fill="peru")
+                elif slot == "dish":
+                    draw.ellipse((45,320,315,490),fill="white")
+                    for x in range(110,260,40):
+                        if category == "bbq":
+                            draw.line((x,330,x,475), fill="brown", width=4)
+                        for y in range(365,450,35):
+                            draw.ellipse((x-15,y-13,x+15,y+13),fill="chocolate" if category=="bbq" else "tomato")
+                elif slot == "feature" and db.CATEGORY_LABELS[category] == "电影院":
+                    draw.rectangle((30,150,330,340), fill="midnightblue")
+                    for x in range(45,320,55):
+                        draw.rounded_rectangle((x,375,x+45,460), 8, fill="maroon")
+                elif slot == "feature" and db.CATEGORY_LABELS[category] == "博物馆":
+                    draw.rectangle((115,350,245,500), fill="white")
+                    draw.ellipse((125,220,235,355), fill="darkcyan")
+                    draw.rectangle((160,185,200,245), fill="darkcyan")
+                elif slot == "drink" or slot == "feature":
+                    draw.rectangle((130,275,230,470), fill="saddlebrown")
+                    draw.ellipse((130,260,230,290),fill="wheat")
+                    draw.line((180,280,220,190), fill="black", width=6)
+                elif slot == "room":
+                    draw.rectangle((90,190,270,320), fill="indigo")
+                    draw.rounded_rectangle((45,360,315,490), 24, fill="purple")
+                elif category in ("billiards","board_games"):
+                    draw.rectangle((40,300,320,485), fill="seagreen", outline="brown", width=10)
+                    for x in range(90,270,30):
+                        if category == "billiards":
+                            draw.ellipse((x,360,x+20,380),fill="yellow" if x%60 else "red")
+                        else:
+                            draw.rectangle((x,390,x+22,422),fill="white")
                 elif slot == "lounge":
                     draw.rounded_rectangle((45,340,315,490), 32, fill="maroon")
                 else:
@@ -59,6 +89,11 @@ class RenderQueue(BatchFixture):
         self.auth = {"X-Shop-Token": self.shop["shop_token"]}
         store = self.shop["id"]
         bindings, digest = self.profile(version)
+        category = self.shop["category"]
+        rec = self.post("recommend", dict(tenant=self.shop["tenant"], store=store,
+                        photos=list(self.hashes.values()), industry=category)).json()
+        self.assertEqual({m["templateVersion"] for m in rec["matches"]},
+                         {v for v,t in db.CATALOG.items() if category in t["applicable_categories"]})
         self.authorize(self.shop)
         item = self.confirm(template, template, bindings=bindings, params_hash=digest)
         self.bindings, self.digest = bindings, digest
@@ -81,8 +116,11 @@ class RenderQueue(BatchFixture):
 
     def movies(self, demo=False):
         print("API http://127.0.0.1:%s /v1/batch /v1/status" % self.port, flush=True)
-        for version in render.TEMPLATES:
-            self.seed(version)
+        cases = [("local-tour@1", db.TAGS[tag]["id"]) for tag in ("奶茶店","电影院","博物馆") if tag in db.TAGS]
+        cases += [(v,None) for v in sorted(render.TEMPLATES, key=lambda v: v.startswith("hotpot"))
+                  if v != "local-tour@1"]
+        for version, category in cases:
+            self.seed(version, category)
             if not demo and version == "hotpot-classic@1":
                 self.body["items"].append(self.confirm("peer", "hotpot-classic",
                     bindings=self.bindings, params_hash=self.digest))
@@ -101,8 +139,8 @@ class RenderQueue(BatchFixture):
                 movie.write_bytes(row["artifact"])
                 self.assertEqual(render.sha(movie), row["outputHash"])
                 self.assertEqual(record["seconds"], len(render.TEMPLATES[version])*5)
-                print(version, record["seconds"], row["outputHash"], status, movie, flush=True)
-                if version.startswith("bathhouse-"):
+                print(self.shop["category"], version, record["seconds"], row["outputHash"], status, movie, flush=True)
+                if not version.startswith("hotpot-"):
                     from PIL import Image, ImageChops, ImageFont, ImageStat
                     job = json.loads(row["job"])
                     font = ImageFont.truetype("C:/Windows/Fonts/msyh.ttc", 24)
@@ -111,7 +149,7 @@ class RenderQueue(BatchFixture):
                             "-i",movie,"-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","-"])
                         actual = Image.frombytes("RGB", (360,640), raw)
                         expected = render.frame(job["slots"][name], self.shop["name"],
-                                                db.BATH_CAPTIONS[name], font)
+                                                db.RENDER_CONFIG[version]["slots"][i]["label"], font)
                         diff = ImageChops.difference(actual, expected)
                         for box in [(0,90,360,535),(0,32,360,88),(0,540,360,596)]:
                             self.assertLess(max(ImageStat.Stat(diff.crop(box)).mean), 6)
@@ -122,12 +160,15 @@ class RenderQueue(BatchFixture):
 
             self.delivery(line, demo)
         if demo:
-            # Register both available synthetic soundtracks explicitly for both stores.
+            # Share only compatible, reviewed legacy soundtracks in the demo.
             with closing(db.connect(self.cfg.db_path)) as conn:
-                conn.execute("""INSERT OR IGNORE INTO synthetic_profiles
-                    SELECT s.id,p.template,p.captions,p.audio,p.preview_hash,p.preview_digest
-                    FROM shops s CROSS JOIN synthetic_profiles p JOIN reviewers r ON r.shop_id=s.id
-                    WHERE p.template LIKE s.category || '-%'""")
+                for version, spec in db.RENDER_CONFIG.items():
+                    for category in spec["applicable_categories"]:
+                        if db.INDUSTRIES[category].get("legacy_jobs"):
+                            conn.execute("""INSERT OR IGNORE INTO synthetic_profiles
+                                SELECT s.id,p.template,p.captions,p.audio,p.preview_hash,p.preview_digest
+                                FROM shops s CROSS JOIN synthetic_profiles p JOIN reviewers r ON r.shop_id=s.id
+                                WHERE s.category=? AND p.template=?""", (category,version))
 
     def delivery(self, line, demo):
         scope = dict(tenant=self.body["tenant"], store=self.body["store"])
@@ -210,18 +251,19 @@ class RenderQueue(BatchFixture):
         for version, category, other, foreign in (
             ("bathhouse-tour@1", "bathhouse", "hotpot", "hotpot-classic@1"),
             ("hotpot-classic@1", "hotpot", "bathhouse", "bathhouse-tour@1"),
+            ("bbq-tour@1", "bbq", "hotpot", "hotpot-classic@1"),
         ):
             self.seed(version)
             store = self.shop["id"]
             payload = dict(tenant=self.shop["tenant"], store=store, photos=list(self.hashes.values()))
             for industry in ("hotpot", "huoguo", "火锅", "bathhouse", "洗浴中心", "unknown"):
-                valid = db.INDUSTRY_IDS.get(industry) == category
+                valid = db.industry_matches(industry,category)
                 response = self.post("recommend", dict(payload, industry=industry), 200 if valid else 422)
                 if valid:
                     matches = response.json()["matches"]
                     self.assertTrue(matches)
                     self.assertEqual({m["templateVersion"] for m in matches},
-                        {t["template_id"]+"@1" for t in db.TEMPLATES if t["category"] == category})
+                        {t["template_id"]+"@1" for t in db.TEMPLATES if category in t["applicable_categories"]})
             req, response = self._preview(self.shop, self.hashes, "missing", "partial",
                 version.split("@")[0], bindings=self.bindings[:-1])
             self.assertFalse(response.json()["confirmable"])
