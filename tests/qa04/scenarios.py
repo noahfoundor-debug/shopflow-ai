@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from uuid import uuid4
@@ -35,7 +36,11 @@ def exercise(f, other, items):
                         "--once", "--timeout", timeout, "--data-dir", f.tmpdir,
                         "--preview-dir", f.preview_dir], check=True, timeout=110, capture_output=True)
 
+    check(post("batch", dict(items=items), expected=403) == "REVOKED", "ordinary")
+    f.authorize(f.shop)
+    print("public paramsHash dual batch")
     batch = post("batch", dict(items=items))
+    check([x["item"] for x in batch["lines"]] == ["first", "peer"], "public batch")
     query = dict(batch=batch["batch"])
 
     def lines():
@@ -57,14 +62,22 @@ def exercise(f, other, items):
         result(row, attempt, "http://127.0.0.1:"+str(f.port))
         return row
 
-    check(read(peer["attempt"])["autoReview"] == "rejected", "auto")
+    rejected = read(peer["attempt"], inspector)
+    check(rejected["autoReview"] == "rejected" and not rejected["canDownload"], "auto")
     post("deliver", dict(attempt=peer["attempt"]), expected=409)
     row = read(a, inspector)
+    def audit(attempt, human):
+        current = read(attempt, inspector)
+        check(current["autoReview"] == "passed" and current["humanReview"] == human, "review")
+        print("reviewer GET result", current["autoReview"], human)
+
+    audit(a, "pending")
     preview = row["previewUrl"]
     check(not read(a)["previewUrl"], "owner")
     get(preview, {}, 401)
     get(preview, owner, 403)
     movie = get(preview, inspector, 200, "video/mp4")
+    check(post("download", dict(ticket=preview.rsplit("/", 1)[-1]), expected=403) == "DENIED", "preview ticket")
     digest = row["outputHash"]
     review = dict(item, passed=True, reason="OK", outputHash=digest)
     post("review", review, auth=foreign, expected=403)
@@ -75,7 +88,10 @@ def exercise(f, other, items):
     check(approved["state"] == "checking" and approved == post("review", review, "approve", inspector), "review replay")
     post("review", dict(review, passed=False), "approve", inspector, 409)
     get(preview, inspector, 403)
+    audit(a, "passed")
     issued = post("deliver", item, "issue")
+    for op, body, key in (("review", review, "approve"), ("deliver", item, "issue")):
+        check(post(op, body, key, {}, 401) == "LOGIN", op)
     check(issued["ticket"] and issued == post("deliver", item, "issue") and issued["expiresMs"] > time.time()*1000, "issue")
     payload = dict(ticket=issued["ticket"])
     post("download", payload, "mp4", foreign, 403)
@@ -103,6 +119,9 @@ def exercise(f, other, items):
     post("download", payload, "json", {}, 401)
     post("review", review, "approve", foreign, 403)
     post("deliver", item, "issue", foreign, 403)
+    mixed = dict(owner, Authorization="Bearer "+other["shop_token"])
+    check(post("download", payload, "mp4", mixed, 403, "video/mp4") == "DENIED", "mixed")
+    print("mixed credentials PASS")
     stable = lines()[0]
 
     def unchanged():
@@ -128,7 +147,7 @@ def exercise(f, other, items):
         get(row["previewUrl"], inspector, 403)
         rejection = dict(attempt=b, outputHash=row["outputHash"], passed=False, reason="BLUR")
         post("review", rejection, auth=inspector)
-        check(read(b)["humanReview"] == "rejected" and not read(b)["canDownload"], "reject")
+        check(read(b, inspector)["humanReview"] == "rejected" and not read(b)["canDownload"], "reject")
         post("deliver", dict(attempt=b), expected=409)
         print("reject PASS")
         c = post("batch", dict(items=items[1:]))["lines"][0]["attempt"]
@@ -153,22 +172,34 @@ def exercise(f, other, items):
         fetch(403, "DENIED")
         post("deliver", item, "issue", expected=403)
         print("expiry PASS")
-        payload["ticket"] = post("deliver", item)["ticket"]
+        renewed = post("deliver", item)
+        check(renewed["ticket"] != payload["ticket"] and renewed["expiresMs"] > time.time()*1000
+              and renewed["outputHash"] == digest, "renew")
+        payload["ticket"] = renewed["ticket"]
         # New ticket needs its own replay keys.
     check(c != a, "distinct attempts")
+    audit(c, "pending")
     digest = pending["outputHash"]
     post("review", dict(attempt=c, outputHash=digest, passed=True, reason="OK"), auth=inspector)
+    audit(c, "passed")
     issued = post("deliver", dict(attempt=c))
     second = dict(ticket=issued["ticket"])
     data = post("download", second, mime="video/mp4")
     listing = post("download", second)
     verify_bytes(data, digest, issued["outputHash"], listing["outputHash"])
-    for attempt, raw in ((a, movie), (c, data)):
+    manifest(listing, c, read(c)["deliveryId"], digest)
+    for attempt, raw, seconds in ((a, movie, 15), (c, data, 20)):
+        file = f.cfg.data_dir / ("qa-" + attempt + ".mp4")
+        file.write_bytes(raw)
+        probe = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                           "-show_entries", "stream=width,height,duration", "-of", "json", file]))
+        video = probe["streams"][0]
+        check(video["height"] > video["width"] and abs(float(video["duration"])-seconds)<.05, "portrait")
         decoded = subprocess.run(["ffmpeg", "-v", "error", "-xerror", "-progress", "pipe:1",
                                   "-i", "pipe:0", "-f", "null", "-"], input=raw,
                                  capture_output=True, check=True, timeout=90)
-        check(b"progress=end" in decoded.stdout and b"frame=360" in decoded.stdout, "decode")
-        print("decode PASS", attempt, 360)
+        check(b"progress=end" in decoded.stdout and f"frame={seconds*24}".encode() in decoded.stdout.splitlines(), "decode")
+        print("decode PASS", attempt, seconds, seconds*24, video)
     d = post("batch", dict(items=items[1:]))["lines"][0]["attempt"]
     work()
     url = read(d, inspector)["previewUrl"]
@@ -185,8 +216,10 @@ def exercise(f, other, items):
                 else:
                     check(value["attempt"] == a, "manifest")
     download(200)
+    print("renewed download PASS")
     body = dict(assetHash=f.hashes["pot"])
     revoked = post("revoke", body, "remove")
+    check(post("revoke", body, "remove", {}, 401) == "LOGIN", "revoke")
     check(revoked["revoked"] is True and revoked == post("revoke", body, "remove"), "replay")
     post("revoke", body, "remove", foreign, 403)
     download(403)
