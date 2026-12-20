@@ -22,6 +22,12 @@ python -B tests/qa07/run.py
 python -B tests/qa07/industries_live.py
 ```
 
-总工正在复核真实视频导入和无预填标签入口。本验收不替代那项复核。
+总工正在复核真实视频导入和无预填标签入口。本验收不替代那项复核。`industries_live.py` 会在批准前把五例都纠正到用例类别，店铺也按该用例的标签建档，不能当作免预填盲测。
+
+免预填、证据不足、混合、未知、纠错幂等、跨店、通用匹配和跨行业匹配用下面的命令。它只归档 27f053de288e9b668f5b9e3e4a120804182f96d5，父提交必须是 a4f5d93a44d2dbe3e37cea04a3ea1b3691ba2d87。服务命令是 `python -B services/api/server.py --host 127.0.0.1 --port 0 --data-dir` 临时目录 `--intake-media-dir` 受控媒体根。入库请求不传 labels。匹配请求只有 shopId、channel、objective、assetIds，不传 mode、targets、sources。
+
+```text
+python -B tests/qa07/http_live.py
+```
 
 退出 1 表示断言失败，2 表示仍有待验。
