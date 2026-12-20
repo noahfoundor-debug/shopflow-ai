@@ -593,6 +593,18 @@ class Handler(BaseHTTPRequestHandler):
             if method != "POST":
                 raise ApiError(405, "METHOD_NOT_ALLOWED", "use POST /api/shops to create a shop")
             return self._handle_create_shop()
+        if path == "/api/industry-catalog":
+            if effective != "GET":
+                raise ApiError(405, "METHOD_NOT_ALLOWED", "read-only catalog")
+            if not self._dev_identity() and self.headers.get("X-Shop-Token"):
+                raise ApiError(403, "DENIED", "developer identity required")
+            self._require_dev_identity()
+            if not (self.headers.get("X-Dev-Tenant") or "").strip():
+                raise ApiError(401, "LOGIN", "X-Dev-Tenant required")
+            if not db.IDENTITY:
+                raise ApiError(503, "NOT_AVAILABLE", "industry catalog unavailable")
+            return self._send_json(200, dict(catalogVersion=db.IDENTITY["version"],
+                                             catalog=db.GROUPS, identity=db.IDENTITY))
         if path == "/api/templates":
             if effective != "GET":
                 raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
@@ -648,6 +660,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle_shop_templates(match.group(1))
         match = API_SHOP_RE.fullmatch(path)
         if match:
+            if method == "POST":
+                return self._update_profile(match.group(1))
             if effective != "GET":
                 raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
             return self._handle_get_shop(match.group(1))
@@ -670,7 +684,7 @@ class Handler(BaseHTTPRequestHandler):
             "trace": self.trace,
             "category_filter": category,
             "count": len(templates),
-            "templates": templates,
+            "templates": [db.describe_template(t) for t in templates],
         })
 
     def _handle_shop_templates(self, shop_id):
@@ -685,8 +699,50 @@ class Handler(BaseHTTPRequestHandler):
             "shop_id": shop["id"],
             "category": shop["category"],
             "count": len(templates),
-            "templates": templates,
+            "templates": [db.describe_template(t) for t in templates],
         })
+
+    @staticmethod
+    def _profile(body):
+        # Free text describes the offer, never a grant of rights.
+        profile = body.get("profile", {})
+        fields = {"offer", "sellingPoints", "priceLimits", "goal", "channel"}
+        if (not isinstance(profile, dict) or set(profile)-fields or
+                any(not isinstance(v, str) or len(v)>500 for v in profile.values())):
+            raise ApiError(422, "INVALID", "invalid merchant profile")
+        return profile
+
+    def _update_profile(self, shop_id):
+        self._reject_missing_credentials()
+        body = self._read_json(max_bytes=256*1024)
+        if not body or set(body)-{"category","profile"}:
+            raise ApiError(422, "INVALID", "expected category or profile")
+        conn = db.connect(self._config().db_path)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            shop = db.get_shop(conn, shop_id)
+            if not shop or not self._authorize_shop(shop):
+                raise ApiError(403, "DENIED", "shop access required")
+            category = body.get("category", shop["category"])
+            if not isinstance(category, str) or category not in db.SUPPORTED_CATEGORIES:
+                raise ApiError(422, "INVALID", "unknown category")
+            changed = category != shop["category"]
+            profile = self._profile(body) if changed or "profile" in body else db.profile(conn, shop_id)
+            if changed or profile != db.profile(conn, shop_id):
+                db.save_industry(conn,shop_id,category)
+                conn.execute("UPDATE shops SET category=? WHERE id=?", (category,shop_id))
+                conn.execute("INSERT OR REPLACE INTO merchant_profiles VALUES(?,?)",
+                             (shop_id, db.canonical_json(profile)))
+                conn.execute("UPDATE confirmations SET invalidated_at=?,invalidated_reason='profile' "
+                             "WHERE shop_id=? AND invalidated_at IS NULL", (db.now_ms(),shop_id))
+                conn.execute("UPDATE preview_sessions SET expires_ms=0 WHERE shop_id=?", (shop_id,))
+                conn.execute("UPDATE revisions SET confirmable=0 WHERE shop_id=?", (shop_id,))
+                conn.execute("DELETE FROM idempotency WHERE shop_id=? AND op IN "
+                             "('recommend','recommend_local','preview','confirm')", (shop_id,))
+            conn.commit()
+        finally:
+            conn.close()
+        return self._handle_get_shop(shop_id)
 
     def _handle_create_shop(self):
         tenant, actor = self._require_dev_identity()
@@ -702,16 +758,18 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(422, "INVALID", "name must be at most 120 characters",
                            details={"field": "name"})
         if not isinstance(category, str) or not category.strip():
-            raise ApiError(422, "INVALID", "category is required (supported: hotpot)",
+            raise ApiError(422, "INVALID", "category is required",
                            details={"field": "category"})
         category = category.strip()
         if category not in db.SUPPORTED_CATEGORIES:
-            raise ApiError(422, "INVALID", "unsupported category: %s (supported: hotpot)" % category,
+            raise ApiError(422, "INVALID", "unsupported category: %s" % category,
                            details={"field": "category", "allowed": list(db.SUPPORTED_CATEGORIES)})
         body_tenant = body.get("tenant")
         if body_tenant is not None and body_tenant != tenant:
             raise ApiError(403, "DENIED", "tenant does not match X-Dev-Tenant")
+        profile = self._profile(body)
         digest = db.digest_json({
+            **({"profile": profile} if profile else {}),
             "name": name, "category": category, "tenant": tenant, "owner": actor,
         })
         conn = db.connect(self._config().db_path)
@@ -742,6 +800,11 @@ class Handler(BaseHTTPRequestHandler):
                     "id": shop_id, "tenant": tenant, "owner": actor, "name": name,
                     "category": category, "shop_token": token, "created_at": created,
                 }, photo_count=0, include_token=True)
+                db.save_industry(conn,shop_id,category)
+                resp.update(db.industry_fields(conn,shop_id))
+                if profile:
+                    conn.execute("INSERT INTO merchant_profiles VALUES(?,?)", (shop_id,db.canonical_json(profile)))
+                    resp["profile"] = profile
                 body_text = db.canonical_json(resp)
                 if key:
                     db.idem_put(conn, tenant, "", actor, "create_shop", key, digest, 201, body_text)
@@ -762,6 +825,10 @@ class Handler(BaseHTTPRequestHandler):
             shop = self._require_shop(conn, shop_id)
             photo_count = db.count_photos(conn, shop_id)
             payload = db.serialize_shop(shop, photo_count=photo_count, include_token=False)
+            payload.update(db.industry_fields(conn,shop_id))
+            profile = db.profile(conn, shop_id)
+            if profile:
+                payload["profile"] = profile
         finally:
             conn.close()
         payload["trace"] = self.trace
@@ -1058,7 +1125,8 @@ class Handler(BaseHTTPRequestHandler):
             key = self._idempotency_key(required=False)
             photos = self._select_photos_for_recommend(conn, shop, requested)
             templates = db.list_templates(conn, shop["category"])
-            videos = _template_video_map(self._config(), templates)
+            photos, templates = db.candidates(conn, shop, photos, templates)
+            videos = _template_video_map(self._config(), templates, shop["id"])
             digest = db.digest_json({
                 "mode": "all" if requested is None else "selected",
                 "photos": [p["sha256"] for p in photos],
@@ -1304,12 +1372,11 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(item, str) or not item.strip():
                 raise ApiError(422, "INVALID", "photos must be a non-empty array of sha256 strings")
         normalized_industry = industry.strip().lower()
-        if normalized_industry not in ("火锅", "hotpot", "huoguo"):
-            raise ApiError(422, "INVALID",
-                           "unsupported industry (expected '火锅' or 'hotpot')")
         conn = db.connect(self._config().db_path)
         try:
             shop = self._resolve_v1_shop(conn, tenant, store)
+            if not db.industry_matches(industry, shop["category"]):
+                raise ApiError(422, "INVALID", "industry does not match shop category")
             requested_hashes = []
             for item in photos:
                 value = item.strip().lower()
@@ -1325,8 +1392,9 @@ class Handler(BaseHTTPRequestHandler):
                                    "photos references an unknown asset for this store")
                 photo_rows.append(db.serialize_photo(row))
             templates = db.list_templates(conn, shop["category"])
+            photo_rows, templates = db.candidates(conn, shop, photo_rows, templates)
             cfg = self._config()
-            videos = _template_video_map(cfg, templates)
+            videos = _template_video_map(cfg, templates, shop["id"])
             digest = db.digest_json({
                 "tenant": tenant, "store": store,
                 "photos": sorted(requested_hashes),
@@ -1406,7 +1474,7 @@ class Handler(BaseHTTPRequestHandler):
                 template = workflow.parse_template_version(fields["templateVersion"], templates)
             except ValueError as err:
                 raise ApiError(422, "INVALID", str(err))
-            if template["category"] != shop["category"]:
+            if not db.applicable(template, shop["category"]):
                 raise ApiError(422, "INVALID", "template category does not match shop category")
             photo_hashes = {row["sha256"] for row in db.list_photos(conn, store)}
             try:
@@ -1429,7 +1497,7 @@ class Handler(BaseHTTPRequestHandler):
                 "templateVersion": fields["templateVersion"],
                 "bindings": bindings, "paramsHash": fields["paramsHash"],
             })
-            video_info = _inspect_template_video(cfg, template["template_id"])
+            video_info = _inspect_template_video(cfg, template["template_id"], shop["id"])
             conn.execute("BEGIN IMMEDIATE")
             try:
                 existing = db.idem_get(conn, tenant, store, actor, "preview", key)
@@ -1673,7 +1741,7 @@ class Handler(BaseHTTPRequestHandler):
                             headers={"X-Missing-Slots": ",".join(missing)} if missing else None,
                         )
                     video_path = _resolve_preview_video(
-                        cfg, snapshot.get("videoTemplateId") or latest["template_id"])
+                        cfg, snapshot.get("videoTemplateId") or latest["template_id"], store)
                     if video_path is None:
                         conn.rollback()
                         raise ApiError(409, "CONFLICT", "preview video is not available")
@@ -1820,7 +1888,7 @@ class Handler(BaseHTTPRequestHandler):
                 template = workflow.parse_template_version(fields["templateVersion"], templates)
             except ValueError as err:
                 raise ApiError(422, "INVALID", str(err))
-            if template["category"] != shop["category"]:
+            if not db.applicable(template, shop["category"]):
                 raise ApiError(422, "INVALID", "template category does not match shop category")
             photo_hashes = {row["sha256"] for row in db.list_photos(conn, store)}
             try:
@@ -1883,7 +1951,7 @@ class Handler(BaseHTTPRequestHandler):
                         "same-version snapshot mismatch; confirmation rejected",
                     )
                 video_path = _resolve_preview_video(
-                    cfg, current_snapshot.get("videoTemplateId") or latest["template_id"])
+                    cfg, current_snapshot.get("videoTemplateId") or latest["template_id"], store)
                 if video_path is None:
                     conn.rollback()
                     raise ApiError(409, "CONFLICT", "preview video is not available")
@@ -2051,7 +2119,7 @@ class Handler(BaseHTTPRequestHandler):
                 if conn.execute("SELECT 1 FROM revoked_assets WHERE shop_id=? AND asset_hash=?",
                                 (row["shop_id"], binding["assetHash"])).fetchone():
                     raise ApiError(403, "REVOKED")
-            video_path = _resolve_preview_video(cfg, row["template_id"])
+            video_path = _resolve_preview_video(cfg, row["template_id"], row["shop_id"])
             if video_path is None:
                 raise ApiError(409, "CONFLICT", "preview video is not available")
             try:
@@ -2138,9 +2206,9 @@ class Handler(BaseHTTPRequestHandler):
                 template_row["template_version"], db.list_templates(conn))
         except ValueError:
             raise ApiError(409, "CONFLICT", "template version changed; re-preview required")
-        if template["category"] != shop["category"]:
+        if not db.applicable(template, shop["category"]):
             raise ApiError(409, "CONFLICT", "template version changed; re-preview required")
-        video_info = _inspect_template_video(cfg, template["template_id"])
+        video_info = _inspect_template_video(cfg, template["template_id"], shop["id"])
         if not video_info.get("available") or video_info.get("sha256") != template_row["source_hash"]:
             raise ApiError(409, "CONFLICT", "preview video digest mismatch")
         try:
@@ -2288,7 +2356,7 @@ def _validate_confirm_body(body):
     }
 
 
-def _resolve_preview_video(cfg, template_id):
+def _resolve_preview_video(cfg, template_id, store=None):
     preview_dir = cfg.preview_dir
     if preview_dir is None:
         return None
@@ -2301,7 +2369,7 @@ def _resolve_preview_video(cfg, template_id):
         root = Path(preview_dir).resolve()
         if not root.is_dir():
             return None
-        candidate = root / (template_id + ".mp4")
+        candidate = root / db.preview_name(template_id, store)
         if candidate.is_symlink():
             return None
         resolved = candidate.resolve(strict=True)
@@ -2313,9 +2381,9 @@ def _resolve_preview_video(cfg, template_id):
         return None
 
 
-def _inspect_template_video(cfg, template_id):
+def _inspect_template_video(cfg, template_id, store=None):
     """Inspect a whitelisted preview video: returns availability, sha256 and real duration_ms."""
-    path = _resolve_preview_video(cfg, template_id)
+    path = _resolve_preview_video(cfg, template_id, store)
     if path is None:
         reason = "not_configured" if cfg.preview_dir is None else "not_available"
         return {"available": False, "reason": reason, "template_id": template_id}
@@ -2335,10 +2403,10 @@ def _inspect_template_video(cfg, template_id):
     }
 
 
-def _template_video_map(cfg, templates):
+def _template_video_map(cfg, templates, store=None):
     result = {}
     for template in templates:
-        info = _inspect_template_video(cfg, template["template_id"])
+        info = _inspect_template_video(cfg, template["template_id"], store)
         version = int(template.get("version", 1))
         info["version"] = version
         info["template_version"] = "%s@%d" % (template["template_id"], version)
