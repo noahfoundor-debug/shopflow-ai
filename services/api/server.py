@@ -32,6 +32,7 @@ WEB_ROOT = (REPO_ROOT / "apps" / "web").resolve()
 if str(API_DIR) not in sys.path:
     sys.path.insert(0, str(API_DIR))
 
+import batch_queue
 import db  # noqa: E402
 import media  # noqa: E402
 import mp4  # noqa: E402
@@ -88,8 +89,8 @@ CONFIRM_REQUEST_KEYS = frozenset({
 })
 
 UNIMPLEMENTED_V1 = {
-    "/v1/batch", "/v1/status", "/v1/retry", "/v1/cancel", "/v1/review",
-    "/v1/deliver", "/v1/download", "/v1/revoke",
+    "/v1/review",
+    "/v1/deliver", "/v1/revoke",
 }
 
 
@@ -195,6 +196,8 @@ class Handler(BaseHTTPRequestHandler):
                 415: "UNSUPPORTED_MEDIA", 422: "INVALID", 429: "LIMIT",
                 500: "INTERNAL", 501: "NOT_IMPLEMENTED", 503: "BUSY",
             }.get(err.status, err.code)
+            if err.code in {"REVOKED", "STALE_CONFIRMATION"}:
+                code = err.code
             payload = {
                 "trace": self.trace,
                 "code": code,
@@ -1171,6 +1174,20 @@ class Handler(BaseHTTPRequestHandler):
             if method != "POST":
                 raise ApiError(405, "METHOD_NOT_ALLOWED", "method not allowed")
             return self._handle_v1_confirm()
+        if path in {"/v1/batch", "/v1/status", "/v1/retry", "/v1/cancel"}:
+            if method != "POST":
+                raise ApiError(405, "METHOD_NOT_ALLOWED")
+            self._reject_missing_credentials()
+            try:
+                body = self._read_json()
+                key = self._idempotency_key(required=True)
+                result, replay = batch_queue.request(self, path[4:], body, key)
+            except batch_queue.Rejected as err:
+                raise ApiError(err.status, err.reason)
+            return self._send_raw_json(200, result, {"Idempotent-Replay": "true"} if replay else None)
+        if path == "/v1/download":
+            self._reject_missing_credentials()
+            raise ApiError(403, "DENIED")
         if path in UNIMPLEMENTED_V1:
             raise ApiError(501, "NOT_IMPLEMENTED",
                            "endpoint %s is outside BE02 phase 2 scope and not implemented" % path)

@@ -1,1 +1,7 @@
-按 contracts/task.json 接单。首版仅假结果，见 docs/design.md。
+﻿# BE03 worker
+
+See services/api/README.md for commands and fixtures. Valid work fails with RENDERER_UNAVAILABLE by default.
+
+B7 can call batch_worker.run_once(cfg, renderer). The callable renderer(snapshot, attempt, target) must write a private MP4 to target and must never publish or bill directly. Use attempt as the external idempotency key. Only tests inject a timeout or copy a test MP4. There is no HTTP or CLI switch for fakes.
+
+Each claim has a fresh owner token. A thread renews the lease every third of its lifetime. On expiry another worker may recompute the same attempt. Only the current unexpired owner may commit. The worker revalidates authorization and inputs before rendering and before storing the inspected MP4 as a SQLite BLOB in the same transaction as checking. No delivery is implied. A hard crash may leave a private staging directory. Production needs bounded storage, cleanup, renderer timeouts and external side-effect deduplication.

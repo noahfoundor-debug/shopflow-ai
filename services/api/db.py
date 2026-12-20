@@ -8,7 +8,7 @@ import json
 import sqlite3
 import time
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 DEFAULT_TENANT = "local"
 SUPPORTED_CATEGORIES = ("hotpot",)
 CATEGORY_LABELS = {"hotpot": "火锅"}
@@ -46,6 +46,27 @@ CREATE TABLE IF NOT EXISTS shops (
 );
 CREATE INDEX IF NOT EXISTS idx_shops_tenant_owner ON shops(tenant, owner);
 
+CREATE TABLE IF NOT EXISTS authorization (
+    shop_id TEXT PRIMARY KEY REFERENCES shops(id),
+    tenant TEXT NOT NULL, status TEXT NOT NULL, expires_ms INTEGER NOT NULL,
+    revoked_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS batches (
+    batch TEXT PRIMARY KEY, tenant TEXT NOT NULL, shop_id TEXT NOT NULL REFERENCES shops(id),
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS batch_items (
+    lineId TEXT PRIMARY KEY, batch TEXT NOT NULL REFERENCES batches(batch),
+    item TEXT NOT NULL, revision INTEGER NOT NULL, confirmation_id TEXT NOT NULL REFERENCES confirmations(id),
+    snapshot_hash TEXT NOT NULL, attempt TEXT UNIQUE NOT NULL, UNIQUE(batch,item)
+);
+CREATE TABLE IF NOT EXISTS attempts (
+    attempt TEXT PRIMARY KEY, lineId TEXT NOT NULL REFERENCES batch_items(lineId),
+    parent TEXT UNIQUE REFERENCES attempts(attempt), state TEXT NOT NULL DEFAULT 'queued',
+    reason TEXT NOT NULL DEFAULT 'NONE', lease_owner TEXT, lease_expires_at INTEGER,
+    created_at INTEGER NOT NULL, artifact BLOB
+);
+CREATE INDEX IF NOT EXISTS pending_jobs ON attempts(state,lease_expires_at);
 CREATE TABLE IF NOT EXISTS photos (
     id TEXT PRIMARY KEY,
     shop_id TEXT NOT NULL REFERENCES shops(id) ON DELETE CASCADE,

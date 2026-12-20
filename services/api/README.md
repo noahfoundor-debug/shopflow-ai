@@ -113,7 +113,6 @@ python -B services/api/server.py --port 8765 --data-dir <临时目录> \
 ## 本地契约
 
 contracts/build.py 生成 openapi.local.json，包含视频状态、必需的 X-Played-Ranges 和同一会话媒体 GET/HEAD Range。每个有视频的推荐必须提供视频摘要、原片地址和实际 duration_ms。无片时回退照片，不能申领凭证。预览返回短时地址，播放只使用当前快照的 original。
-- 其余 8 个契约接口（`/v1/batch`、`status`、`retry`、`cancel`、`review`、`deliver`、`download`、`revoke`）仍返回 501；`/v1/upload` 保留一期 413/415/404 等扩展状态码。
 - 无视频时 `/v1/preview` 不再返回照片 URL 作为 `original`（改为 204 占位 URL），`confirmable` 恒为 false；与上一版“照片模式可确认”行为不同，符合本轮“无片仅占位预览并禁止 playback/confirm”的要求。
 
 ## 测试
@@ -122,8 +121,57 @@ contracts/build.py 生成 openapi.local.json，包含视频状态、必需的 X-
 
 ## 未实现项与限制
 
-- 未实现契约其余 8 个接口（batch/status/retry/cancel/review/deliver/download/revoke）。
 - 未接入真实视频解码/转码/ffmpeg/ffprobe/音频/字幕（运行时用标准库解析 MP4 盒子元数据与 sha256；测试夹具由 FFmpeg 生成）；不校验编码规格/音画参数。
 - 播放校验是本地流程校验（服务端传输覆盖 + 客户端 played 区间 + 时长/耗时合理性 + ended 头），不能证明真人观看；客户端可伪造等待时间与 played 头（本地原型边界）。
 - 未做 EXIF/定位清除、真实商用凭证/授权链/肖像同意审核、429 限流退避、媒体加密；本地店铺 token 明文；WebP 仅结构校验；Windows 下符号链接用例跳过（代码有 `is_symlink`/`resolve().relative_to()` 防护，非 Windows 测试覆盖）。
 - 用量：本任务未调用付费 API、GPU 或模型下载；实际额度消耗未知或 0 可见（无外部计量）。
+
+## BE03 本地批次（SQLite v4）
+
+仓库根目录运行，先启动 API。普通店及旧店默认没有商用授权。仅隔离测试夹具模拟授权。
+
+~~~powershell
+python -B services/api/server.py --host 127.0.0.1 --port 8765 --data-dir .local-data --preview-dir .local-preview
+python -B workers/batch_worker.py --data-dir .local-data --preview-dir .local-preview --lease-ms 30000 --once
+python -B -m unittest discover -s services/api/tests
+~~~
+
+API 不领取任务。暂停时不要启动 worker，或等单次命令结束。省略 --once 持续领取。以下 POST JSON 均需 tenant、store、Idempotency-Key 及现有开发身份或门店令牌。用 /v1/confirm 返回的原始凭证。
+
+| 路径 | 另需字段 | 200 响应（均含 trace） |
+|---|---|---|
+| /v1/batch | items 数组，每项 item、revision、confirmation | batch 和按输入顺序的 lines，每行 item、revision、lineId、attempt、state |
+| /v1/status | batch | 最新 lines，每行另有 reason |
+| /v1/cancel | attempt | state=cancelled，只取消当前 queued 单项 |
+| /v1/retry | batch、lineId、attempt | 原 lineId、新 attempt、parent、item、revision、state=queued |
+
+BEGIN IMMEDIATE 串行化写入与领取。先鉴权，按租户、店、主体、操作、键查摘要。成功写入同体回放前复核授权、确认和媒体，返回原响应及 Idempotent-Replay: true。异体 409，失败事务不占键。status 仅存摘要，始终读最新进度。撤权后店主仍可读进度。下载一律拒绝，review、deliver、revoke 尚未实现。
+
+沿用 57990b7 四接口请求和成功结构。按补充细则扩展 403 REVOKED、409 STALE_CONFIRMATION，超出该提交错误码单值枚举。畸形 JSON 为 400，字段错误 422，越权 403 DENIED。无异常 reason 为 NONE，取消 CANCELLED，仅 failed 且 TIMEOUT、WORKER_LOST、RENDER_ERROR 可派生唯一子尝试。授权要求 authorization.status=active、revoked_at 为空、expires_ms 晚于当前时间。检查最新修订、失效标记、快照摘要、模板版本、视频与照片文件摘要和照片有效期。
+
+### QA03 双店夹具
+
+在根目录运行 python -B -i services/api/tests/batch_fixture.py 后输入下列 Python，末尾空行执行。上下文生成临时 SQLite、视频、随机回环端口、两店各两条已确认记录及一小时授权，退出后停服清理。B 和 A 结构相同。不要打印 auth 或 body。没有测试 HTTP 管理接口。
+
+~~~python
+with isolated() as (f, A, B):
+    shop, body, auth = A
+    result = f.post("batch", body, key="first", auth=auth).json()
+    query = dict(tenant=shop["tenant"], store=shop["id"], batch=result["batch"])
+    print(f.port, f.tmpdir, f.preview_dir)
+    print(f.post("status", query, auth=auth).json())
+    f.timeout_once()  # 下一条抛出 TimeoutError
+    worker.claim(f.cfg) is not None  # 第二条领取后不续期
+    f.restart()
+    import time
+    time.sleep(1.1)
+    f.timeout_once()
+    print(f.post("status", query, auth=auth).json())
+    for state in ("revoked", "expired", "active"):
+        f.authorize(shop, state)
+    f.stale(shop, "a")
+~~~
+
+可将 services/api/tests 加入 sys.path 后 from batch_fixture import isolated, worker。f.post 默认期望 200，负例传 status=403 等。需手工观察可在上下文内加入 input()，使用打印的端口和目录。重启后端口会变化。
+
+B1–B3 补齐批次入口身份、授权、确认、媒体、幂等与状态门禁。生产仍需强身份、正式授权管理、独立存储、配额计费、限流、审计监控、部署备份、真实渲染和审核交付。写锁内校验文件仅适合本地小批量。
