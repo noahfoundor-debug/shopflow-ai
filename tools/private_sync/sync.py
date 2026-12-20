@@ -115,7 +115,12 @@ BATCH_LEDGERS = {
     ("ops/usage.csv", "9345de84ff06d83eddc8311379e499e28743a92c"),
 }
 
-LEDGERS = BATCH_LEDGERS | {
+REVIEW_LEDGERS = {
+    ("ops/progress.csv", "e4e8563031312a3b6b6d028a9e5dfe9943e55e10"),
+    ("ops/usage.csv", "508b5b227f091644f62c813649194268215829e8"),
+}
+
+LEDGERS = BATCH_LEDGERS | REVIEW_LEDGERS | {
     # b15ad50: reviewed integration snapshot.
     ("ops/progress.csv", "b89be6de6e118e954d9b8ca36870ecf7e071efbe"),
     ("ops/progress.csv", "180625b78e61161ab10d59f21d10a731dd5b3105"),
@@ -194,6 +199,30 @@ TOKEN_FIXTURES = BATCH_TOKEN_FIXTURES | {
 }
 
 
+# Character spans in the exact decoded blobs, including a mock MP4
+# filename caught by the email pattern. Other matches remain blocked.
+REVIEW_MATCHES = {
+    ("apps/web/src/app.js", "4e9869035ff563924b8241c170e83363cc4fcc56"): {(1158, 1185)},
+    ("apps/web/tests/unit.test.mjs", "8e8109acee1f00b3ba2d4c21d3173748307a6cbb"): {(4272, 4302), (15694, 15712), (34018, 34032)},
+    ("services/api/batch_queue.py", "2335da29ef3d97896cf213afa90d6711362cdd3c"): {(13541, 13568)},
+    ("services/api/batch_queue.py", "8089d30245f7896a62f4a2799a6943878d535771"): {(11635, 11662)},
+    ("services/api/delivery.py", "8a8f57cd0dc3061bd52ef3d444c45cddbdaf61af"): {(2705, 2734), (3482, 3508)},
+    ("services/api/server.py", "53ca47e18d148251a05421a3bdfd163367cf7c1f"): {(14417, 14441)},
+    ("services/api/server.py", "586b7b93070ef2a01d299ca1a0d042965673a37b"): {(14417, 14441)},
+    ("services/api/tests/batch_fixture.py", "cc5246a65508e8c88def83d5334c5d384af21d38"): {(3836, 3853), (5021, 5038)},
+    ("services/api/tests/batch_fixture.py", "f175cb4ee04a5eb9b52015c06450d7d04d452791"): {(4626, 4643), (5781, 5798)},
+    ("services/api/tests/test_batch.py", "5eaf256d2649dfa5ecf6b4fa354381b79ab535b3"): {(1976, 1993)},
+    ("services/api/tests/test_batch.py", "8b32b7ad88bba9f6f5173af277439bbf521873fe"): {(1976, 1993)},
+    ("services/api/tests/test_render_queue.py", "6fc2791e3c3a8181bf8e1ddb4544b70f29b324af"): {(1210, 1227), (15796, 15815)},
+    ("services/api/tests/test_render_queue.py", "9f1fecd33b1f0e0ebfc8d4e27762eca5637c9e37"): {(545, 562)},
+    ("services/api/tests/upgrade_check.py", "9024d321954caad5e41c646f47f1846fe889e177"): {(1041, 1062)},
+    ("services/api/tests/upgrade_check.py", "ad4f1a60ac99b6ea91204cfea6baef954358836e"): {(1040, 1061)},
+    ("tests/integration/result_flow.py", "6900fb300b955eb407daf9abb748b6e09045cf78"): {(1697, 1710)},
+    ("tests/qa03/run.py", "2a4d315dbdcc4dfb2b87bf8571d175128b93f1f7"): {(16910, 16924)},
+    ("tests/qa04/b8.py", "0a2dda1df1e6c92d4dac0769f711b977817b72f9"): {(1100, 1114)},
+}
+
+
 def merchant_record(value):
     if isinstance(value, list):
         return any(map(merchant_record, value))
@@ -236,6 +265,8 @@ def inspect(data, path=""):
         except (ValueError, RecursionError):
             return "invalid JSON"
     for match in PATTERN.finditer(content):
+        if match.span() in REVIEW_MATCHES.get(pair, ()):
+            continue
         if pair in TOKEN_FIXTURES and match.group().lower().startswith("token"):
             continue
         return "sensitive pattern"
