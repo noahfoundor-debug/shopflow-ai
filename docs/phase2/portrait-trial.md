@@ -37,3 +37,12 @@ INT07 的前端 fc04fab 和后端 e94ea52 两次确认 200 后提交返回 409 S
 node --test apps/web/tests/unit.test.mjs 通过 25/25。上表工作台成功记录限 fc04fab。新版 --workbench 在 Chrome 完播两片，七槽非默认裁剪、两次确认 200，提交前首个确认回读 200 后停止，/v1/batch 实发 0 次，portrait.mjs 第 42 行断言失败。失败截图保留在 INT08/57e6c97b355141beb9150a4be83510bc。预览阶段也观察到 409、确认查询 404 后恢复。app.js 1947 和 slots.js 321 要求回读 confirmation，server.py 2424 仅给 confirmation_id，数据库保存令牌散列。需对齐非敏感标识校验，保留提交时服务端令牌验证。
 
 --stale 通过。无参独立 HTTP 同店双片 queued → checking → delivered，角色限制、双审、清单、下载、四次全解码及撤权通过。INT08/fa494c7d7a304917a096d56eacb5d504 中 15 秒和 20 秒源片与下载 SHA256 分别一致，前缀 5fd2a30b 和 5852d30e。此结果不能证明新版页面入批或 FE05 审片。
+
+## INT09 实测记录
+
+本地依次合入 1b05455、3564848、4d04b00、0a9acb4，合并点 e1d5770。可审候选 cf1891e，双片撤权与演示入口 c043db3。INT08 失败记录保留。新版 Chrome 首次联调在加载未完成的后半程测试模块时退出，第二次因剪贴板焦点超时，修复测试窗口焦点后重跑成功。
+
+- Chrome 使用默认开发身份新建一店并上传四图。七槽非默认裁剪，15 秒和 20 秒从头播完，双确认、双回读、双击仅一次入批。真实 worker 两次消费，刷新恢复，复制仅 store 和 attempt 的链接，独立页面 inspector 逐片播完并提交通过，店主恢复后分别签发并下载两组 MP4 和 JSON。共享锅底图撤权后两条结果均提示撤销，四个下载按钮禁用。
+- 仓外 INT09/e3f91717a17a48f58d40c10b0ef359de 保存三张截图和两条下载片，full4.log 记录全解码。15 秒摘要 c01e6f31c8fd0828035ddfa7e3d24ed25693fbb9003d2dae39427e51a9b9911f，20 秒摘要 03524b8ff2db2cbefae931d14141a58c4f806437e0c19d82ba7cafa87d00f8a9。
+- 五组分开运行通过（原 check_all.py 四组与 --full），现在 check_all.py 收录第五组。前端 31/31，tests/check.py、batch_contract.py、result_contract.py、--stale 通过。接口 QA04 --b8 默认归档 c0d9c26，另以 b8.REV 指向 e1d5770 独立复测通过。取消、重试、票据过期重签、跨店与混用身份拒绝、撤权旧票拒取均为接口证据。
+- --trial 实测启动与空回车退出。另可运行 python -B tests/integration/result_flow.py --demo，显式授权并用同一 Chrome 流程准备两条待审成片，自动打开专用窗口。只在该窗口操作，默认浏览器没有此店会话。授权自登记起一小时，关闭专用浏览器全部窗口以结束服务，或在本次终端所示证据目录创建空文件 STOP。无生产登录及授权。
