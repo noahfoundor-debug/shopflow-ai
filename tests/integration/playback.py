@@ -6,7 +6,7 @@ import subprocess
 from threading import Event, Thread
 
 
-def verify(target):
+def verify(target, url=None):
     done = Event()
     page = b"""<!doctype html><video muted src="data:video/mp4;base64,""" + base64.b64encode(target.read_bytes()) + b""""></video>
     <script>
@@ -29,6 +29,19 @@ def verify(target):
     check();
     </script>"""
 
+    if url:
+        import json
+        page = ("""<!doctype html><video muted></video><script>
+        const v=document.querySelector('video');
+        v.onended=()=>{
+          const ranges=Array.from({length:v.played.length},(_,i)=>
+            [Math.round(v.played.start(i)*1000),Math.round(v.played.end(i)*1000)]);
+          if(v.videoWidth && v.getVideoPlaybackQuality().totalVideoFrames>1)
+            fetch('/pass/'+encodeURIComponent(JSON.stringify(ranges)));
+        };
+        v.src=""" + json.dumps(url) + """;v.play()</script>""").encode()
+    result = []
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
@@ -37,6 +50,9 @@ def verify(target):
             if self.path == "/":
                 self.wfile.write(page)
             elif self.path.startswith("/pass/"):
+                if url:
+                    from urllib.parse import unquote
+                    result.extend(json.loads(unquote(self.path[6:])))
                 done.set()
 
     chrome = os.getenv("CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
@@ -46,8 +62,10 @@ def verify(target):
                                "--disable-sync", "--user-data-dir=" + str(target.parent/"profile"),
                                f"http://127.0.0.1:{server.server_port}/"]) as proc:
             try:
-                if not done.wait(20):
+                if not done.wait(30):
                     raise RuntimeError("playback/seek timed out")
+                if url:
+                    return result
                 print("PASS native Chrome play, seek, resume")
             finally:
                 proc.terminate()

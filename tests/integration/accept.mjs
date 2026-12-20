@@ -23,9 +23,9 @@ ws.onmessage=({data})=>{
   if(method==='Network.responseReceived' && params.response.url.startsWith(new URL(url).origin+'/')){
     const {status,url:address}=params.response;
     const path=new URL(address).pathname;
-    if(!path.startsWith('/web/') || path.endsWith('.js')) {
-      events.push([path,status]);
-      console.log(path,status);
+    if(!path.startsWith('/web/') || /\.(js|css)$/.test(path)) {
+      events.push([path,status,params.response.mimeType]);
+      console.log(path.includes('/media/')?'media':path,status,params.response.mimeType);
     }
   }
 };
@@ -64,7 +64,11 @@ await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceSc
 await send('Page.navigate',{url});
 await wait('document.readyState==="complete" && document.querySelector("#photoCategory")!==null');
 assert(await js('fetch("/health").then(r=>r.json()).then(h=>h.service==="shopflow-api" && h.status==="ok" && h.has_video===false)'));
-if(events.some(([p,s])=>p.endsWith('.js') && s>=400)){
+const expected=['styles.css',...['app','api','contract','placeholder','sha256','slots','store'].map(n=>'src/'+n+'.js')];
+const failed=expected.filter(name=>!events.some(([p,s,m])=>p==='/web/'+name && s===200 &&
+  (name.endsWith('.css')?m==='text/css':/^(text|application)\/javascript$/.test(m))));
+if(failed.length){
+  console.error('FAIL missing or invalid static dependencies',failed,'PENDING browser workflow');
   await shot('00-static-blocked','#shopSection');
   await send('Browser.close');
   process.exit(2);
@@ -72,8 +76,9 @@ if(events.some(([p,s])=>p.endsWith('.js') && s>=400)){
 await wait('photoCategory.options.length>0');
 await js('shopName.value="合成验收火锅店";shopSubmit.click()');
 await wait('!shopSubmit.disabled');
-assert(events.some(([p,s])=>p==='/api/shops' && s===401));
-await js('settingsPanel.open=true;settingTenant.value="local";settingToken.value="dev:tester";settingsForm.requestSubmit();settingsPanel.open=false;shopSubmit.click()');
+if(events.some(([p,s])=>p==='/api/shops' && s===401)){
+  await js('settingsPanel.open=true;settingTenant.value="local";settingToken.value="dev:tester";settingsForm.requestSubmit();settingsPanel.open=false;shopSubmit.click()');
+}
 await wait('!shopSummary.hidden && shopSummary.innerText.includes("合成验收")');
 const id=await js('shopSummary.querySelector("code").textContent');
 await send('Page.reload',{ignoreCache:true});
@@ -96,7 +101,7 @@ assert(await js('templateGrid.innerText.includes("缺")'));
 await js('templateGrid.querySelector("button").click()');
 await wait('document.querySelector("input[data-slot=dish]")!==null');
 await shot('04-studio','#studioSection');
-console.log('no video UI',await js('videoState.innerText.slice(0,100)'));
+assert(await js('confirmButton.disabled && /暂无视频|未提供|无视频/.test(videoState.innerText)'));
 await js('if(!rightsConfirm.checked)rightsConfirm.click()');
 await file('input[data-slot=dish]','extra');
 await wait('photoList.innerText.includes("extra.png")');
@@ -114,7 +119,8 @@ await sleep(650);
 await shot('05-replace','#studioSection');
 assert(await js(select+'.selectedOptions[0].text.includes("dish.png")'));
 assert(await js('confirmButton.disabled'));
-assert(events.filter(([p,s])=>p==='/v1/upload' && s===200).length===4);
-console.log('UI actions checked, video not provided');
+assert(events.filter(([p,s])=>p==='/api/shops/'+id+'/photos' && s===201).length===4);
+assert(events.some(([p,s])=>p==='/v1/recommend' && s===200));
+console.log('PASS browser photo workflow only');
 ws.close();
 

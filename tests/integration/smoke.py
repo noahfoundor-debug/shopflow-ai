@@ -11,6 +11,7 @@ from uuid import uuid4
 
 from media import generate, TEMPLATES
 from photos import photos
+from gates import workflow
 
 root = Path(__file__).resolve().parents[2]
 paths = json.loads((root/"contracts/openapi.local.json").read_bytes())["paths"]
@@ -53,8 +54,10 @@ def validate(value, spec):
         assert spec.get("minimum", value) <= value <= spec.get("maximum", value)
 
 
-def request(path, data=None, kind="application/json", status=200, user="tester", code=None):
+def request(path, data=None, kind="application/json", status=200, user="tester", code=None, played=None):
     headers = {"X-Dev-User": user, "X-Dev-Tenant": "t"}
+    if played is not None:
+        headers["X-Played-Ranges"] = json.dumps(played)
     method = "GET" if data is None else "POST"
     if data is not None:
         headers.update({"Content-Type": kind, "Idempotency-Key": uuid4().hex})
@@ -66,6 +69,11 @@ def request(path, data=None, kind="application/json", status=200, user="tester",
         response = conn.getresponse()
         body = response.read()
         print(method, path, response.status)
+        if status == "reject":
+            assert response.status in (403,409,422), response.status
+            error = json.loads(body)
+            assert error.get("code") and not {"playbackEvent","confirmation"}.intersection(error)
+            return error
         assert response.status == status
         if path.startswith("/web/") or (path.endswith("/content") and status == 200):
             return body
@@ -116,45 +124,11 @@ def offline():
     print("PASS offline fixtures only")
 
 
-def workflow(store, assets, video):
-    """Probe both photo and sparse byte-range playback on disposable data only."""
-    from hashlib import sha256
-    pot = assets["signature"]
-    bindings = [dict(slot=k, assetHash=v, crop="0,0,1,1")
-                for k,v in (("pot",pot),("dish",assets["dish"]),("storefront",assets["storefront"]))]
-    cases = [("photo",pot)]
-    if video:
-        cases.append(("movie",sha256(video.read_bytes()).hexdigest()))
-    for item, source in cases:
-        scope = dict(tenant="t", store=store, item=item, originalId="test-"+item,
-                     originalVersion=1, sourceHash=source, templateVersion="hotpot-classic@1")
-        snapshot = dict(bindings=bindings, paramsHash="fixture")
-        pv = request("/v1/preview", dict(scope, **snapshot, expectedRevision=0))
-        print(item, "confirmable", pv["confirmable"])
-        if item == "movie":
-            assert pv["original"].startswith("/v1/playback/media/")
-            for method in ("HEAD","GET","GET"):
-                conn = HTTPConnection("127.0.0.1", args.port, timeout=5)
-                try:
-                    conn.request(method, pv["original"], headers={"Range":"bytes=0-99"})
-                    res = conn.getresponse()
-                    data = res.read()
-                    print(method, "Range", res.status, len(data))
-                    if method == "GET" and res.status == 206:
-                        assert data == video.read_bytes()[:100]
-                finally:
-                    conn.close()
-        scope["revision"] = pv["revision"]
-        pb = request("/v1/playback", dict(scope, sessionId=pv["sessionId"]))
-        confirmation = request("/v1/confirm", dict(scope, **snapshot, playbackEvent=pb["playbackEvent"]))
-        print(item, "UNEXPECTED confirmation issued", bool(confirmation.get("confirmation")))
-
-
 def run():
     if (root/"apps/web/index.html").is_file():
         assert b"<html" in request("/web/index.html").lower()
     else:
-        print("待联调：apps/web/index.html")
+        raise SystemExit("待联调：apps/web/index.html")
     shop = example("/api/shops")
     store = request("/api/shops", shop, status=201)["id"]
     other = request("/api/shops", dict(shop, name="Second"), status=201, user="other")["id"]
@@ -181,7 +155,9 @@ def run():
     assert result["photo_count"] == 3 and result["original_preview"]["video"] is None
     assert {m["template_id"] for m in result["matches"]} == set(TEMPLATES)
     for rank, match in enumerate(result["matches"], 1):
-        assert match["rank"] == rank and not match["has_video"] and match["reasons"]
+        assert match["rank"] == rank and match["reasons"]
+        if not video:
+            assert not match["has_video"]
         missing = set()
         for s in match["slots"]:
             expected = [assets[s["slot"]]] if s["slot"] in assets else []
@@ -200,10 +176,9 @@ def run():
             continue
         fields.update(size=len(bad), sha256=hashlib.sha256(bad).hexdigest())
         request("/v1/upload", *multipart(fields, bad, role), status=status, code=code)
-    print("PASS BE02 HTTP")
+    print("PASS HTTP upload, recommendation and isolation only")
     if args.workflow:
-        workflow(store, assets, video)
-        raise SystemExit(2)
+        workflow(store, assets, video, args.port, request, multipart, classic)
 
 
 parser = argparse.ArgumentParser()
@@ -211,6 +186,7 @@ parser.add_argument("--port", type=int, default=0)
 parser.add_argument("--self-test", action="store_true")
 parser.add_argument("--workflow", choices=["photo","video"])
 args = parser.parse_args()
+video = None
 isolated = args.port == 0
 if args.workflow and (not isolated or args.self_test):
     parser.error("--workflow requires isolated HTTP")
