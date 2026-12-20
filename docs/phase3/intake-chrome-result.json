@@ -1,0 +1,68 @@
+{
+  "bootstrap": "loaded",
+  "syntheticVideo": true,
+  "observed": [
+    {
+      "route": "intake",
+      "status": 404
+    },
+    {
+      "route": "intake",
+      "status": 201
+    },
+    {
+      "route": "correct",
+      "status": 200
+    },
+    {
+      "route": "read",
+      "status": 200
+    },
+    {
+      "route": "review",
+      "status": 200
+    },
+    {
+      "route": "read",
+      "status": 200
+    },
+    {
+      "route": "read",
+      "status": 403
+    },
+    {
+      "route": "match",
+      "status": 200
+    }
+  ],
+  "facts": [
+    "correct-revision",
+    "history-readback",
+    "no-match",
+    "provided-labels",
+    "read-denied",
+    "review-revision"
+  ],
+  "checks": [
+    "fetch-needs-file",
+    "manual-selected",
+    "empty-evidence-rejected",
+    "fetch-local-copy",
+    "correct-r2",
+    "review-r3",
+    "stale-card",
+    "revoked-read",
+    "empty-shop"
+  ],
+  "cases": {
+    "authorized-fetch": "partial-local-copy-required",
+    "manual-file": "blocked-no-upload",
+    "omit-labels": "failed-labels-sent",
+    "text-only": "blocked-auto-skipped",
+    "visual-only": "untested",
+    "no-evidence": "blocked-empty-evidence",
+    "correct-review-history": "partial-no-replay",
+    "revocation": "partial-denied-card-visible",
+    "shop-match": "partial-empty-only"
+  }
+}

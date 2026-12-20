@@ -27,6 +27,14 @@ export function prerequisites(rows) {
     const handle=JSON.stringify([scope,r.sourceRef]);
     if(route==='upload' && status===201 && multipart && file && file===r.sourceHash &&
        nonempty(r.sourceRef) && r.sourceEvidence?.length) staged.set(handle,file);
+    // A legacy caller can create a real record while bypassing automatic labelling.
+    // Track its revision chain separately from the automatic-intake prerequisites.
+    if(route==='intake' && status===201 && video(r) && r.revision===1 && r.review==='pending'
+       && b?.labels && equal(b.labels,r.labels) && b.intake==='authorized_fetch'
+       && ['sourceHash','sourceRef','grantId','usage'].every(k=>nonempty(b[k]) && b[k]===r[k])){
+      facts.add('provided-labels');
+      records.set(r.videoId,r);
+    }
     if(route==='intake' && status===201 && video(r) && r.revision===1 && r.review==='pending' &&
        only(b,['intake','usage','sourceRef','grantId','metadata','sourceHash','sourceEvidence']) &&
        (!('metadata' in b) || only(b.metadata,['title','description','subtitles']) &&

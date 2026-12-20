@@ -92,7 +92,7 @@ await send('Page.navigate',{url});
 if(mode==='intake'){
   try {
     await wait('document.readyState==="complete" && location.href==='+JSON.stringify(url));
-    process.exitCode=await (await import('./intake_browser.mjs')).run({js,wait,tmp,send,events,output,intake});
+    process.exitCode=await (await import('./intake_browser.mjs')).run({js,wait,tmp,send,events,output,intake,python});
   } finally {
     ws.close();
   }

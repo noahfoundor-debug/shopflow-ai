@@ -59,6 +59,9 @@ def launch(tmp):
         (tmp/"preview").mkdir()
         cmd.extend(["--preview-dir", str(tmp/"preview")])
         env["SHOPFLOW_CONTRACTS"] = str(root/"contracts")
+    if args.intake:
+        (tmp/"controlled").mkdir()
+        cmd.extend(["--intake-media-dir", str(tmp/"controlled")])
     if args.video:
         from media import generate
         folder = tmp/"preview"
@@ -90,6 +93,8 @@ def launch(tmp):
             if args.intake:
                 from media import generate
                 generate(tmp/"neutral.mp4")
+                from intake_seed import prepare
+                prepare(tmp)
             else:
                 from photos import photos
                 from gates import pot_png
@@ -112,7 +117,7 @@ def launch(tmp):
                     result = subprocess.run(["node", str(Path(__file__).with_name("accept.mjs")), url,
                                              str(tmp), evidence, "intake" if args.intake else "industry" if args.industry else
                                              ("video" if args.video else "photo"),
-                                             sys.executable if args.batch or args.industry else ""],
+                                             sys.executable if args.batch or args.industry or args.intake else ""],
                                             timeout=1200 if args.industry else 200, env=env)
                     assert json.loads(check(port, "/health"))["status"] == "ok"
                     assert check(port, page) == (root/"apps/web/index.html").read_bytes()
