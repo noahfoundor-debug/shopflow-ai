@@ -67,6 +67,16 @@ CREATE TABLE IF NOT EXISTS attempts (
     created_at INTEGER NOT NULL, artifact BLOB
 );
 CREATE INDEX IF NOT EXISTS pending_jobs ON attempts(state,lease_expires_at);
+CREATE TABLE IF NOT EXISTS synthetic_profiles (
+    shop_id TEXT REFERENCES shops(id), template TEXT, captions TEXT NOT NULL,
+    audio TEXT NOT NULL, preview_hash TEXT NOT NULL, preview_digest TEXT NOT NULL, PRIMARY KEY(shop_id,template)
+);
+CREATE TABLE IF NOT EXISTS render_inputs (
+    lineId TEXT PRIMARY KEY REFERENCES batch_items(lineId), job TEXT NOT NULL, digest TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS render_results (
+    attempt TEXT PRIMARY KEY REFERENCES attempts(attempt), outputHash TEXT, record TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS photos (
     id TEXT PRIMARY KEY,
     shop_id TEXT NOT NULL REFERENCES shops(id) ON DELETE CASCADE,

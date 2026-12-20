@@ -2,6 +2,7 @@
 import hashlib
 import json
 import secrets
+import time
 from contextlib import closing, contextmanager
 
 import db
@@ -86,6 +87,49 @@ def validate(conn, cfg, tenant, store, item, revision, cf, pinned=None):
     return snap
 
 
+def job_digest(job):
+    raw = json.dumps(job, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def build_job(conn, cfg, snap):
+    store, version = snap["store"], snap["templateVersion"]
+    profile = conn.execute("SELECT * FROM synthetic_profiles WHERE shop_id=? AND template=?",
+                           (store, version)).fetchone()
+    require(profile, 422, "UNSUPPORTED_RENDER_INPUT")
+    try:
+        names = {"hotpot-classic@1": ["pot", "dish", "storefront"],
+                 "hotpot-signature@1": ["storefront", "interior", "pot", "dish"]}[version]
+        template = workflow.parse_template_version(version, db.list_templates(conn))
+        timeline = [(s["slot"], s["startMs"], s["endMs"]) for s in template["slots"] if s["required"]]
+        require(template["aspect_ratio"] == "9:16" and
+                template["duration_ms"] == snap["videoDurationMs"] == len(names)*5000 and
+                timeline == [(n, i*5000, (i+1)*5000) for i, n in enumerate(names)] and
+                snap["requiredSlots"] == names and profile["preview_hash"] == snap["sourceHash"],
+                409, "STALE_CONFIRMATION")
+        audio = json.loads(profile["audio"])
+        require(audio["scope"] == "authorized-local-test" and audio["revoked"] is False
+                and audio["expires"] > time.time(), 403, "REVOKED")
+        check_file(cfg.data_dir, audio["path"], audio["sha256"])
+        audio["path"] = str(cfg.data_dir / audio["path"])
+        captions = json.loads(profile["captions"])
+        title = conn.execute("SELECT name FROM shops WHERE id=?", (store,)).fetchone()[0]
+        slots = {}
+        for b in snap["bindings"]:
+            photo = db.get_photo_by_sha(conn, store, b["assetHash"])
+            slots[b["slot"]] = dict(confirmed=True, assetHash=b["assetHash"],
+                crop=workflow.normalize_crop(b["crop"]), caption=captions[b["slot"]],
+                path=str(cfg.data_dir / photo["storage_path"]))
+        require(sorted(slots) == sorted(names) and len(slots) == len(snap["bindings"]),
+                409, "STALE_CONFIRMATION")
+        job = dict(template=version, slots=slots, title=title, audio=audio)
+        require(job_digest(job) == profile["preview_digest"] == snap["paramsHash"],
+                409, "STALE_CONFIRMATION")
+        return job
+    except (ValueError, TypeError, KeyError, OverflowError):
+        raise Rejected(409, "STALE_CONFIRMATION")
+
+
 RETRYABLE = {"TIMEOUT", "WORKER_LOST", "RENDER_ERROR"}
 
 CURRENT = """SELECT b.tenant,b.shop_id,i.*,a.state,a.reason,a.lease_owner,a.lease_expires_at
@@ -95,8 +139,15 @@ CURRENT = """SELECT b.tenant,b.shop_id,i.*,a.state,a.reason,a.lease_owner,a.leas
 
 def recheck(conn, cfg, row):
     cf = conn.execute("SELECT * FROM confirmations WHERE id=?", (row["confirmation_id"],)).fetchone()
-    return validate(conn, cfg, row["tenant"], row["shop_id"], row["item"], row["revision"],
+    snap = validate(conn, cfg, row["tenant"], row["shop_id"], row["item"], row["revision"],
                     cf, row["snapshot_hash"])
+    pinned = conn.execute("SELECT * FROM render_inputs WHERE lineId=?", (row["lineId"],)).fetchone()
+    require(pinned, 409, "STALE_CONFIRMATION")
+    job = build_job(conn, cfg, snap)
+    require(job and db.canonical_json(job) == pinned["job"] and
+            job_digest(job) == pinned["digest"], 409, "STALE_CONFIRMATION")
+    snap["render"] = (json.loads(pinned["job"]), pinned["digest"])
+    return snap
 
 
 def line(row):
@@ -120,12 +171,18 @@ def enqueue(conn, cfg, scope, items):
                 and string(entry["confirmation"]))
         seen.add(item)
         cf = db.get_confirmation_by_token_hash(conn, db.hash_token(entry["confirmation"]))
-        validate(conn, cfg, *scope, item, rev, cf)
+        snap = validate(conn, cfg, *scope, item, rev, cf)
         lid, attempt = uid(), uid()
         conn.execute("INSERT INTO batch_items VALUES(?,?,?,?,?,?,?)",
                      (lid, batch, item, rev, cf["id"], cf["snapshot_hash"], attempt))
         conn.execute("INSERT INTO attempts(attempt,lineId,created_at) VALUES(?,?,?)",
                      (attempt, lid, db.now_ms()))
+        require(snap["templateVersion"] in ("hotpot-classic@1", "hotpot-signature@1")
+                and sorted(b["slot"] for b in snap["bindings"]) == sorted(snap["requiredSlots"]),
+                422, "UNSUPPORTED_RENDER_INPUT")
+        job = build_job(conn, cfg, snap)
+        conn.execute("INSERT INTO render_inputs VALUES(?,?,?)",
+                         (lid, db.canonical_json(job), job_digest(job)))
         lines.append(dict(item=item, revision=rev, lineId=lid, attempt=attempt, state="queued", reason="NONE"))
     return dict(batch=batch, lines=lines)
 
