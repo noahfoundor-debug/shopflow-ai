@@ -19,6 +19,16 @@ let seq=0;
 const pending=new Map(), events=[];
 ws.onmessage=({data})=>{
   const {id,result,error,method,params}=JSON.parse(data);
+  if(method==='Network.requestWillBeSent' && process.argv[6]==='full' &&
+     params.documentURL.includes('attempt=') && params.type==='Fetch'){
+    const headers=new Headers(params.request.headers);
+    assert(!headers.has('x-shop-token') && !headers.has('authorization'));
+    assert.equal(headers.get('x-dev-user'),'inspector');
+  }
+  if(method==='Page.javascriptDialogOpening' && process.argv[6]==='full'){
+    assert(params.message.includes('撤销已上传素材'));
+    void send('Page.handleJavaScriptDialog',{accept:true});
+  }
   if(python && method==='Network.requestWillBeSent' && params.request.url.startsWith(origin+'/v1/') &&
       (/\/(batch|retry|cancel)$/.test(params.request.url) || (mode==='portrait' && params.request.url.endsWith('/v1/confirm')))){
     batchRequests.push({request:params.request, requestId:params.requestId});
@@ -90,9 +100,13 @@ if(failed.length){
 await wait('photoCategory.options.length>0');
 assert(await js('settingDevUser.value==="employee" && settingTenant.value==="local" && !settingToken.value'));
 if(mode==='portrait'){
+  const full=process.argv[6]==='full';
+  const ctx={send,js,wait,shot,events,tmp,file,url,playedHeaders};
+  if(full) await (await import('./full.mjs')).upload(ctx);
   const {portrait}=await import('./portrait.mjs');
   const batch=await portrait({shopId:process.argv[6],send,js,wait,shot,events,batchRequests});
   writeFileSync(join(tmp,'submitted.json'),JSON.stringify(batch));
+  if(full) await (await import('./full.mjs')).finish(ctx,batch);
   await send('Browser.close');
   ws.close();
   process.exit(0);

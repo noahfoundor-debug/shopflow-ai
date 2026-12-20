@@ -62,6 +62,22 @@ def seed(f):
                                         slot=slot, key=slot), 201).json()
         hashes[slot] = sha256(raw).hexdigest()
         assert meta["sha256"] == hashes[slot] and meta["slot"] == slot
+    register(f, hashes)
+
+
+def grant(f):
+    photos = f.preview_dir.parent/"photos"
+    hashes = {p.stem:sha256(p.read_bytes()).hexdigest() for p in photos.glob("*.png")}
+    with closing(sqlite3.connect(f.cfg.db_path.as_uri()+"?mode=ro",uri=True)) as db:
+        [(store,name)] = db.execute("SELECT id,name FROM shops WHERE tenant='local' AND owner='employee'")
+        rows = list(db.execute("SELECT slot,sha256 FROM photos WHERE shop_id=?", (store,)))
+        assert len(rows)==4 and dict(rows)==hashes
+    f.shop = dict(id=store,name=name,tenant="local")
+    register(f,hashes)
+    print("Temporary synthetic grant: one hour, employee + inspector",flush=True)
+
+
+def register(f,hashes):
     f.scope = dict(tenant=f.shop["tenant"], store=f.shop["id"])
     f.hashes, f.fixtures = hashes, {}
     # Profile builds originals only. Queue outputs must come from committed attempts.
@@ -157,10 +173,18 @@ def select_inputs(f, args):
 
 def execute(f, batch):
     f.query = dict(f.scope,batch=batch["batch"])
+    consume(f)
+    return inspect_queue(f,batch)
+
+
+def consume(f):
     for _ in templates:
         subprocess.run([sys.executable,"-B",str(root/"workers/batch_worker.py"),"--once",
                         "--synthetic","--data-dir",str(f.tmpdir),"--preview-dir",str(f.preview_dir)],
                        cwd=root, check=True, timeout=120)
+
+
+def inspect_queue(f,batch):
     lines = f.post("status", dict(f.scope,batch=batch["batch"])).json()["lines"]
     assert [l["attempt"] for l in lines] == [l["attempt"] for l in batch["lines"]]
     states = [(l["state"],l["reason"]) for l in lines]
@@ -307,13 +331,49 @@ def isolated_delivery():
         RenderQueue.tearDownClass()
 
 
-def workbench(f):
+def full_run(f,tmp):
+    import time
+    with subprocess.Popen(["node",str(Path(__file__).with_name("accept.mjs")),
+            f"http://127.0.0.1:{f.client.port}/web/index.html",str(tmp),str(f.evidence),
+            "portrait","full"]) as node:
+        try:
+            for signal, action, ack in [("uploaded",grant,"authorized"),("submitted.json",consume,"rendered")]:
+                deadline = time.monotonic()+150
+                while not (tmp/signal).exists():
+                    assert node.poll() is None and time.monotonic()<deadline, signal
+                    time.sleep(.2)
+                action(f)
+                (tmp/ack).touch()
+            assert node.wait(timeout=160)==0
+        finally:
+            if node.poll() is None:
+                node.terminate()
+    batch = json.loads((tmp/"submitted.json").read_bytes())
+    seen = set()
+    with closing(sqlite3.connect(f.cfg.db_path.as_uri()+"?mode=ro",uri=True)) as db:
+        for line in batch["lines"]:
+            attempt = line["attempt"]
+            job,digest = db.execute("""SELECT job,outputHash FROM attempts JOIN render_results USING(attempt)
+                JOIN render_inputs USING(lineId) WHERE attempt=?""",(attempt,)).fetchone()
+            job = json.loads(job)
+            name = job["template"].split("@")[0]
+            seen.add(name)
+            assert all(b["crop"]=="0.1,0.1,0.8,0.8" for b in job["slots"].values())
+            manifest = json.loads((tmp/(attempt+".json")).read_bytes())
+            assert manifest==dict(attempt=attempt,outputHash=digest,deliveryId=manifest["deliveryId"]) and manifest["deliveryId"]
+            movie(f.evidence/(name+".mp4"),(tmp/(attempt+".mp4")).read_bytes(),digest,templates[name][0])
+    assert seen==set(templates)
+
+
+def workbench(f,full=False):
     chrome = os.getenv("CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
     tmp = f.preview_dir.parent
     with subprocess.Popen([chrome,"--headless","--no-first-run","--disable-background-networking",
                            "--disable-sync","--remote-debugging-port=0","--user-data-dir="+str(tmp/"profile"),
                            "about:blank"]) as browser:
         try:
+            if full:
+                return full_run(f,tmp)
             process = subprocess.run(["node",str(Path(__file__).with_name("accept.mjs")),
                 f"http://127.0.0.1:{f.client.port}/web/index.html",str(tmp),str(f.evidence),
                 "portrait",f.shop["id"]], timeout=140)
@@ -335,6 +395,7 @@ def main():
     mode.add_argument("--inputs-only", action="store_true")
     mode.add_argument("--stale", action="store_true")
     mode.add_argument("--trial", action="store_true")
+    mode.add_argument("--full", action="store_true")
     mode.add_argument("--workbench", action="store_true")
     mode.add_argument("--queue-only", action="store_true")
     mode.add_argument("--isolated-delivery", action="store_true")
@@ -367,7 +428,17 @@ def main():
             if args.trial:
                 print(f"Trial http://127.0.0.1:{server.port}/web/index.html", flush=True)
                 print("Synthetic PNG directory:",Path(tmp)/"photos",flush=True)
-                input("Press Enter to stop and discard trial data. ")
+                if input("After four synthetic uploads type GRANT to authorize this disposable shop: ")=="GRANT":
+                    grant(f)
+                    input("Reload, confirm both, submit, then Enter to render both: ")
+                    consume(f)
+                    input("Press Enter to stop and discard trial data. ")
+                return
+            if args.full:
+                f.evidence = Path(os.environ["LOCALAPPDATA"])/"ShopFlowEvidence/INT09"/uuid4().hex
+                f.evidence.mkdir(parents=True)
+                print("Evidence",f.evidence,flush=True)
+                workbench(f,True)
                 return
             seed(f)
             f.evidence = Path(os.environ["LOCALAPPDATA"])/"ShopFlowEvidence/INT08"/uuid4().hex

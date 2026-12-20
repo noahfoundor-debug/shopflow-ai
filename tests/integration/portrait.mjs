@@ -3,7 +3,7 @@ import {setTimeout as sleep} from 'node:timers/promises';
 
 export async function portrait({shopId,send,js,wait,shot,events,batchRequests}){
   const session=JSON.stringify({shopId,tenant:'local',owner:'employee'});
-  await js(`localStorage.setItem('shopflow.fe02.shopSession',${JSON.stringify(session)})`);
+  if(shopId!=="full") await js(`localStorage.setItem('shopflow.fe02.shopSession',${JSON.stringify(session)})`);
   await send('Page.reload',{ignoreCache:true});
   await sleep(800);
   await wait('document.querySelectorAll("#templateGrid [data-template-key]").length===4');
@@ -34,12 +34,14 @@ export async function portrait({shopId,send,js,wait,shot,events,batchRequests}){
   }
   assert.equal(events.filter(([p,s])=>p==='/v1/confirm' && s===200).length,2);
   await wait('!submitBatch.disabled && candidates.innerText.includes("可提交 2 条")');
+  const start=events.length;
   await js('submitBatch.click();submitBatch.click()');
   await wait('!refreshBatch.disabled && (batchMessage.textContent || lines.children.length===2)');
   await js('for(const el of [confirmResult,candidates,counts,lines,batchId]) el.style.visibility="hidden"');
   await shot('submission','#center');
   const requests=batchRequests.filter(r=>r.request.url.endsWith('/v1/batch'));
   assert.equal(requests.length,1);
+  assert.equal(events.slice(start).filter(([p,s])=>p.includes('/confirmations/') && s===200).length,2);
   assert.equal(JSON.parse(requests[0].request.postData).items.length,2);
   const status=events.find(([p])=>p==='/v1/batch')[1];
   if(status!==200){
