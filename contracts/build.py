@@ -495,3 +495,106 @@ lp["/api/shops/{store}/attempts/{attempt}/result"] = dict(get=dict(
     "receive a short-lived same-origin authenticated previewUrl. Return null for unavailable hash, "
     "URL or ID. Redact revoked results and disable download. Issues are machine codes."))
 (root/"openapi.local.json").write_bytes((json.dumps(local, ensure_ascii=False, indent=2)+"\n").encode())
+
+
+
+
+def generate_intake(root, identity, schema, schemes, dev):
+    def industry(name):
+        row = identity["tags"][name]
+        return dict(groupId=row["groupId"], tagId=row["id"])
+
+    labels = dict(catalogVersion=identity["version"], industries=[industry("电影院")],
+                  scenes=["lobby"], sellingPoints=["quiet"], shots=["wide"],
+                  replaceableTypes=["interior"], evidence=["frame:1200"], confidence=0.94)
+    source = dict(intake="manual_import", sourceRef="fixture:clip", sourceHash="a"*64,
+                  sourceEvidence=["fixture:manifest"], grantId="grant1", usage="reference")
+    corrected = dict(labels, sellingPoints=["quiet", "spacious"])
+    edit = dict(expectedRevision=1, reason="verified signage", labels=corrected)
+    event = dict(revision=2, actor="editor1", at=1800000000, reason=edit["reason"],
+                 action="correct", before=labels, after=corrected)
+    record = dict(**source, videoId="v1", tenant="demo", revision=1, labels=labels,
+                  review="pending", history=[event])
+    query = dict(shopId="A", channel="local", objective="visit", assetIds=["asset1"])
+    hit = dict(videoId="v1", revision=3, templateVersion="tour@1", costMinor=100,
+               reasons=["objective", "exact"])
+    result = dict(status="matched", matches=[hit], missingSlots=["interior"])
+    examples = dict(manual=dict(**source, labels=labels),
+                    fetch=dict(source, intake="authorized_fetch", sourceRef="fixture:feed:1",
+                               usage="production", labels=dict(labels, industries=[
+                                   industry("电影院"), industry("博物馆")])),
+                    correct=edit, review=dict(expectedRevision=2, decision="approved",
+                                              reason="checked frames"),
+                    pending=dict(record, history=[]),
+                    corrected=dict(record, revision=2, labels=corrected), match=query,
+                    matched=dict(result, missingSlots=[]),
+                    empty=dict(status="no_match", matches=[], missingSlots=["interior"]))
+    models = {}
+    def model(name, example, **refs):
+        obj = models[name] = schema(example)
+        fields = obj["properties"]
+        for key, target in refs.items():
+            ref = {"$ref": "#/components/schemas/" + target}
+            if isinstance(example[key], list):
+                fields[key].update(items=ref, minItems=0)
+            else:
+                fields[key] = ref
+        for key, choices in enums.items():
+            if key in fields:
+                fields[key]["enum"] = choices.split()
+        if "sourceHash" in fields:
+            fields["sourceHash"]["pattern"] = "^[a-f0-9]{64}$"
+        if "reason" in fields:
+            fields["reason"]["pattern"] = r"\S"
+        return fields
+
+    enums = dict(intake="manual_import authorized_fetch", usage="reference production",
+                 review="pending approved rejected", decision="approved rejected",
+                 action="correct approved rejected", status="matched no_match")
+    fields = model("Labels", labels)
+    fields["confidence"] = dict(type="number", minimum=0, maximum=1)
+    for key in ("industries", "scenes", "sellingPoints", "shots", "replaceableTypes"):
+        fields[key].update(minItems=0, uniqueItems=True)
+    model("Intake", examples["manual"], labels="Labels")
+    model("Correction", edit, labels="Labels")
+    model("Review", examples["review"])
+    model("Event", event, before="Labels", after="Labels")
+    model("Video", record, labels="Labels", history="Event")
+    model("Query", query)["assetIds"].update(minItems=0, uniqueItems=True)
+    model("Hit", hit)["costMinor"] = dict(type=["integer", "null"], minimum=0)
+    model("Result", result, matches="Hit")["missingSlots"]["minItems"] = 0
+    paths = {}
+    def media(name):
+        return {"application/json": dict(schema={"$ref": "#/components/schemas/"+name})}
+
+    for path, method, op, request, response in [
+        ("", "post", "intakeVideo", "Intake", "Video"),
+        ("/{videoId}", "get", "getVideo", None, "Video"),
+        ("/{videoId}/corrections", "post", "correctVideo", "Correction", "Video"),
+        ("/{videoId}/reviews", "post", "reviewVideo", "Review", "Video"),
+        ("/match", "post", "matchVideos", "Query", "Result"),
+    ]:
+        responses = {"200": dict(description="Success or identical replay", content=media(response))}
+        if not path:
+            responses["201"] = dict(description="Created", content=media(response))
+        for code, error in [(400,"INVALID_REQUEST"), (401,"UNAUTHENTICATED"),
+                            (403,"FORBIDDEN"), (404,"NOT_FOUND"), (409,"CONFLICT"),
+                            (415,"UNSUPPORTED_MEDIA"), (422,"INVALID_LABELS")]:
+            body = schema(dict(error=error))
+            body["properties"]["error"]["enum"] = [error]
+            responses[str(code)] = dict(description=error, content={"application/json":dict(schema=body)})
+        operation = dict(operationId=op, responses=responses)
+        if request:
+            operation["requestBody"] = dict(required=True, content=media(request))
+        if "{videoId}" in path:
+            operation["parameters"] = [{"in":"path", "name":"videoId", "required":True,
+                                        "schema":schema("id")}]
+        paths["/api/videos"+path] = {method:operation}
+    spec = dict(openapi="3.1.0", info=dict(title="Local video intake", version="1.0.0"),
+                security=dev, components=dict(schemas=models, securitySchemes={
+                    key:schemes[key] for key in dev[0]}), paths=paths)
+    for filename, data in [("openapi.intake.json", spec), ("intake.examples.json", examples)]:
+        (root/filename).write_bytes((json.dumps(data, indent=2, ensure_ascii=False)+"\n").encode())
+
+
+generate_intake(root, identity, schema, schemes, dev)

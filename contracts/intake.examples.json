@@ -1,0 +1,282 @@
+{
+  "manual": {
+    "intake": "manual_import",
+    "sourceRef": "fixture:clip",
+    "sourceHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sourceEvidence": [
+      "fixture:manifest"
+    ],
+    "grantId": "grant1",
+    "usage": "reference",
+    "labels": {
+      "catalogVersion": 1,
+      "industries": [
+        {
+          "groupId": "g_083571a6b24f4148a759ee96784cc03e",
+          "tagId": "t_b8fb2aa5982e4eab8d01b5389af45ef7"
+        }
+      ],
+      "scenes": [
+        "lobby"
+      ],
+      "sellingPoints": [
+        "quiet"
+      ],
+      "shots": [
+        "wide"
+      ],
+      "replaceableTypes": [
+        "interior"
+      ],
+      "evidence": [
+        "frame:1200"
+      ],
+      "confidence": 0.94
+    }
+  },
+  "fetch": {
+    "intake": "authorized_fetch",
+    "sourceRef": "fixture:feed:1",
+    "sourceHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sourceEvidence": [
+      "fixture:manifest"
+    ],
+    "grantId": "grant1",
+    "usage": "production",
+    "labels": {
+      "catalogVersion": 1,
+      "industries": [
+        {
+          "groupId": "g_083571a6b24f4148a759ee96784cc03e",
+          "tagId": "t_b8fb2aa5982e4eab8d01b5389af45ef7"
+        },
+        {
+          "groupId": "g_72d7013d0eb443129c77847a9f33ae66",
+          "tagId": "t_335c404aae7f498b8b20b9209afb9e0d"
+        }
+      ],
+      "scenes": [
+        "lobby"
+      ],
+      "sellingPoints": [
+        "quiet"
+      ],
+      "shots": [
+        "wide"
+      ],
+      "replaceableTypes": [
+        "interior"
+      ],
+      "evidence": [
+        "frame:1200"
+      ],
+      "confidence": 0.94
+    }
+  },
+  "correct": {
+    "expectedRevision": 1,
+    "reason": "verified signage",
+    "labels": {
+      "catalogVersion": 1,
+      "industries": [
+        {
+          "groupId": "g_083571a6b24f4148a759ee96784cc03e",
+          "tagId": "t_b8fb2aa5982e4eab8d01b5389af45ef7"
+        }
+      ],
+      "scenes": [
+        "lobby"
+      ],
+      "sellingPoints": [
+        "quiet",
+        "spacious"
+      ],
+      "shots": [
+        "wide"
+      ],
+      "replaceableTypes": [
+        "interior"
+      ],
+      "evidence": [
+        "frame:1200"
+      ],
+      "confidence": 0.94
+    }
+  },
+  "review": {
+    "expectedRevision": 2,
+    "decision": "approved",
+    "reason": "checked frames"
+  },
+  "pending": {
+    "intake": "manual_import",
+    "sourceRef": "fixture:clip",
+    "sourceHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sourceEvidence": [
+      "fixture:manifest"
+    ],
+    "grantId": "grant1",
+    "usage": "reference",
+    "videoId": "v1",
+    "tenant": "demo",
+    "revision": 1,
+    "labels": {
+      "catalogVersion": 1,
+      "industries": [
+        {
+          "groupId": "g_083571a6b24f4148a759ee96784cc03e",
+          "tagId": "t_b8fb2aa5982e4eab8d01b5389af45ef7"
+        }
+      ],
+      "scenes": [
+        "lobby"
+      ],
+      "sellingPoints": [
+        "quiet"
+      ],
+      "shots": [
+        "wide"
+      ],
+      "replaceableTypes": [
+        "interior"
+      ],
+      "evidence": [
+        "frame:1200"
+      ],
+      "confidence": 0.94
+    },
+    "review": "pending",
+    "history": []
+  },
+  "corrected": {
+    "intake": "manual_import",
+    "sourceRef": "fixture:clip",
+    "sourceHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "sourceEvidence": [
+      "fixture:manifest"
+    ],
+    "grantId": "grant1",
+    "usage": "reference",
+    "videoId": "v1",
+    "tenant": "demo",
+    "revision": 2,
+    "labels": {
+      "catalogVersion": 1,
+      "industries": [
+        {
+          "groupId": "g_083571a6b24f4148a759ee96784cc03e",
+          "tagId": "t_b8fb2aa5982e4eab8d01b5389af45ef7"
+        }
+      ],
+      "scenes": [
+        "lobby"
+      ],
+      "sellingPoints": [
+        "quiet",
+        "spacious"
+      ],
+      "shots": [
+        "wide"
+      ],
+      "replaceableTypes": [
+        "interior"
+      ],
+      "evidence": [
+        "frame:1200"
+      ],
+      "confidence": 0.94
+    },
+    "review": "pending",
+    "history": [
+      {
+        "revision": 2,
+        "actor": "editor1",
+        "at": 1800000000,
+        "reason": "verified signage",
+        "action": "correct",
+        "before": {
+          "catalogVersion": 1,
+          "industries": [
+            {
+              "groupId": "g_083571a6b24f4148a759ee96784cc03e",
+              "tagId": "t_b8fb2aa5982e4eab8d01b5389af45ef7"
+            }
+          ],
+          "scenes": [
+            "lobby"
+          ],
+          "sellingPoints": [
+            "quiet"
+          ],
+          "shots": [
+            "wide"
+          ],
+          "replaceableTypes": [
+            "interior"
+          ],
+          "evidence": [
+            "frame:1200"
+          ],
+          "confidence": 0.94
+        },
+        "after": {
+          "catalogVersion": 1,
+          "industries": [
+            {
+              "groupId": "g_083571a6b24f4148a759ee96784cc03e",
+              "tagId": "t_b8fb2aa5982e4eab8d01b5389af45ef7"
+            }
+          ],
+          "scenes": [
+            "lobby"
+          ],
+          "sellingPoints": [
+            "quiet",
+            "spacious"
+          ],
+          "shots": [
+            "wide"
+          ],
+          "replaceableTypes": [
+            "interior"
+          ],
+          "evidence": [
+            "frame:1200"
+          ],
+          "confidence": 0.94
+        }
+      }
+    ]
+  },
+  "match": {
+    "shopId": "A",
+    "channel": "local",
+    "objective": "visit",
+    "assetIds": [
+      "asset1"
+    ]
+  },
+  "matched": {
+    "status": "matched",
+    "matches": [
+      {
+        "videoId": "v1",
+        "revision": 3,
+        "templateVersion": "tour@1",
+        "costMinor": 100,
+        "reasons": [
+          "objective",
+          "exact"
+        ]
+      }
+    ],
+    "missingSlots": []
+  },
+  "empty": {
+    "status": "no_match",
+    "matches": [],
+    "missingSlots": [
+      "interior"
+    ]
+  }
+}
