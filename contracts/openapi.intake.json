@@ -1562,6 +1562,16 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "description": "Authorize first. Replay successful identical JSON per tenant, actor, route and video. Changed body or stale new request returns 409."
           }
         ]
       }
@@ -1761,6 +1771,16 @@
               "type": "string",
               "minLength": 1
             }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "\\S"
+            },
+            "description": "Authorize first. Replay successful identical JSON per tenant, actor, route and video. Changed body or stale new request returns 409."
           }
         ]
       }

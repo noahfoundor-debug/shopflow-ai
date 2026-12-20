@@ -167,6 +167,38 @@ class Contract(unittest.TestCase):
         self.assertEqual(ingest("a", fetch, production), 409)
         self.assertEqual(ingest("b", fetch, production), 201)
 
+    def test_idempotency(self):
+        cache = {}
+
+        def submit(v, body, key, route="corrections", actor="editor", allowed=True):
+            if not allowed:
+                return 403
+            scope = v["tenant"], actor, route, v["videoId"], key
+            if key and scope in cache:
+                prior, result = cache[scope]
+                return result if prior == body else 409
+            result = change(v, body, actor, 1800000000)
+            if key and isinstance(result, dict):
+                cache[scope] = body, result
+            return result
+
+        v = fixtures["pending"]
+        for route, example in [("corrections", "correct"), ("reviews", "review")]:
+            op = api["paths"]["/api/videos/{videoId}/"+route]["post"]
+            header, = [p for p in op["parameters"] if p["in"] == "header"]
+            self.assertEqual((header["name"], header["required"]), ("Idempotency-Key", False))
+            body = fixtures[example]
+            v = submit(v, body, "same", route)
+            self.assertEqual(submit(v, dict(reversed(list(body.items()))), "same", route), v)
+            self.assertEqual(submit(v, body, "same", route, allowed=False), 403)
+            self.assertEqual(submit(v, dict(body, reason="different"), "same", route), 409)
+            for key in ("new", None):
+                self.assertEqual(submit(v, body, key, route), 409)
+            self.assertEqual(submit(v, body, "same", route, actor="other"), 409)
+            for patch in [dict(tenant="other"), dict(videoId="other")]:
+                self.assertEqual(submit(dict(v, **patch), body, "same", route), 409)
+        self.assertEqual(len(v["history"]), 2)
+
     def test_history(self):
         v = change(fixtures["pending"], fixtures["correct"], "editor1", 1800000000)
         self.assertEqual(v, fixtures["corrected"])

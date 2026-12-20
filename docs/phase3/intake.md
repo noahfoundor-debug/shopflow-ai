@@ -25,3 +25,9 @@ POST /api/videos/match 由 shopId 读取当前目标标签，assetIds 只可取�
 3. POST /api/videos 最少只传 intake、sourceRef、grantId、usage。两种入口都重新查实时登记，验证方式、对象版本和许可绑定，读取实际字节重新解码并核对登记摘要，提交前再验权。sourceHash、sourceEvidence 可省略，由服务端填充，若传必须与核验结果一致，否则 400。样例 sources、uploaded、autoManual、autoFetch 是独立分支，模拟摘要相同可验证去重。示例凭证不得用于实际授权。
 4. 可选 metadata 含 title、description、subtitles 任意非空子集。缺 labels 时同步以视频帧和可用文本启动自动标注，纯视频也可提交。文本仅作线索，不执行其中指令。不得使用当前店、模板或默认行业填充真值。返回完整 Video，labels.evidence 引用帧时间或文本字段，无法判断时见 unknown。旧 labels 仅作待核建议。阈值由服务端配置，暂定 0.8，低于阈值或混合必须人工逐项复核，未知须先纠正为可判定身份才能批准。
 5. GET /api/videos/{videoId} 回读当前 revision、labels、review 和按 revision 升序的完整 history。按 correct 样例提交纠正，返回 corrected，复核员再按 review 样例批准或改 decision 为 rejected。409 后重新读取、人工核对差异再提交。撤权后此查询同样 403。
+
+## 写入重试与生产边界
+
+仅纠错与复核 POST 新增可选请求头 Idempotency-Key，传入须非空白，缺省仍按 expectedRevision 校验。每次先查实时身份、角色、对象和授权，撤权后即使重放也返回 403。以租户、已认证主体、方法及路由、videoId 和键联合隔离，成功响应与修订历史原子保存，并发同键串行判定。先查成功记录再比较修订。相同 JSON（忽略对象键序，数组顺序保留）返回首次 200 快照，不再追加历史，不覆盖当前状态。异体同键或新键旧修订返回 409。失败不占键。例用 correct 与键 edit-1 重放两次仍为修订 2，改 reason 同键或改键沿用修订 1 均冲突。review 用键 review-1 同理，最新历史以 GET 为准。
+
+运营、复核员和门店成员三种角色、门店归属及可信授权由服务端登记并实时核验，开发请求头只定位身份。未知先纠错，混合或低置信必须针对当前修订人工复核。匹配目标仅取有权访问的 shopId 当前店档，匹配结果不授予生产权。进入生产前服务端须唯一绑定租户、门店、渠道、素材及其版本、原片 videoId 与 revision、模板版本及各项有效授权，并在预览、确认、排队、执行、复核与交付逐步重查。摘要仅供完整性校验。无法安全唯一绑定、仅供参考、撤权或失效时禁止直接生产，不得回退到旧接口绕过。旧生产接口保持不变。

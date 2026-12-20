@@ -616,6 +616,12 @@ def generate_intake(root, identity, schema, schemes, dev):
         if "{videoId}" in path:
             operation["parameters"] = [{"in":"path", "name":"videoId", "required":True,
                                         "schema":schema("id")}]
+        if request in ("Correction", "Review"):
+            operation["parameters"].append({
+                "in": "header", "name": "Idempotency-Key", "required": False,
+                "schema": dict(type="string", pattern=r"\S"),
+                "description": "Authorize first. Replay successful identical JSON per tenant, actor, route and video. Changed body or stale new request returns 409."
+            })
         if request == "Upload":
             operation["requestBody"]["content"] = {"multipart/form-data": media(request)["application/json"]}
             responses["201"] = responses.pop("200")
