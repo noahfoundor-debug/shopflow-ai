@@ -1,16 +1,24 @@
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_IMAGE_PIXELS = 40_000_000;
-export const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png"];
+export const ACCEPTED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp"];
 export const DEFAULT_SHOP_CATEGORY = "hotpot";
-export const DEFAULT_RIGHTS_DAYS = 365;
+export const DEFAULT_TENANT = "local";
+export const DEFAULT_DEV_USER = "employee";
 
 const CROP_PATTERN = /^(0|1|0\.[0-9]+),(0|1|0\.[0-9]+),(0|1|0\.[0-9]+),(0|1|0\.[0-9]+)$/;
+const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
 
 export const ERROR_CODE_LABELS = {
-  LOGIN: "未登录或登录态已过期（401）",
-  DENIED: "无权访问该门店、原片或素材（403）",
-  CONFLICT: "版本或幂等冲突，请刷新后重试（409）",
-  INVALID: "请求参数或素材校验未通过（422）",
+  LOGIN: "未登录或缺少开发身份凭证（401）",
+  DENIED: "无权访问该门店或素材（403）",
+  NOT_FOUND: "门店或资源不存在（404）",
+  CONFLICT: "幂等键冲突：同键请求体不一致（409）",
+  INVALID: "请求参数或素材字段校验未通过（422）",
+  PAYLOAD_TOO_LARGE: "文件超过服务端大小上限（413）",
+  TOO_LARGE: "文件超过服务端大小上限（413）",
+  UNSUPPORTED_MEDIA: "图片格式或结构解码校验未通过（415）",
+  NOT_IMPLEMENTED: "服务端尚未开放该接口（501）",
+  INTERNAL: "服务端内部错误（500）",
   LIMIT: "请求过于频繁，请稍后重试（429）",
   BUSY: "服务繁忙，请稍后重试（503）",
 };
@@ -41,6 +49,10 @@ export function isNonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+export function isSha256(value) {
+  return typeof value === "string" && SHA256_PATTERN.test(value);
+}
+
 export function toIndustry(category) {
   if (category === "hotpot" || !isNonEmptyString(category)) {
     return "火锅";
@@ -61,7 +73,7 @@ export function validateImageFileMeta(meta) {
   const warnings = [];
   const { type, size, width = 0, height = 0 } = meta || {};
   if (!ACCEPTED_IMAGE_TYPES.includes(type)) {
-    errors.push("仅支持 JPEG 或 PNG 图片");
+    errors.push("仅支持 JPEG、PNG 或 WebP 图片");
   }
   if (!Number.isInteger(size) || size <= 0) {
     errors.push("文件为空或大小无法读取");
@@ -131,6 +143,45 @@ export function normalizeServerValidation(payload, fallbackPassedReason) {
   return { status, reasons, warnings };
 }
 
+function normalizeHints(raw) {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => {
+      if (typeof item === "string" && item.trim()) {
+        return { kind: "info", slot: "", message: item.trim() };
+      }
+      if (isPlainObject(item) && typeof item.message === "string" && item.message.trim()) {
+        return {
+          kind: typeof item.kind === "string" ? item.kind : "info",
+          slot: typeof item.slot === "string" ? item.slot : "",
+          message: item.message.trim(),
+        };
+      }
+      return null;
+    })
+    .filter(Boolean);
+}
+
+function resolveVideoFields(payload) {
+  const hasVideo = payload?.has_video === true;
+  const videoStatus = typeof payload?.video_status === "string"
+    ? payload.video_status
+    : hasVideo ? "available" : "not_available";
+  const rawVideo = isNonEmptyString(payload?.video)
+    ? payload.video.trim()
+    : isPlainObject(payload?.video) && isNonEmptyString(payload.video.url)
+      ? payload.video.url.trim()
+      : "";
+  const photoLike = /\.(png|jpe?g|webp|gif|bmp)$/i.test(rawVideo) || /\/photos\/[^/]+\/content(?:\?|$)/.test(rawVideo);
+  return {
+    hasVideo: hasVideo && Boolean(rawVideo) && !photoLike,
+    rawHasVideoFlag: hasVideo,
+    videoStatus,
+    videoUrl: hasVideo && !photoLike ? rawVideo : "",
+    videoNote: typeof payload?.video_note === "string" ? payload.video_note : "",
+  };
+}
+
 export function parseShop(payload) {
   if (!isPlainObject(payload) || !isNonEmptyString(payload.id) || !isNonEmptyString(payload.name)) {
     throw new ApiError("门店接口响应缺少有效的 id 或 name 字段", { kind: "contract", code: "BAD_SHOP" });
@@ -139,17 +190,58 @@ export function parseShop(payload) {
     id: payload.id.trim(),
     name: payload.name.trim(),
     category: isNonEmptyString(payload.category) ? payload.category.trim() : DEFAULT_SHOP_CATEGORY,
+    tenant: isNonEmptyString(payload.tenant) ? payload.tenant.trim() : DEFAULT_TENANT,
+    owner: typeof payload.owner === "string" ? payload.owner : "",
+    createdAt: Number.isInteger(payload.created_at) ? payload.created_at : 0,
+    photoCount: Number.isInteger(payload.photo_count) && payload.photo_count >= 0 ? payload.photo_count : 0,
+    hasVideo: payload.has_video === true,
+    videoStatus: typeof payload.video_status === "string" ? payload.video_status : "not_available",
+    trace: typeof payload.trace === "string" ? payload.trace : "",
   };
 }
 
-export function parseUploadResponse(payload) {
-  if (!isPlainObject(payload) || !isNonEmptyString(payload.assetHash)) {
-    throw new ApiError("上传接口 200 响应缺少 assetHash 字段", { kind: "contract", code: "BAD_UPLOAD" });
+export function parsePhoto(payload) {
+  if (!isPlainObject(payload) || !isNonEmptyString(payload.sha256)) {
+    throw new ApiError("照片响应缺少 sha256 字段", { kind: "contract", code: "BAD_PHOTO" });
+  }
+  const sha256 = payload.sha256.trim().toLowerCase();
+  const slot = isNonEmptyString(payload.slot) ? payload.slot.trim() : "general";
+  const filename = isNonEmptyString(payload.filename) ? payload.filename.trim() : `${sha256.slice(0, 12)}.${payload.format || "png"}`;
+  return {
+    id: isNonEmptyString(payload.id) ? payload.id.trim() : `ph_${sha256.slice(0, 12)}_${slot}`,
+    shopId: typeof payload.shop_id === "string" ? payload.shop_id : "",
+    assetHash: sha256,
+    sha256,
+    slot,
+    category: slot,
+    name: filename,
+    filename,
+    size: Number.isInteger(payload.size) ? payload.size : 0,
+    width: Number.isInteger(payload.width) ? payload.width : 0,
+    height: Number.isInteger(payload.height) ? payload.height : 0,
+    format: typeof payload.format === "string" ? payload.format : "",
+    contentType: typeof payload.content_type === "string" ? payload.content_type : "",
+    url: typeof payload.url === "string" ? payload.url : "",
+    metadataUrl: typeof payload.metadata_url === "string" ? payload.metadata_url : "",
+    source: typeof payload.source === "string" ? payload.source : "local",
+    createdAt: Number.isInteger(payload.created_at) ? payload.created_at : 0,
+    hasVideo: payload.has_video === true,
+    videoStatus: typeof payload.video_status === "string" ? payload.video_status : "not_available",
+    previewDataUrl: "",
+    objectUrl: "",
+  };
+}
+
+export function parsePhotoListResponse(payload) {
+  if (!isPlainObject(payload) || !Array.isArray(payload.photos)) {
+    throw new ApiError("照片列表响应缺少 photos 数组", { kind: "contract", code: "BAD_PHOTO_LIST" });
   }
   return {
     trace: typeof payload.trace === "string" ? payload.trace : "",
-    assetHash: payload.assetHash.trim(),
-    validation: normalizeServerValidation(payload, "服务端已接收并登记素材摘要"),
+    shopId: typeof payload.shop_id === "string" ? payload.shop_id : "",
+    count: Number.isInteger(payload.count) ? payload.count : payload.photos.length,
+    photos: payload.photos.map(parsePhoto),
+    ...resolveVideoFields(payload),
   };
 }
 
@@ -164,20 +256,111 @@ function normalizeSlot(raw, index, warnings) {
   } else if (endMs <= startMs) {
     warnings.push(`槽位 ${raw.slot} 时间区间无效（${startMs}–${endMs}ms）`);
   }
-  if (typeof raw.required !== "boolean" || typeof raw.available !== "boolean") {
-    warnings.push(`槽位 ${raw.slot} 缺少 required/available 布尔标记，已按保守值处理`);
-  }
   return {
     slot: raw.slot.trim(),
     label: isNonEmptyString(raw.label) ? raw.label.trim() : isNonEmptyString(raw.name) ? raw.name.trim() : "",
     category: isNonEmptyString(raw.category) ? raw.category.trim() : isNonEmptyString(raw.type) ? raw.type.trim() : "",
     aspectRatio: isNonEmptyString(raw.aspectRatio) ? raw.aspectRatio.trim() : "",
+    description: typeof raw.description === "string" ? raw.description : "",
     startMs,
     endMs: Math.max(endMs, startMs + 1),
     required: raw.required !== false,
-    available: raw.available !== false,
+    available: raw.available === true,
     missingReason: typeof raw.missingReason === "string" ? raw.missingReason.trim() : "",
     candidates: Array.isArray(raw.candidates) ? raw.candidates.filter(isNonEmptyString) : [],
+    photoUrls: Array.isArray(raw.photo_urls) ? raw.photo_urls.filter(isNonEmptyString) : [],
+  };
+}
+
+function normalizeRecommendation(raw, index, warnings, topVideo) {
+  if (!isPlainObject(raw)) {
+    throw new ApiError(`第 ${index + 1} 个模板不是有效对象`, { kind: "contract", code: "BAD_MATCH" });
+  }
+  const templateId = isNonEmptyString(raw.template_id)
+    ? raw.template_id.trim()
+    : isNonEmptyString(raw.originalId) ? raw.originalId.trim() : "";
+  const templateVersion = isNonEmptyString(raw.template_version)
+    ? raw.template_version.trim()
+    : isNonEmptyString(raw.templateVersion)
+      ? raw.templateVersion.trim()
+      : `${templateId}@${Number.isInteger(raw.version) ? raw.version : 1}`;
+  if (!templateId || !templateVersion) {
+    throw new ApiError(`第 ${index + 1} 个模板缺少 template_id/originalId`, { kind: "contract", code: "BAD_MATCH" });
+  }
+  if (!Array.isArray(raw.slots)) {
+    throw new ApiError(`模板 ${templateId} 缺少 slots 数组`, { kind: "contract", code: "BAD_SLOTS" });
+  }
+  const ownVideo = resolveVideoFields(raw);
+  const hasVideo = raw.has_video === undefined ? topVideo.hasVideo : ownVideo.hasVideo;
+  const videoUrl = hasVideo ? ownVideo.videoUrl || topVideo.videoUrl : "";
+  const videoStatus = raw.has_video === undefined ? topVideo.videoStatus : ownVideo.videoStatus;
+  const reasons = Array.isArray(raw.reasons)
+    ? raw.reasons.filter(isNonEmptyString)
+    : isNonEmptyString(raw.reason) ? [raw.reason.trim()] : [];
+  const missingSlots = Array.isArray(raw.missing_slots)
+    ? raw.missing_slots.filter(isNonEmptyString)
+    : raw.slots.filter((s) => s && s.required && s.available === false).map((s) => s.slot);
+  const slots = raw.slots.map((slot, slotIndex) => normalizeSlot(slot, slotIndex, warnings));
+  return {
+    key: templateVersion,
+    originalId: isNonEmptyString(raw.originalId) ? raw.originalId.trim() : templateId,
+    originalVersion: Number.isInteger(raw.originalVersion) && raw.originalVersion >= 1 ? raw.originalVersion : 1,
+    sourceHash: typeof raw.sourceHash === "string" ? raw.sourceHash : "",
+    templateId,
+    templateVersion,
+    version: Number.isInteger(raw.version) ? raw.version : 1,
+    title: isNonEmptyString(raw.name) ? raw.name.trim() : isNonEmptyString(raw.template_name) ? raw.template_name.trim() : isNonEmptyString(raw.title) ? raw.title.trim() : templateId,
+    description: typeof raw.description === "string" ? raw.description : "",
+    reason: reasons.join("；") || "同行业模板匹配",
+    reasons,
+    rank: Number.isInteger(raw.rank) ? raw.rank : index + 1,
+    score: typeof raw.score === "number" ? raw.score : null,
+    coverage: typeof raw.coverage === "number" ? raw.coverage : null,
+    aspectRatio: typeof raw.aspect_ratio === "string" ? raw.aspect_ratio : "",
+    durationMs: Number.isInteger(raw.duration_ms) ? raw.duration_ms : Math.max(0, ...slots.map((s) => s.endMs)),
+    minPhotos: Number.isInteger(raw.min_photos) ? raw.min_photos : 1,
+    coveredSlots: Array.isArray(raw.covered_slots) ? raw.covered_slots.filter(isNonEmptyString) : slots.filter((s) => s.available).map((s) => s.slot),
+    missingSlots,
+    missingHints: normalizeHints(raw.missing_hints),
+    hasVideo: Boolean(hasVideo && videoUrl),
+    videoStatus,
+    videoUrl,
+    cover: isNonEmptyString(raw.cover) ? raw.cover.trim() : isNonEmptyString(raw.poster) ? raw.poster.trim() : "",
+    slots,
+  };
+}
+
+export function parseLocalRecommendResponse(payload) {
+  if (!isPlainObject(payload) || !Array.isArray(payload.recommendations)) {
+    throw new ApiError("本地推荐接口响应缺少 recommendations 数组", { kind: "contract", code: "BAD_RECOMMEND" });
+  }
+  const warnings = [];
+  const topVideo = resolveVideoFields(payload);
+  const previewRaw = isPlainObject(payload.original_preview) ? payload.original_preview : {};
+  const previewVideo = resolveVideoFields(previewRaw);
+  const recommendations = payload.recommendations.map((rec, index) => normalizeRecommendation(rec, index, warnings, topVideo));
+  return {
+    source: "local",
+    trace: typeof payload.trace === "string" ? payload.trace : "",
+    shopId: typeof payload.shop_id === "string" ? payload.shop_id : "",
+    category: typeof payload.category === "string" ? payload.category : DEFAULT_SHOP_CATEGORY,
+    categoryLabel: typeof payload.category_label === "string" ? payload.category_label : "火锅",
+    photoCount: Number.isInteger(payload.photo_count) ? payload.photo_count : 0,
+    photos: Array.isArray(payload.photos) ? payload.photos.map(parsePhoto) : [],
+    missingHints: normalizeHints(payload.missing_hints),
+    hasVideo: topVideo.hasVideo,
+    videoStatus: topVideo.videoStatus,
+    videoNote: topVideo.videoNote || previewVideo.videoNote,
+    originalPreview: {
+      hasVideo: previewVideo.hasVideo,
+      videoStatus: previewVideo.videoStatus,
+      videoUrl: previewVideo.videoUrl,
+      videoNote: previewVideo.videoNote,
+      original: typeof previewRaw.original === "string" ? previewRaw.original : "",
+      photos: Array.isArray(previewRaw.photos) ? previewRaw.photos.map(parsePhoto) : [],
+    },
+    matches: recommendations,
+    warnings,
   };
 }
 
@@ -186,38 +369,70 @@ export function parseRecommendResponse(payload) {
     throw new ApiError("推荐接口响应缺少 matches 数组", { kind: "contract", code: "BAD_RECOMMEND" });
   }
   const warnings = [];
+  const topVideo = resolveVideoFields(payload);
+  const previewRaw = isPlainObject(payload.original_preview) ? payload.original_preview : {};
+  const previewVideo = resolveVideoFields(previewRaw);
   const matches = payload.matches.map((raw, index) => {
-    if (!isPlainObject(raw) || !isNonEmptyString(raw.originalId) || !isNonEmptyString(raw.templateVersion)) {
-      throw new ApiError(`第 ${index + 1} 个模板缺少 originalId 或 templateVersion`, {
-        kind: "contract",
-        code: "BAD_MATCH",
-      });
+    const normalized = normalizeRecommendation(raw, index, warnings, topVideo);
+    if (!normalized.hasVideo) {
+      normalized.videoUrl = "";
     }
-    if (!Array.isArray(raw.slots)) {
-      throw new ApiError(`模板 ${raw.originalId} 缺少 slots 数组`, { kind: "contract", code: "BAD_SLOTS" });
-    }
-    if (!isNonEmptyString(raw.original)) {
-      warnings.push(`模板 ${raw.originalId} 未提供有效原片地址（original 为空）`);
-    }
-    if (!isNonEmptyString(raw.sourceHash)) {
-      warnings.push(`模板 ${raw.originalId} 缺少 sourceHash`);
-    }
-    return {
-      originalId: raw.originalId.trim(),
-      originalVersion: Number.isInteger(raw.originalVersion) && raw.originalVersion >= 1 ? raw.originalVersion : 1,
-      sourceHash: typeof raw.sourceHash === "string" ? raw.sourceHash : "",
-      templateVersion: raw.templateVersion.trim(),
-      title: isNonEmptyString(raw.title) ? raw.title.trim() : isNonEmptyString(raw.name) ? raw.name.trim() : "",
-      reason: typeof raw.reason === "string" && raw.reason.trim() ? raw.reason.trim() : "同行业模板匹配",
-      original: typeof raw.original === "string" ? raw.original.trim() : "",
-      cover: isNonEmptyString(raw.cover) ? raw.cover.trim() : isNonEmptyString(raw.poster) ? raw.poster.trim() : "",
-      slots: raw.slots.map((slot, slotIndex) => normalizeSlot(slot, slotIndex, warnings)),
-    };
+    return normalized;
   });
   return {
+    source: "v1",
     trace: typeof payload.trace === "string" ? payload.trace : "",
+    hasVideo: topVideo.hasVideo,
+    videoStatus: topVideo.videoStatus,
+    videoNote: topVideo.videoNote || previewVideo.videoNote,
+    missingHints: normalizeHints(payload.missing_hints),
+    originalPreview: {
+      hasVideo: previewVideo.hasVideo,
+      videoStatus: previewVideo.videoStatus,
+      videoUrl: previewVideo.videoUrl,
+      videoNote: previewVideo.videoNote,
+      original: typeof previewRaw.original === "string" ? previewRaw.original : "",
+      photos: Array.isArray(previewRaw.photos) ? previewRaw.photos.map(parsePhoto) : [],
+    },
     matches,
     warnings,
+  };
+}
+
+export function parseUploadResponse(payload) {
+  if (!isPlainObject(payload) || !isNonEmptyString(payload.assetHash)) {
+    throw new ApiError("上传接口 200 响应缺少 assetHash 字段", { kind: "contract", code: "BAD_UPLOAD" });
+  }
+  return {
+    trace: typeof payload.trace === "string" ? payload.trace : "",
+    assetHash: payload.assetHash.trim(),
+    validation: normalizeServerValidation(payload, "服务端已接收并登记素材摘要"),
+  };
+}
+
+export function parseLocalPreviewResponse(payload) {
+  if (!isPlainObject(payload)) {
+    throw new ApiError("本地预览响应不是有效对象", { kind: "contract", code: "BAD_PREVIEW" });
+  }
+  const video = resolveVideoFields(payload);
+  const previewRaw = isPlainObject(payload.original_preview) ? payload.original_preview : {};
+  return {
+    source: "local",
+    trace: typeof payload.trace === "string" ? payload.trace : "",
+    shopId: typeof payload.shop_id === "string" ? payload.shop_id : "",
+    hasVideo: video.hasVideo,
+    videoStatus: video.videoStatus,
+    videoUrl: video.videoUrl,
+    videoNote: video.videoNote,
+    confirmable: payload.confirmable === true && video.hasVideo,
+    note: typeof payload.note === "string" ? payload.note : "",
+    originalPreview: {
+      hasVideo: video.hasVideo,
+      photos: Array.isArray(previewRaw.photos) ? previewRaw.photos.map(parsePhoto) : [],
+    },
+    revision: 0,
+    sessionId: "",
+    missingSlots: [],
   };
 }
 
@@ -236,15 +451,21 @@ export function parsePreviewResponse(payload) {
       code: "BAD_PREVIEW",
     });
   }
+  const video = resolveVideoFields(payload);
   return {
+    source: "v1",
     trace: typeof payload.trace === "string" ? payload.trace : "",
     item: payload.item.trim(),
     revision: payload.revision,
     preview: typeof payload.preview === "string" ? payload.preview : "",
     sessionId: payload.sessionId.trim(),
+    hasVideo: video.hasVideo,
+    videoStatus: video.videoStatus,
+    videoUrl: video.videoUrl,
+    videoNote: video.videoNote,
     original: typeof payload.original === "string" ? payload.original : "",
     missingSlots: payload.missingSlots.filter(isNonEmptyString),
-    confirmable: payload.confirmable,
+    confirmable: payload.confirmable && video.hasVideo,
   };
 }
 
@@ -274,7 +495,7 @@ export function describeApiError(error) {
     if (error.kind === "network") {
       return {
         title: "服务连接失败",
-        message: "无法连接同源接口，请确认 127.0.0.1:8765 服务已启动后重试。",
+        message: "无法连接同源真实服务，请确认本地 API 已启动后重试。",
         retryable: true,
         trace: "",
         code: "NETWORK",
@@ -290,9 +511,12 @@ export function describeApiError(error) {
       };
     }
     const label = ERROR_CODE_LABELS[error.code] || `服务返回错误（HTTP ${error.status}）`;
+    const serverMessage = error.details && typeof error.details.message === "string" && error.details.message.trim()
+      ? `：${error.details.message.trim()}`
+      : "";
     return {
-      title: "服务错误",
-      message: error.code ? `${label} · 错误码 ${error.code}` : label,
+      title: error.status === 501 ? "服务未开放" : "服务错误",
+      message: `${label}${serverMessage}`,
       retryable: error.retryable || [408, 425, 429, 500, 502, 503, 504].includes(error.status),
       trace: error.trace,
       code: error.code || String(error.status),

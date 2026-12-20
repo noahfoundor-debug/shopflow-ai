@@ -1,0 +1,194 @@
+import { sha256Bytes } from "./sha256.js";
+
+function jsonResponse(status, payload, extraHeaders = {}) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "x-shopflow-mock": "1",
+      ...extraHeaders,
+    },
+  });
+}
+
+function errorResponse(status, code, message) {
+  return jsonResponse(status, {
+    trace: `tr_mock_${Math.random().toString(36).slice(2, 10)}`,
+    code,
+    message,
+    retryable: status === 429 || status === 503,
+  });
+}
+
+export function createMockFetch() {
+  const shops = new Map();
+  const photos = new Map();
+  const idem = new Map();
+
+  return async function mockFetch(input, init = {}) {
+    const url = new URL(typeof input === "string" ? input : input.url, "http://127.0.0.1:8765");
+    const path = url.pathname;
+    const method = (init.method || "GET").toUpperCase();
+    const headers = new Headers(init.headers || {});
+    const user = headers.get("x-dev-user") || "";
+    const tenant = headers.get("x-dev-tenant") || "local";
+    if (!user) return errorResponse(401, "LOGIN", "missing X-Dev-User (explicit ?mock=1)");
+    const key = headers.get("idempotency-key") || "";
+
+    const checkIdem = (scope, bodyText) => {
+      if (!key) return null;
+      const mapKey = `${tenant}:${scope}:${key}`;
+      const digest = sha256Bytes(new TextEncoder().encode(bodyText));
+      if (idem.has(mapKey)) {
+        const saved = idem.get(mapKey);
+        if (saved.digest !== digest) return errorResponse(409, "CONFLICT", "Idempotency-Key reused with different body");
+        return jsonResponse(saved.status, saved.payload, { "Idempotent-Replay": "true" });
+      }
+      return { save: (status, payload) => idem.set(mapKey, { digest, status, payload }) };
+    };
+
+    if (path === "/health") {
+      return jsonResponse(200, { status: "ok", service: "explicit-mock", has_video: false, video_status: "not_available" });
+    }
+    if (path === "/api/shops" && method === "POST") {
+      const text = String(init.body || "");
+      const replay = checkIdem("create_shop", text);
+      if (replay instanceof Response) return replay;
+      const body = JSON.parse(text || "{}");
+      if (!body.name?.trim() || body.category !== "hotpot") return errorResponse(422, "INVALID", "name and category=hotpot required");
+      const id = `sh_mock_${Math.random().toString(36).slice(2, 8)}`;
+      const shop = { id, name: body.name.trim(), category: "hotpot", tenant, owner: user, created_at: Date.now(), photo_count: 0, has_video: false, video_status: "not_available" };
+      shops.set(id, shop);
+      photos.set(id, []);
+      const payload = { ...shop, shop_token: "sht_mock_secret", token_header: "X-Shop-Token" };
+      replay?.save(201, payload);
+      return jsonResponse(201, payload);
+    }
+
+    const shopMatch = path.match(/^\/api\/shops\/([^/]+)(?:\/(photos|recommend|preview))?$/);
+    if (shopMatch) {
+      const shop = shops.get(shopMatch[1]);
+      if (!shop) return errorResponse(404, "NOT_FOUND", "shop not found");
+      if (shop.tenant !== tenant || shop.owner !== user) return errorResponse(403, "DENIED", "cross-shop access denied");
+      const sub = shopMatch[2] || "";
+      const list = photos.get(shop.id);
+
+      if (!sub && method === "GET") {
+        return jsonResponse(200, { ...shop, photo_count: list.length, trace: "tr_mock" });
+      }
+      if (sub === "photos" && method === "GET") {
+        return jsonResponse(200, { trace: "tr_mock", shop_id: shop.id, count: list.length, photos: list, has_video: false, video_status: "not_available" });
+      }
+      if (sub === "photos" && method === "POST") {
+        const form = init.body;
+        const file = form.get("file");
+        const slot = String(form.get("slot") || "general");
+        const bytes = await file.arrayBuffer();
+        const sha = sha256Bytes(bytes);
+        const rawKey = `${slot}:${sha}:${file.name}`;
+        const replay = checkIdem(`upload:${shop.id}`, rawKey);
+        if (replay instanceof Response) return replay;
+        const existing = list.find((p) => p.sha256 === sha && p.slot === slot);
+        if (existing) return jsonResponse(200, existing, { "X-Photo-Deduplicated": "true" });
+        const photo = {
+          id: `ph_mock_${Math.random().toString(36).slice(2, 8)}`,
+          shop_id: shop.id,
+          sha256: sha,
+          size: bytes.byteLength,
+          format: file.type.split("/")[1] || "png",
+          width: 1080,
+          height: 1440,
+          slot,
+          filename: file.name,
+          content_type: file.type,
+          url: `/api/shops/${shop.id}/photos/${sha}/content`,
+          metadata_url: `/api/shops/${shop.id}/photos/${sha}`,
+          source: "local",
+          grant_id: null,
+          expires_ms: null,
+          created_at: Date.now(),
+          has_video: false,
+          video_status: "not_available",
+        };
+        list.push(photo);
+        replay?.save(201, photo);
+        return jsonResponse(201, photo);
+      }
+      if (sub === "recommend" && method === "GET") {
+        return jsonResponse(200, buildMockRecommend(shop, list));
+      }
+      if (sub === "preview" && method === "GET") {
+        return jsonResponse(200, {
+          trace: "tr_mock",
+          shop_id: shop.id,
+          has_video: false,
+          video_status: "not_available",
+          video: null,
+          video_note: "显式模拟：无视频原片（has_video=false）",
+          confirmable: false,
+          original_preview: { has_video: false, video_status: "not_available", video: null, original: list[0]?.url || null, photos: list },
+        });
+      }
+    }
+    if (path.startsWith("/v1/") && method === "POST") {
+      return errorResponse(501, "NOT_IMPLEMENTED", "endpoint outside BE02 scope and not implemented");
+    }
+    return errorResponse(404, "NOT_FOUND", "mock route not found");
+  };
+}
+
+function buildMockRecommend(shop, list) {
+  const defs = [
+    { id: "hotpot-classic", name: "沸腾锅底招牌", slots: [["pot", "锅底", true], ["dish", "招牌菜品", true], ["storefront", "店面门头", true]] },
+    { id: "hotpot-promo", name: "超值套餐种草", slots: [["pot", "锅底", true], ["dish", "套餐菜品", true], ["menu", "菜单/价格", true], ["signature", "招牌标识", false]] },
+  ];
+  const recommendations = defs.map((def, index) => {
+    const slots = def.slots.map(([slot, label, required], i) => {
+      const matched = list.filter((p) => p.slot === slot);
+      return {
+        slot,
+        label,
+        startMs: i * 4000,
+        endMs: (i + 1) * 4000,
+        required,
+        available: matched.length > 0,
+        missingReason: matched.length ? "" : `缺少${label}素材（slot=${slot}）`,
+        candidates: matched.map((p) => p.sha256),
+        photo_urls: matched.map((p) => p.url),
+        description: "",
+      };
+    });
+    const missing = slots.filter((s) => s.required && !s.available);
+    return {
+      template_id: def.id,
+      template_version: `${def.id}@1`,
+      version: 1,
+      name: def.name,
+      rank: index + 1,
+      score: Math.round((100 * slots.filter((s) => s.available).length) / slots.length),
+      duration_ms: slots.at(-1).endMs,
+      aspect_ratio: "9:16",
+      min_photos: 3,
+      reasons: ["品类匹配：火锅（hotpot）"],
+      covered_slots: slots.filter((s) => s.available).map((s) => s.slot),
+      missing_slots: missing.map((s) => s.slot),
+      missing_hints: missing.map((s) => ({ kind: "slot", slot: s.slot, message: `缺少${s.label}槽位素材：请上传 slot=${s.slot}` })),
+      has_video: false,
+      video_status: "not_available",
+      slots,
+    };
+  });
+  return {
+    trace: "tr_mock",
+    shop_id: shop.id,
+    category: "hotpot",
+    has_video: false,
+    video_status: "not_available",
+    video_note: "显式模拟模式（?mock=1）：无视频处理能力",
+    photo_count: list.length,
+    photos: list,
+    missing_hints: list.length ? recommendations[0].missing_hints : [{ kind: "no_photos", message: "缺少原片：本店尚未上传任何照片" }],
+    original_preview: { has_video: false, video_status: "not_available", video: null, original: list[0]?.url || null, photos: list },
+    recommendations,
+  };
+}

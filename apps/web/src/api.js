@@ -2,19 +2,31 @@ import {
   ApiError,
   isPlainObject,
   parseConfirmResponse,
+  parseLocalPreviewResponse,
+  parseLocalRecommendResponse,
+  parsePhoto,
+  parsePhotoListResponse,
   parsePlaybackResponse,
   parsePreviewResponse,
   parseRecommendResponse,
   parseShop,
   parseUploadResponse,
 } from "./contract.js";
+import { createMockFetch } from "./mock.js";
 
 const STATUS_CODE_FALLBACK = {
+  400: "INVALID",
   401: "LOGIN",
   403: "DENIED",
+  404: "NOT_FOUND",
+  405: "METHOD_NOT_ALLOWED",
   409: "CONFLICT",
+  413: "PAYLOAD_TOO_LARGE",
+  415: "UNSUPPORTED_MEDIA",
   422: "INVALID",
   429: "LIMIT",
+  500: "INTERNAL",
+  501: "NOT_IMPLEMENTED",
   503: "BUSY",
 };
 
@@ -45,18 +57,28 @@ async function readPayload(response) {
   return text;
 }
 
-export function createApiClient(getSettings, fetchImpl = globalThis.fetch.bind(globalThis)) {
-  async function request(path, options = {}) {
+export function createApiClient(getSettings, fetchImpl) {
+  const mockFetch = createMockFetch();
+
+  function resolveFetch() {
+    if (typeof fetchImpl === "function") return fetchImpl;
+    if (getSettings().mock) return mockFetch;
+    return globalThis.fetch.bind(globalThis);
+  }
+
+  function buildHeaders(options = {}) {
     const settings = getSettings();
     const headers = new Headers(options.headers || {});
-    headers.set("Accept", "application/json");
-    if (settings.token) {
-      headers.set("Authorization", `Bearer ${settings.token}`);
-    }
-    if (options.idempotencyKey) {
-      headers.set("Idempotency-Key", options.idempotencyKey);
-    }
+    if (!options.skipAccept) headers.set("Accept", "application/json");
+    if (settings.devUser) headers.set("X-Dev-User", settings.devUser);
+    if (settings.tenant) headers.set("X-Dev-Tenant", settings.tenant);
+    if (settings.token) headers.set("X-Shop-Token", settings.token);
+    if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
+    return headers;
+  }
 
+  async function request(path, options = {}) {
+    const headers = buildHeaders(options);
     let body = options.body;
     if (isPlainObject(body) || Array.isArray(body)) {
       headers.set("Content-Type", "application/json; charset=utf-8");
@@ -65,7 +87,7 @@ export function createApiClient(getSettings, fetchImpl = globalThis.fetch.bind(g
 
     let response;
     try {
-      response = await fetchImpl(path, {
+      response = await resolveFetch()(path, {
         method: options.method || "GET",
         headers,
         body,
@@ -98,15 +120,15 @@ export function createApiClient(getSettings, fetchImpl = globalThis.fetch.bind(g
         retryable,
         trace,
         path,
-        details: payload,
+        details: isPlainObject(payload) ? payload : { message: detailText },
       });
     }
 
     if (!options.parse) {
-      return { data: payload, mock, status: response.status };
+      return { data: payload, mock, status: response.status, headers: response.headers };
     }
     try {
-      return { data: options.parse(payload), mock, status: response.status };
+      return { data: options.parse(payload), mock, status: response.status, headers: response.headers };
     } catch (error) {
       if (error instanceof ApiError) {
         error.status = response.status;
@@ -118,6 +140,9 @@ export function createApiClient(getSettings, fetchImpl = globalThis.fetch.bind(g
   }
 
   return {
+    getHealth({ signal } = {}) {
+      return request("/health", { signal });
+    },
     createShop({ name, category = "hotpot", signal }) {
       return request("/api/shops", {
         method: "POST",
@@ -129,6 +154,70 @@ export function createApiClient(getSettings, fetchImpl = globalThis.fetch.bind(g
     },
     getShop(id, { signal } = {}) {
       return request(`/api/shops/${encodeURIComponent(id)}`, { parse: parseShop, signal });
+    },
+    uploadShopPhoto({ shopId, slot, sha256, size, file, idempotencyKey, signal }) {
+      const form = new FormData();
+      form.set("file", file, file.name || "photo.png");
+      form.set("slot", slot);
+      if (sha256) form.set("sha256", sha256);
+      if (size) form.set("size", String(size));
+      return request(`/api/shops/${encodeURIComponent(shopId)}/photos`, {
+        method: "POST",
+        body: form,
+        idempotencyKey,
+        parse: parsePhoto,
+        signal,
+      });
+    },
+    listShopPhotos(shopId, { signal } = {}) {
+      return request(`/api/shops/${encodeURIComponent(shopId)}/photos`, {
+        parse: parsePhotoListResponse,
+        signal,
+      });
+    },
+    getShopRecommendations(shopId, { photos, idempotencyKey, signal } = {}) {
+      if (Array.isArray(photos)) {
+        return request(`/api/shops/${encodeURIComponent(shopId)}/recommend`, {
+          method: "POST",
+          body: { photos },
+          idempotencyKey,
+          parse: parseLocalRecommendResponse,
+          signal,
+        });
+      }
+      return request(`/api/shops/${encodeURIComponent(shopId)}/recommend`, {
+        parse: parseLocalRecommendResponse,
+        signal,
+      });
+    },
+    getShopPreview(shopId, { signal } = {}) {
+      return request(`/api/shops/${encodeURIComponent(shopId)}/preview`, {
+        parse: parseLocalPreviewResponse,
+        signal,
+      });
+    },
+    async fetchMediaBlob(url, { signal } = {}) {
+      let response;
+      try {
+        response = await resolveFetch()(url, {
+          method: "GET",
+          headers: buildHeaders({ skipAccept: true }),
+          signal,
+          credentials: "same-origin",
+        });
+      } catch (error) {
+        if (error?.name === "AbortError") throw error;
+        throw new ApiError(`读取素材 ${url} 网络失败`, { kind: "network", path: url });
+      }
+      if (!response.ok) {
+        throw new ApiError(`读取素材失败（HTTP ${response.status}）`, {
+          kind: "http",
+          status: response.status,
+          code: STATUS_CODE_FALLBACK[response.status] || `HTTP_${response.status}`,
+          path: url,
+        });
+      }
+      return response.blob();
     },
     uploadPhoto({ tenant, store, grant, expiresMs, sha256, size, file, idempotencyKey, signal }) {
       const form = new FormData();
@@ -182,22 +271,6 @@ export function createApiClient(getSettings, fetchImpl = globalThis.fetch.bind(g
         parse: parseConfirmResponse,
         signal,
       });
-    },
-    async probeVideo(url, { signal } = {}) {
-      try {
-        const settings = getSettings();
-        const headers = new Headers({ Range: "bytes=0-1023" });
-        if (settings.token) headers.set("Authorization", `Bearer ${settings.token}`);
-        const response = await fetchImpl(url, { method: "GET", headers, signal, credentials: "same-origin" });
-        return {
-          ok: response.ok,
-          status: response.status,
-          mock: response.headers.get("x-shopflow-mock") === "1",
-        };
-      } catch (error) {
-        if (error?.name === "AbortError") throw error;
-        return { ok: false, status: 0, mock: false };
-      }
     },
   };
 }

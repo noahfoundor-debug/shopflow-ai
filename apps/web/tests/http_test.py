@@ -1,68 +1,74 @@
-"""对 http://127.0.0.1:8765 运行真实 HTTP 集成测试（需先启动 serve.py --mock-api）。"""
+"""对 139ded6 真实后端运行 FE02 真实 HTTP 回归（独立临时目录 + 空闲端口，不占用 8765）。
+
+仅通过 `git archive 139ded6` 读取指定 Git 对象，不读取任何他人工作树。
+"""
 from __future__ import annotations
 
-import base64
 import hashlib
+import io
 import json
+import shutil
+import socket
 import struct
+import subprocess
 import sys
+import tarfile
+import tempfile
+import time
 import urllib.error
 import urllib.request
 import uuid
 import zlib
+from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
     sys.stderr.reconfigure(encoding="utf-8")
 
-BASE = "http://127.0.0.1:8765"
-SAMPLE_PNG = base64.b64decode(
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-    validate=True,
-)
+REPO_ROOT = Path(__file__).resolve().parents[3]
+REFERENCE_COMMIT = "139ded6"
+DEV_HEADERS = {"X-Dev-User": "employee", "X-Dev-Tenant": "local"}
 
 
-def make_png(size: int, rgb: tuple[int, int, int]) -> bytes:
+def make_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
     def chunk(kind: bytes, data: bytes) -> bytes:
         c = kind + data
         return struct.pack(">I", len(data)) + c + struct.pack(">I", zlib.crc32(c) & 0xFFFFFFFF)
 
-    raw = b"".join(b"\x00" + bytes(rgb) * size for _ in range(size))
+    raw = b"".join(b"\x00" + bytes(rgb) * width for _ in range(height))
     return (
         b"\x89PNG\r\n\x1a\n"
-        + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
         + chunk(b"IDAT", zlib.compress(raw, 6))
         + chunk(b"IEND", b"")
     )
 
 
-def call(method: str, path: str, body=None, headers=None, raw: bytes | None = None):
+def call(base: str, method: str, path: str, body=None, headers=None, raw: bytes | None = None):
     hdrs = {"Accept": "application/json", **(headers or {})}
     data = raw
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
         hdrs["Content-Type"] = "application/json; charset=utf-8"
-    req = urllib.request.Request(BASE + path, data=data, headers=hdrs, method=method)
+    req = urllib.request.Request(base + path, data=data, headers=hdrs, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with urllib.request.urlopen(req, timeout=15) as resp:
             payload = resp.read()
             ctype = resp.headers.get("Content-Type", "")
             parsed = json.loads(payload) if "application/json" in ctype else payload
-            return resp.status, parsed, dict(resp.headers)
+            return resp.status, parsed, resp.headers
     except urllib.error.HTTPError as exc:
         payload = exc.read()
         ctype = exc.headers.get("Content-Type", "")
         parsed = json.loads(payload) if "application/json" in ctype else payload
-        return exc.code, parsed, dict(exc.headers)
+        return exc.code, parsed, exc.headers
 
 
 def multipart(fields: dict[str, str], filename: str, content: bytes):
-    boundary = f"----fe02test{uuid.uuid4().hex}"
+    boundary = f"----fe02real{uuid.uuid4().hex}"
     parts = []
     for key, value in fields.items():
-        parts.append(
-            f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
-        )
+        parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode())
     parts.append(
         f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
         f"Content-Type: image/png\r\n\r\n".encode() + content + b"\r\n"
@@ -71,172 +77,191 @@ def multipart(fields: dict[str, str], filename: str, content: bytes):
     return b"".join(parts), {"Content-Type": f"multipart/form-data; boundary={boundary}"}
 
 
-def upload(store: str, filename: str, grant: str = "synthetic-grant", key: str | None = None, content: bytes = SAMPLE_PNG):
-    fields = {
-        "tenant": "local-dev",
-        "store": store,
-        "grant": grant,
-        "expiresMs": "2000000000000",
-        "sha256": hashlib.sha256(content).hexdigest(),
-        "size": str(len(content)),
-    }
-    raw, hdrs = multipart(fields, filename, content)
+def upload_photo(base: str, shop_id: str, slot: str, content: bytes, key: str | None = None, sha_override: str | None = None, headers=None):
+    fields = {"slot": slot, "size": str(len(content)), "sha256": sha_override or hashlib.sha256(content).hexdigest()}
+    raw, hdrs = multipart(fields, f"{slot}.png", content)
+    hdrs.update(DEV_HEADERS)
+    hdrs.update(headers or {})
     hdrs["Idempotency-Key"] = key or f"upload-{uuid.uuid4().hex}"
-    return call("POST", "/v1/upload", raw=raw, headers=hdrs)
+    return call(base, "POST", f"/api/shops/{shop_id}/photos", raw=raw, headers=hdrs)
+
+
+def pick_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    if port == 8765:
+        return pick_free_port()
+    return port
+
+
+def run_checks(base: str) -> None:
+    status, health, _ = call(base, "GET", "/health")
+    assert status == 200 and health["has_video"] is False
+    status, html, _ = call(base, "GET", "/web/index.html")
+    assert status == 200 and "ShopFlow 员工工作台" in html.decode("utf-8")
+    status, js, _ = call(base, "GET", "/web/src/app.js")
+    assert status == 200 and b"uploadShopPhoto" in js
+    status, _, _ = call(base, "GET", "/web/styles.css")
+    assert status == 200
+    print(f"PASS real backend health & /web/ static mount ({base})")
+
+    status, unauth, _ = call(base, "POST", "/api/shops", {"name": "未授权店", "category": "hotpot"})
+    assert status == 401 and unauth["code"] == "LOGIN"
+    status, shop, _ = call(base, "POST", "/api/shops", {"name": "滨江老火锅·真实联调", "category": "hotpot"}, DEV_HEADERS)
+    assert status == 201 and shop["tenant"] == "local" and shop["owner"] == "employee" and shop["has_video"] is False
+    shop_id = shop["id"]
+    status, read_back, _ = call(base, "GET", f"/api/shops/{shop_id}", headers=DEV_HEADERS)
+    assert status == 200 and read_back["photo_count"] == 0 and "shop_token" not in read_back
+    status, _, _ = call(base, "GET", f"/api/shops/{shop_id}", headers={"X-Dev-User": "intruder", "X-Dev-Tenant": "local"})
+    assert status == 403
+    print(f"PASS shop create 201 / read 200 / missing-auth 401 / cross-user 403 (shop_id={shop_id})")
+
+    status, empty_rec, _ = call(base, "GET", f"/api/shops/{shop_id}/recommend", headers=DEV_HEADERS)
+    assert status == 200 and empty_rec["photo_count"] == 0 and len(empty_rec["recommendations"]) == 4
+    assert empty_rec["has_video"] is False and any(h["kind"] == "no_photos" for h in empty_rec["missing_hints"])
+    status, preview, _ = call(base, "GET", f"/api/shops/{shop_id}/preview", headers=DEV_HEADERS)
+    assert status == 200 and preview["has_video"] is False and preview["confirmable"] is False and preview["video"] is None
+    status, not_impl, _ = call(
+        base,
+        "POST",
+        "/v1/preview",
+        {"tenant": "local", "store": shop_id},
+        {**DEV_HEADERS, "Idempotency-Key": "prev-501"},
+    )
+    assert status == 501 and not_impl["code"] == "NOT_IMPLEMENTED"
+    print("PASS empty recommend hints, /preview has_video=false & confirmable=false, /v1/preview 501")
+
+    pot_png = make_png(540, 960, (190, 60, 30))
+    dish_png = make_png(540, 960, (40, 130, 70))
+    store_png = make_png(960, 540, (120, 40, 20))
+    menu_png = make_png(540, 960, (200, 160, 40))
+
+    status, fake, _ = upload_photo(base, shop_id, "pot", b"\x89PNG\r\n\x1a\nnot-a-real-png")
+    assert status == 415 and fake["code"] == "UNSUPPORTED_MEDIA"
+    status, bad_sha, _ = upload_photo(base, shop_id, "pot", pot_png, sha_override="0" * 64)
+    assert status == 422 and bad_sha["code"] == "INVALID"
+
+    idem_key = f"upload-{uuid.uuid4().hex}"
+    status, pot, _ = upload_photo(base, shop_id, "pot", pot_png, key=idem_key)
+    assert status == 201 and pot["slot"] == "pot" and pot["has_video"] is False
+    status, replay, replay_hdrs = upload_photo(base, shop_id, "pot", pot_png, key=idem_key)
+    assert status == 201 and replay["id"] == pot["id"] and replay_hdrs.get("Idempotent-Replay") == "true"
+    status, conflict, _ = upload_photo(base, shop_id, "dish", pot_png, key=idem_key)
+    assert status == 409 and conflict["code"] == "CONFLICT"
+    status, dedup, dedup_hdrs = upload_photo(base, shop_id, "pot", pot_png)
+    assert status == 200 and dedup_hdrs.get("X-Photo-Deduplicated") == "true"
+    print("PASS upload validation 415/422, 201 create, idempotent replay & 409 conflict, dedup 200")
+
+    status, rec1, _ = call(base, "GET", f"/api/shops/{shop_id}/recommend", headers=DEV_HEADERS)
+    classic1 = next(r for r in rec1["recommendations"] if r["template_id"] == "hotpot-classic")
+    promo1 = next(r for r in rec1["recommendations"] if r["template_id"] == "hotpot-promo")
+    assert classic1["missing_slots"] == ["dish", "storefront"]
+    assert "menu" in promo1["missing_slots"]
+    assert any(h.get("slot") == "dish" for h in classic1["missing_hints"])
+
+    upload_photo(base, shop_id, "dish", dish_png)
+    status, rec2, _ = call(base, "GET", f"/api/shops/{shop_id}/recommend", headers=DEV_HEADERS)
+    classic2 = next(r for r in rec2["recommendations"] if r["template_id"] == "hotpot-classic")
+    assert classic2["missing_slots"] == ["storefront"]
+    upload_photo(base, shop_id, "storefront", store_png)
+    status, rec3, _ = call(base, "GET", f"/api/shops/{shop_id}/recommend", headers=DEV_HEADERS)
+    classic3 = next(r for r in rec3["recommendations"] if r["template_id"] == "hotpot-classic")
+    assert classic3["missing_slots"] == [] and rec3["recommendations"][0]["template_id"] == "hotpot-classic"
+    promo3 = next(r for r in rec3["recommendations"] if r["template_id"] == "hotpot-promo")
+    assert promo3["missing_slots"] == ["menu"]
+    upload_photo(base, shop_id, "menu", menu_png)
+    status, rec4, _ = call(base, "GET", f"/api/shops/{shop_id}/recommend", headers=DEV_HEADERS)
+    promo4 = next(r for r in rec4["recommendations"] if r["template_id"] == "hotpot-promo")
+    assert promo4["missing_slots"] == [] and "signature" not in [s["slot"] for s in promo4["slots"] if s["available"]]
+    assert promo4["has_video"] is False and promo4["video_status"] == "not_available"
+    print("PASS server-driven missing_slots shrink as pot/dish/storefront/menu upload; has_video stays false")
+
+    status, listing, _ = call(base, "GET", f"/api/shops/{shop_id}/photos", headers=DEV_HEADERS)
+    assert status == 200 and listing["count"] == 4 and {p["slot"] for p in listing["photos"]} == {"pot", "dish", "storefront", "menu"}
+    photo_url = listing["photos"][0]["url"]
+    status, _, _ = call(base, "GET", photo_url)
+    assert status == 401
+    status, content, _ = call(base, "GET", photo_url, headers=DEV_HEADERS)
+    assert status == 200 and hashlib.sha256(content).hexdigest() == listing["photos"][0]["sha256"]
+
+    status, v1_rec, _ = call(
+        base,
+        "POST",
+        "/v1/recommend",
+        {"tenant": "local", "store": shop_id, "photos": [p["sha256"] for p in listing["photos"]], "industry": "火锅"},
+        {**DEV_HEADERS, "Idempotency-Key": "v1-rec-1"},
+    )
+    assert status == 200 and v1_rec["has_video"] is False and v1_rec["matches"][0]["original"].endswith("/content")
+    status, wrong_tenant, _ = call(
+        base,
+        "POST",
+        "/v1/recommend",
+        {"tenant": "other", "store": shop_id, "photos": [pot["sha256"]], "industry": "火锅"},
+        {**DEV_HEADERS, "Idempotency-Key": "v1-rec-bad"},
+    )
+    assert status == 403 and wrong_tenant["code"] == "DENIED"
+    print("PASS service photo listing (refresh source), authenticated content download, /v1/recommend & tenant mismatch 403")
+    print("ALL REAL-BACKEND HTTP CHECKS PASSED")
 
 
 def main() -> int:
-    status, html, _ = call("GET", "/")
-    assert status == 200 and "ShopFlow 员工工作台" in html.decode("utf-8")
-    status, js, _ = call("GET", "/src/app.js")
-    assert status == 200 and b"createApiClient" in js
-    status, css, _ = call("GET", "/styles.css")
-    assert status == 200 and b".template-card" in css
-    print("PASS static index.html / app.js / styles.css")
+    with tempfile.TemporaryDirectory(prefix="shopflow-fe02-http-") as tmp:
+        tmp_path = Path(tmp)
+        ref_dir = tmp_path / "ref"
+        ref_dir.mkdir()
+        archive = subprocess.run(
+            ["git", "archive", REFERENCE_COMMIT, "services/api", "contracts/openapi.local.json", "docs/phase2/local.md"],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            check=True,
+        ).stdout
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            for member in tar.getmembers():
+                member_path = Path(member.name)
+                if member_path.is_absolute() or ".." in member_path.parts or not member.isfile() and not member.isdir():
+                    raise RuntimeError(f"unsafe archive member: {member.name}")
+            tar.extractall(ref_dir)
+        web_dest = ref_dir / "apps" / "web"
+        shutil.copytree(REPO_ROOT / "apps" / "web", web_dest)
 
-    status, shop, headers = call("POST", "/api/shops", {"name": "HTTP实测老火锅", "category": "hotpot"})
-    assert status == 200 and {k.lower(): v for k, v in headers.items()}.get("x-shopflow-mock") == "1", (status, shop, headers)
-    shop_id = shop["id"]
-    status, read_back, _ = call("GET", f"/api/shops/{shop_id}")
-    assert status == 200 and read_back == shop
-    status, _, _ = call("GET", "/api/shops/missing")
-    assert status == 404
-    status, _, _ = call("POST", "/api/shops", {"name": "烧烤店", "category": "bbq"})
-    assert status == 422
-    print(f"PASS shop create/read/404/422 (shop_id={shop_id})")
-
-    dish_png = make_png(4, (190, 60, 30))
-    sign_png = make_png(5, (120, 40, 20))
-    key = f"upload-{uuid.uuid4().hex}"
-    status, up_dish, _ = upload(shop_id, "dish.png", key=key, content=dish_png)
-    assert status == 200 and up_dish["assetHash"] == hashlib.sha256(dish_png).hexdigest()
-    status, replay, _ = upload(shop_id, "dish.png", key=key, content=dish_png)
-    assert status == 200 and replay == up_dish
-    status, conflict, _ = upload(shop_id, "dish.png", grant="changed-grant", key=key, content=dish_png)
-    assert status == 409 and conflict["code"] == "CONFLICT"
-    bad_raw, bad_hdrs = multipart(
-        {
-            "tenant": "local-dev",
-            "store": shop_id,
-            "grant": "g",
-            "expiresMs": "2000000000000",
-            "sha256": "0" * 64,
-            "size": str(len(SAMPLE_PNG)),
-        },
-        "dish.png",
-        SAMPLE_PNG,
-    )
-    bad_hdrs["Idempotency-Key"] = "bad-1"
-    status, bad_hash, _ = call("POST", "/v1/upload", raw=bad_raw, headers=bad_hdrs)
-    assert status == 422 and bad_hash["code"] == "INVALID"
-    status, warn, _ = upload(shop_id, "signboard.png", grant="warn-grant", content=sign_png)
-    assert status == 200 and warn["validation"]["status"] == "warning"
-    print("PASS upload multipart, sha256 check, warning feedback, idempotent replay & 409 conflict")
-
-    photos = [up_dish["assetHash"], warn["assetHash"]]
-    rec_req = {"tenant": "local-dev", "store": shop_id, "photos": photos, "industry": "火锅"}
-    status, rec, _ = call("POST", "/v1/recommend", rec_req, {"Idempotency-Key": "rec-1"})
-    assert status == 200 and len(rec["matches"]) == 2
-    m1, m2 = rec["matches"]
-    assert m1["slots"][0]["candidates"] == [up_dish["assetHash"]]
-    assert m1["slots"][1]["candidates"] == [warn["assetHash"]]
-    assert m1["slots"][2]["candidates"] == []
-    assert m2["original"] == ""
-    status, wrong_industry, _ = call(
-        "POST", "/v1/recommend", {**rec_req, "industry": "hotpot"}, {"Idempotency-Key": "rec-2"}
-    )
-    assert status == 422 and wrong_industry["code"] == "INVALID"
-    status, _, _ = call("POST", "/v1/recommend", rec_req, {"Idempotency-Key": "rec-3", "Authorization": "Bearer expired"})
-    assert status == 401
-    print("PASS recommend candidates by category, optional slot empty, empty original, 422 & 401")
-
-    src = {k: m1[k] for k in ("originalId", "originalVersion", "sourceHash", "templateVersion")}
-    bindings_dish_only = [{"slot": "dish", "assetHash": up_dish["assetHash"], "crop": "0,0,1,1"}]
-    preview_req = {
-        "tenant": "local-dev",
-        "store": shop_id,
-        "item": "item-http-1",
-        "expectedRevision": 0,
-        **src,
-        "bindings": bindings_dish_only,
-        "paramsHash": hashlib.sha256(b"dish-only").hexdigest(),
-    }
-    status, p1, _ = call("POST", "/v1/preview", preview_req, {"Idempotency-Key": "prev-1"})
-    assert status == 200 and p1["revision"] == 1 and p1["confirmable"] is False and p1["missingSlots"] == ["signboard"]
-
-    status, confirm_blocked, _ = call(
-        "POST",
-        "/v1/confirm",
-        {
-            "tenant": "local-dev",
-            "store": shop_id,
-            "item": p1["item"],
-            "revision": 1,
-            **src,
-            "bindings": bindings_dish_only,
-            "paramsHash": preview_req["paramsHash"],
-            "playbackEvent": "evt-fake",
-        },
-        {"Idempotency-Key": "cfm-blocked"},
-    )
-    assert status == 422 and confirm_blocked["code"] == "INVALID"
-    print("PASS preview r1 missing signboard (confirmable=false) and server blocks confirm with 422")
-
-    full_bindings = bindings_dish_only + [{"slot": "signboard", "assetHash": warn["assetHash"], "crop": "0,0,1,1"}]
-    status, stale, _ = call(
-        "POST",
-        "/v1/preview",
-        {**preview_req, "bindings": full_bindings},
-        {"Idempotency-Key": "prev-stale"},
-    )
-    assert status == 409 and stale["code"] == "CONFLICT"
-
-    preview_req2 = {
-        **preview_req,
-        "expectedRevision": 1,
-        "bindings": full_bindings,
-        "paramsHash": hashlib.sha256(b"full").hexdigest(),
-    }
-    status, p2, _ = call("POST", "/v1/preview", preview_req2, {"Idempotency-Key": "prev-2"})
-    assert status == 200 and p2["revision"] == 2 and p2["confirmable"] is True and p2["missingSlots"] == []
-
-    status, media, media_headers = call("GET", "/media/ad-hotpot-01")
-    assert status == 200 and media[:4] == b"\x00\x00\x00\x20" or (status == 200 and b"ftyp" in media[:16])
-    assert b"moov" in media and b"mdat" in media
-    print(f"PASS preview r2 confirmable=true, stale revision 409, synthetic MP4 served ({len(media)} bytes)")
-
-    pb_req = {
-        "tenant": "local-dev",
-        "store": shop_id,
-        "item": p2["item"],
-        "revision": 2,
-        **src,
-        "sessionId": p2["sessionId"],
-    }
-    status, pb, _ = call("POST", "/v1/playback", pb_req, {"Idempotency-Key": "pb-1"})
-    assert status == 200 and pb["playbackEvent"]
-    status, wrong_pb, _ = call(
-        "POST", "/v1/playback", {**pb_req, "sessionId": p1["sessionId"]}, {"Idempotency-Key": "pb-bad"}
-    )
-    assert status == 403 and wrong_pb["code"] == "DENIED"
-
-    cfm_req = {
-        "tenant": "local-dev",
-        "store": shop_id,
-        "item": p2["item"],
-        "revision": 2,
-        **src,
-        "bindings": full_bindings,
-        "paramsHash": preview_req2["paramsHash"],
-        "playbackEvent": pb["playbackEvent"],
-    }
-    status, cfm, _ = call("POST", "/v1/confirm", cfm_req, {"Idempotency-Key": "cfm-1"})
-    assert status == 200 and cfm["confirmation"]
-    status, reused, _ = call("POST", "/v1/confirm", cfm_req, {"Idempotency-Key": "cfm-2"})
-    assert status == 403 and reused["code"] == "DENIED"
-    print(f"PASS playback token, stale session 403, confirm 200 ({cfm['confirmation']}), single-use token 403")
-
-    print("ALL HTTP INTEGRATION CHECKS PASSED")
+        port = pick_free_port()
+        proc = subprocess.Popen(
+            [
+                sys.executable,
+                "-B",
+                str(ref_dir / "services" / "api" / "server.py"),
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(port),
+                "--data-dir",
+                str(tmp_path / "data"),
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        try:
+            deadline = time.time() + 15
+            ready = False
+            while time.time() < deadline:
+                line = proc.stdout.readline()
+                if line.startswith("LISTENING "):
+                    ready = True
+                    break
+                if proc.poll() is not None:
+                    break
+            if not ready:
+                raise RuntimeError("139ded6 backend failed to start")
+            run_checks(f"http://127.0.0.1:{port}")
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
     return 0
 
 

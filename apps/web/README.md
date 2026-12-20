@@ -1,75 +1,95 @@
-# ShopFlow 员工工作台（FE02：首屏建档 → 选择模板确认）
+# ShopFlow 员工工作台（FE02：首屏建档 → 分类上传 → 模板推荐与原片确认）
 
-零构建原生前端（HTML + CSS + 原生 ES Module JS），无第三方运行时依赖。所有接口请求均使用相对路径同源发起，本地开发与预览地址为 `http://127.0.0.1:8765/`。
+零构建原生前端（HTML + CSS + 原生 ES Module JS），无第三方运行时依赖。**默认直连同源真实服务**（对齐集成提交 `139ded6` 的 `services/api` 与 `contracts/openapi.local.json`），仅当 URL 显式携带 `?mock=1` 时才进入明确标识的模拟模式。
 
 ## 目录结构
 
 - `index.html`、`styles.css`：中文工作台页面与响应式样式。
-- `src/app.js`：页面状态机、建档回读、上传预检/重试、推荐、原片播放核验、槽位换选/增选、确认拦截。
-- `src/api.js`：同源 API 客户端，统一 `Idempotency-Key`、`Authorization: Bearer`、错误码与契约解析。
-- `src/contract.js`：契约响应解析、容错归一化、图片预检（JPEG/PNG、20MiB、4000 万像素）、裁剪边界校验。
-- `src/slots.js`：槽位中文标签、照片分类匹配、必选/可选缺项原因、确认门禁判定。
-- `src/sha256.js`：纯 JS SHA-256 与规范化 JSON `paramsHash`（同步计算，便于离线测试）。
-- `src/placeholder.js`：明确加水印的「测试占位」封面与本地合成占位画面，绝不冒充真实原片或生成结果。
-- `src/store.js`：`shop_id`、素材元数据、模板快照草稿（`localStorage`）与会话令牌（`sessionStorage`）。
-- `tests/serve.py`：Python 标准库静态服务器；加 `--mock-api` 时提供内存合成 `/api/shops` 与 `/v1/*` 契约接口（响应头 `X-ShopFlow-Mock: 1`，页面顶栏显示「本地合成接口（测试数据）」）。
-- `tests/unit.test.mjs`：Node 内置 `node:test` 单元测试（直接读取 `contracts/openapi.json` 官方示例校验）。
-- `tests/http_test.py`：真实 HTTP 集成测试。
-- `tests/fixtures/`、`tests/screenshots/`：本地合成 PNG 素材与浏览器实测截图。
+- `src/app.js`：页面状态机、建档回读、分类上传预检/幂等重试、服务端缺项刷新、原片/照片预览、槽位换选/增选、确认门禁。
+- `src/api.js`：同源 API 客户端，统一 `X-Dev-User`、`X-Dev-Tenant`、`Idempotency-Key`、可选 `X-Shop-Token` 与错误归一化。
+- `src/mock.js`：仅在 `?mock=1` 时启用的浏览器内显式模拟适配器（顶栏显示「显式模拟模式（?mock=1）」）。
+- `src/contract.js`：BE02 本地接口与 `/v1/*` 契约解析、令牌剥离、图片预检（JPEG/PNG/WebP、20MiB、4000 万像素）、裁剪边界校验。
+- `src/slots.js`：BE02 槽位目录（`pot/dish/storefront/interior/menu/person/signature/general`）、服务端缺项优先判定、确认门禁。
+- `src/sha256.js`：纯 JS SHA-256 与规范化 JSON `paramsHash`。
+- `src/placeholder.js`：带水印的「测试占位」封面与本地合成占位画面，不冒充真实原片或生成结果。
+- `src/store.js`：门店会话 `{shopId, tenant, owner}`、开发者设置（`localStorage`）、可选门店令牌（`sessionStorage`）与模板绑定草稿。
+- `tests/serve.py`：纯静态预览服务器（同时挂载 `/` 与 `/web/`，不模拟任何接口）。
+- `tests/unit.test.mjs`：Node 内置 `node:test` 单元测试。
+- `tests/http_test.py`：通过 `git archive 139ded6` 提取真实后端到独立临时目录、挂载当前 `apps/web/`、用非 8765 空闲端口执行真实 HTTP 回归。
+- `tests/fixtures/`、`tests/screenshots/`：本地合成 720×1280 PNG 素材与真实后端浏览器实测截图（无令牌/敏感信息）。
 
 ## 启动与访问
 
-在仓库根目录执行：
+### 1. 连接 BE02 真实后端（推荐）
+
+在包含 `139ded6` 后端代码的仓库根目录执行：
 
 ```bash
-# 方式 A：仅静态资源（/api/shops 与 /v1/* 由同源后端或反向代理提供）
-python -B apps/web/tests/serve.py
-
-# 方式 B：静态资源 + 本地合成契约接口（用于无后端时的离线自测，数据仅驻留内存）
-python -B apps/web/tests/serve.py --mock-api
+python -B services/api/server.py --host 127.0.0.1 --port 8765 --data-dir <临时数据目录>
 ```
 
-浏览器访问 `http://127.0.0.1:8765/`。也可在 `apps/web/` 下执行 `npm run serve`。
+浏览器访问 `http://127.0.0.1:8765/web/index.html`（BE02 将 `apps/web/` 只读挂载在 `/web/` 前缀下，`/` 为服务信息 JSON）。
 
-页面右上角「接口与授权设置」可配置：
-- `tenant`：默认 `local-dev`；`/v1/*` 的 `store` 默认取建档返回的 `shop.id`。
-- `Bearer Token`：仅保存在 `sessionStorage`，用于 `/v1/*` 鉴权。
-- `grant` 与授权有效期：上传时作为商用授权凭证与 `expiresMs` 提交；上传前须勾选商用授权/人物出镜同意。
+### 2. 纯静态预览
+
+```bash
+python -B apps/web/tests/serve.py --port 8765
+```
+
+访问 `http://127.0.0.1:8765/`（同时支持 `/web/index.html`）。纯静态模式不提供接口；如需离线查看界面，可显式访问 `http://127.0.0.1:8765/?mock=1`。
+
+### 开发身份与凭据安全
+
+- 默认请求头：`X-Dev-User: employee`、`X-Dev-Tenant: local`；`/v1/*` 请求体 `tenant` 与 `X-Dev-Tenant` 保持一致，`store` 取 `shop.id`。
+- 右上角「接口与授权设置」可修改 `X-Dev-User` / `X-Dev-Tenant`，或填入可选 `X-Shop-Token`（仅保存在 `sessionStorage`）。
+- `POST /api/shops` 返回的 `shop_token` 在 `parseShop` 中直接剥离，不写入 `localStorage`、DOM、日志、URL 或截图。
+- 每次页面加载后上传前均需重新勾选「商用授权及人物出镜同意」，不跨刷新保留授权同意状态。
 
 ## 测试命令
 
 ```bash
-# 单元测试（契约解析、SHA-256、裁剪边界、缺项判定、确认拦截、API 请求形状）
+# 单元测试（令牌剥离、BE02 解析、服务端缺项收敛、has_video=false 拦截、API 请求形状、显式 mock 开关）
 node --test apps/web/tests/unit.test.mjs
 # 或在 apps/web 下：npm test
 
-# 真实 HTTP 集成测试（需先以 --mock-api 启动 127.0.0.1:8765）
+# 真实后端 HTTP 回归（自动提取 139ded6 到临时目录 + 非 8765 空闲端口 + 临时 SQLite，测后自动清理）
 python -B apps/web/tests/http_test.py
 ```
 
-## 接口三方对照与前端容错
+## 已适配的接口差异与仍存差异
 
-| 环节 | `contracts/openapi.json` (0.2.0) | 任务补充约定 / 实际后端 | 前端实现与容错 |
+| 环节 | `contracts/openapi.json` (0.2.0) | `139ded6` 实际后端行为 | 前端适配与仍存差异 |
 | --- | --- | --- | --- |
-| 门店建档/回读 | 未定义 `/api/shops` | 补充约定 `POST /api/shops` `{name, category:"hotpot"}`、`GET /api/shops/{id}` → `{id, name, category}`；基线 `3a50c3a` 的 `services/api` 仅有 README，无运行后端 | 严格按补充约定调用；接受任意 2xx 并校验 `id`/`name`；`shop_id` 持久化，刷新后回读；404 提示重新建档，网络/5xx 提供重试入口，不伪造门店 |
-| 上传 `/v1/upload` | multipart 必填 `tenant, store, grant, expiresMs, sha256, size, file`（`additionalProperties:false`），无 `category` 字段；200 仅返回 `{trace, assetHash}` | 无实测后端 | multipart 严格只发契约 7 个字段；照片分类保存在本地素材元数据中用于槽位匹配；200 显示「通过」，客户端预检失败或 422 显示「不通过+原因」，低清/横图显示「警告」；若后端后续返回 `validation`/`warnings` 则优先展示；401/403/409/429/503/网络错误显示「服务错误」并保留原幂等键重试 |
-| 推荐 `/v1/recommend` | JSON `{tenant, store, photos, industry}`，`industry` 示例为 `"火锅"`；`matches` 无封面/展示名字段；`slots` 无中文标签字段 | 无实测后端 | `hotpot` 映射为 `"火锅"`；封面缺失时展示带「测试占位 · 模板封面」水印的 SVG；按已知槽位键推断中文名与所需分类，若后端提供 `label`/`category`/`type`/`cover` 则优先使用；空 `matches` 显示「暂无匹配模板」 |
-| 预览 `/v1/preview` | `{tenant, store, item, expectedRevision, originalId, originalVersion, sourceHash, templateVersion, bindings, paramsHash}`；`crop` 正则 `^(0\|1\|0\.[0-9]+)(,(0\|1\|0\.[0-9]+)){3}$` | 无实测后端 | `paramsHash` 为规范化参数的 SHA-256；`crop` 同时校验正则与归一化边界（`w,h>0` 且 `x+w<=1, y+h<=1`）；槽位变更才递增 `expectedRevision` 新建快照，未变更切换模板复用本地缓存快照 |
-| 原片播放 `/media/{id}` | `original` 仅为字符串（示例 `/media/ad1`），契约未定义 GET 媒体接口与 Range 行为 | 无实测后端 | 同源 `<video>` 播放 `original`；`original` 为空或返回 404/410 显示「暂无视频（模板未提供原片）」；401/403/5xx/网络错误显示「服务错误（含重试入口）」；用户可手动切换「测试占位（本地合成占位素材）」，占位画面不申领真实播放凭证 |
-| 播放凭证与确认 `/v1/playback`、`/v1/confirm` | 完整播放后签发单次 `playbackEvent`；`confirm` 需匹配当前快照且 `confirmable=true` | 无实测后端 | 监听 `<video>` `ended` 后申领 `playbackEvent`；任一必选槽位缺失、裁剪越界、快照待刷新、服务端 `confirmable=false` 或缺少有效播放凭证时，「确认模板」禁用并列出全部原因；确认成功仅展示「模板已确认（尚未生成视频，不会扣费）」，不调用 `/v1/batch` 或伪造生成成功 |
+| 静态页面 | 未定义 | 挂载在 `/web/<path>`，`/` 返回服务信息 JSON | 资源全部使用相对路径，接口使用同源绝对路径 `/api/*`、`/v1/*`；`tests/serve.py` 同时兼容 `/` 与 `/web/` |
+| 鉴权 | `Authorization: Bearer` session | `X-Dev-User` + `X-Dev-Tenant`（缺省 `local`）或 `X-Shop-Token`；缺凭证 401、越权/跨租户 403 | 默认发送 `X-Dev-User`/`X-Dev-Tenant`；刷新时用建档保存的 `tenant/owner` 恢复；`shop_token` 不落盘、不展示 |
+| 建档/回读 | 未定义 `/api/shops` | `POST /api/shops` 返回 **201**（含 `tenant/owner/photo_count/has_video/shop_token`）；`GET /api/shops/{id}` 200（不含 token） | 接受 200/201；仅持久化 `{shopId, tenant, owner}`；404 提示重新建档，403 提示核对开发身份 |
+| 分类上传 | `/v1/upload` 无 `slot/category` 字段，固定 `general` | `POST /api/shops/{id}/photos` 接收 `file + slot + size + sha256`；首次 **201**，同 sha 同 slot 去重 **200**，同键异体 **409**，超限 **413**，格式/解码失败 **415**，字段不符 **422**；另接受 WebP | 改用 `/api/shops/{id}/photos`，明确提供 `pot/dish/storefront/interior/menu/person/signature/general`；保留授权勾选门槛、客户端预检与同键重试/409 提示 |
+| 刷新恢复 | 无照片列表接口 | `GET /api/shops/{id}/photos` 返回全量槽位照片；`GET .../photos/{sha256}/content` **需要鉴权头** | 刷新后从服务端重新拉取门店、照片列表、推荐与预览，不依赖 `localStorage` 存照片；缩略图与原片照片条通过带鉴权头的 `fetch` 转 `blob:` URL 展示 |
+| 推荐与缺项 | `/v1/recommend` 仅契约 7 字段/槽位，`additionalProperties:false` | `/api/shops/{id}/recommend` 返回 `recommendations`（`template_id/name/rank/score/reasons/missing_slots/missing_hints`、槽位 `label/available/missingReason/candidates`）；`/v1/recommend` 额外返回 `has_video/missing_hints/original_preview` 等附加字段（偏离 `additionalProperties:false`） | 默认使用 `/api/shops/{id}/recommend`，以服务端 `available/missingReason/missing_slots/missing_hints` 为准，前端槽位推断仅作预检/兜底；封面契约仍未提供，继续使用带水印「测试占位」封面 |
+| 原片与播放 | `original` 示例为 `/media/ad1` | `original` 实为**照片内容地址**，顶层与模板均 `has_video=false`、`video_status="not_available"`、`video=null` | 绝不把照片地址放入 `<video>`；`has_video=false` 时显示「暂无视频（has_video=false）」与服务端 `video_note`，并展示原片引用的真实照片条 |
+| 预览与确认 | `POST /v1/preview`、`/v1/playback`、`/v1/confirm` | `GET /api/shops/{id}/preview` 返回 `has_video=false, confirmable=false`；`/v1/preview`、`/v1/playback`、`/v1/confirm` 均返回 **501 NOT_IMPLEMENTED** | `has_video=false` 时调用本地 `/preview` 并**禁止确认**，不调用已知 501 的接口；`has_video=true` 时保留 `/v1/preview` 快照递增 → 完整播放 `/v1/playback` → `/v1/confirm` 及换选/增选后重新确认逻辑；若 `/v1/*` 返回 501 则明确提示「服务未开放」，绝不伪造成功 |
 
-## 已验证与未联调项
+## 实测结果（2026-12-19）
 
-已验证（2026-12-19，本机 Chrome/Orca 内置浏览器 + Python 3.11 + Node 24）：
-- 单元测试 8/8 通过；真实 HTTP 集成测试全链路通过（静态资源、建档/回读/404/422、multipart 上传、SHA-256 校验、警告反馈、幂等回放与 409、分类候选推荐、缺必选 422、快照递增与过期 409、合成 1s H.264 MP4 原片、播放凭证、旧会话 403、确认 200、单次凭证核销 403）。
-- Orca 浏览器实测：建档 → 刷新恢复 → 分类上传与预检警告 → 缺「门店招牌照」推荐卡片 → 缺项确认禁用 → 完整播放取得凭证 → 槽位增选/换选触发新版本并重置凭证 → 重新播放后确认成功 → 「暂无视频」与「测试占位」状态区分 → 401 错误横幅、重试入口与恢复后自动清除；控制台 0 报错。截图见 `tests/screenshots/`。
+- **单元测试**：`node --test apps/web/tests/unit.test.mjs` 7/7 通过（含 `shop_token` 剥离断言、BE02 照片/推荐/预览解析、照片地址不误判为视频、服务端缺项收敛、`has_video=false` 拦截确认、上传 FormData 字段与鉴权头、显式 mock 开关）。
+- **真实后端 HTTP 回归**：`python -B apps/web/tests/http_test.py` 全部通过（在独立临时目录运行 `139ded6`，端口 `56349`）：`/health` 与 `/web/` 静态资源、建档 201/回读 200/无凭证 401/跨用户 403、空照片推荐缺项、`/preview` `has_video=false & confirmable=false`、`/v1/preview` 501、伪装 PNG 415、错误 SHA-256 422、上传 201/幂等回放/409/去重 200、`pot → dish → storefront → menu` 逐个上传后服务端 `missing_slots` 依次消失、照片列表与鉴权下载、`/v1/recommend` 与跨租户 403。
+- **Orca 内置浏览器对真实后端实测**（独立临时目录 + 端口 `49327`，页面 `http://127.0.0.1:49327/web/index.html`）：
+  - 顶栏标识「真实同源服务」；建档「滨江老火锅·真实联调」（`sh_45409d349d87`）成功；
+  - 依次上传 `pot.png`、`dish.png`、`storefront.png` 后 `hotpot-classic` 匹配分升至 100、必选缺项清零；通过 `hotpot-promo` 的 `menu` 槽位「增选照片」上传 `menu.png` 后 `menu` 缺项消失、排名升至第 2；
+  - 选中 `hotpot-classic`：`<video>` 无 `src`，显示「暂无视频（has_video=false）」，4 张原片真实照片经鉴权 blob 全部加载，确认按钮禁用并明示 `has_video=false` 与 `confirmable=false`；
+  - 页面刷新后门店、4 张照片、缩略图、推荐与选中模板全部从真实服务恢复；
+  - 换选 `dish_alt.png` 生效且仍因无视频禁止确认；切换 `X-Dev-User` 为 `intruder` 触发 403 横幅（含重试入口），改回 `employee` 后自动恢复；
+  - `?mock=1` 页面正确显示「显式模拟模式（?mock=1）」；浏览器控制台 0 报错。截图见 `tests/screenshots/01~03-*.png`（已删除旧版模拟截图，新截图设置面板关闭、无任何令牌）。
+  - 测后已仅终止己方测试进程并删除临时目录，`49327` 与 `8765` 端口均已释放。
 
-未联调项与阻塞：
-- 本工作区基线 `3a50c3a` 中 `services/api/` 仅有 README，且 `127.0.0.1:8765` 无运行中的真实后端；上述端到端验证均基于 `tests/serve.py --mock-api` 的本地合成契约实现，尚未与 BE02 真实数据库、登录签发、媒体净化/校验原因、真实模板目录及真实 MP4 原片联调。
-- `/v1/upload` 尚无分类字段与服务端校验警告结构，模板推荐尚无封面/中文槽位名字段，需后续契约版本或后端扩展后联调确认。
+## 未联调项与阻塞
+
+- 视频原片、`/v1/preview`、`/v1/playback`、`/v1/confirm` 在 `139ded6` 尚未实现（501），因此真实视频播放、快照版本事务与确认核销仍待后端开放后补验（前端逻辑已保留并由单元测试覆盖）。
+- 真实登录会话、商用授权凭证链审核、EXIF 去定位、人物肖像同意审核、模板封面图字段仍待后续契约/后端版本提供。
+- BE02 `/v1/upload` 仍固定写入 `slot=general`，分类上传须使用 `/api/shops/{id}/photos`。
 
 ## 用量与成本
 
 - 付费 API 调用：0；模型/权重下载：0；GPU 使用：0；大依赖安装：0。
-- 测试数据全部为本地合成 PNG 与纯 Python 生成的 1 秒 H.264 I_PCM MP4。
+- 测试数据全部为本地合成 720×1280 PNG，仅使用 Python 3.11 与 Node 24 标准库。
 - 本次 worker 的 AI 额度消耗无可见账单仪表，记为「未知（待核）」。
