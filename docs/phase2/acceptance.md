@@ -24,3 +24,21 @@ FE02 36a422207f2c66e6a785a8983ff516ed267c079c 和 QA02 bd5ae37d1b8a47f5cc3ed0f30
 ## 下版约定，待实测
 
 推荐每条 match 由真实模板视频提供 has_video、sourceHash、originalId、originalVersion、templateVersion、duration_ms。无片或无效片仅占位，confirmable=false，不签发播放凭证或确认。短时会话内允许重复 Range、HEAD 与跳播，单次核销作用于 playbackEvent。原片 ended 且 HTMLMediaElement.played 覆盖首尾和中间才申请凭证，/v1/playback 保留原请求体，头 X-Played-Ranges 传毫秒区间 JSON 数组，例如 [[0,5000]]。服务端校验当前快照、实际传输覆盖和时间合理性，容忍小幅帧误差。该流程不能证明真人观看。
+
+## 持续验收入口与失败基线
+
+运行 python -B tests/integration/check_all.py。三个独立子套件依次启动真实服务，随机回环端口、临时数据库、无继承 SHOPFLOW 配置。任一失败或被阻断，汇总返回 1。单项 smoke.py 普通模式、--self-test 和独立生成片均不能代替总验收。新断言取代上文仅复现后固定退出 2 的工作流脚本。后续页面若默认建档成功则直接继续，401 才尝试开发设置。
+
+一次核对分支时 FE、BE、QA 仍为上文 36a422207f2c66e6a785a8983ff516ed267c079c、9ee6ab0c0822d9d3badefec847629dbdf56e4847、bd5ae37d1b8a47f5cc3ed0f301c48d9bc0d06656。无新合入。实测总退出 1。
+
+| 测试 | 结果 |
+|---|---|
+| HTTP 同源开发身份建档、回读、分类上传、摘要及下载、隔店和负例 | 通过。新增真实尺寸锅底图后 classic 必选槽有候选，缺项与提示清空 |
+| 纯照片 | 失败。confirmable=true，未播放申请播放凭证返回 200 |
+| 视频推荐 | 失败。已挂载 15 秒可解码合成片，推荐仍是照片。后续独立探测直接使用夹具摘要，不抵消推荐失败 |
+| 单段 | 失败。仅传输 0–99 字节后，虚报完整区间仍获 200 |
+| 独立续播会话 | 失败。未申请凭证，第一段 206，第二段从字节 100 开始即 403。后续跳播、HEAD 待测 |
+| Chrome 原生播放及确认 | 通过。临时页面直接加载真实服务签发的原片 URL，两个版本都收到 ended 和实际 played 区间 [[0,15000]]。变更 paramsHash 后旧凭证 409，新凭证确认 200，重复核销 403。该项不经过业务工作台 |
+| Chrome 工作台 | 失败。PID 25344、端口 50639，styles.css 200 text/css，src/app.js 404 application/json。其余模块、页面建档刷新、分类落库、增选换选和无片禁用待测。截图在 %TEMP%/shopflow-evidence-qfg1juc9 |
+
+浏览器核对当前入口及六个依赖模块、样式响应的状态与 MIME。页面上传成功后还会只读检查临时 SQLite 内同店四张照片的分类与摘要。约定招牌为 signature，菜品为 dish，门店为 storefront。UI 依赖变动时同步维护模块清单。测试不记录媒体 URL、会话或凭证。

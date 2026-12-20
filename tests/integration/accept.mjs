@@ -119,7 +119,7 @@ await sleep(650);
 await shot('05-replace','#studioSection');
 assert(await js(select+'.selectedOptions[0].text.includes("dish.png")'));
 assert(await js('confirmButton.disabled'));
-assert(events.filter(([p,s])=>p==='/api/shops/'+id+'/photos' && s===201).length===4);
+assert(events.filter(([p,s])=>(p==='/api/shops/'+id+'/photos'||p==='/v1/upload') && [200,201].includes(s)).length===4);
 assert(events.some(([p,s])=>p==='/v1/recommend' && s===200));
 console.log('PASS browser photo workflow only');
 ws.close();

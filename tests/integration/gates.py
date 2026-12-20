@@ -60,8 +60,8 @@ def workflow(store, assets, video, port, request, multipart, classic):
         assert match["original"].startswith("/") and "/photos/" not in match["original"]
         assert match["duration_ms"] == 15000
 
-    def partial():
-        scope, pv = preview("partial")
+    def partial(item):
+        scope, pv = preview(item)
         path = pv["original"]
         assert path.startswith("/v1/playback/media/")
         content = video.read_bytes()
@@ -81,7 +81,9 @@ def workflow(store, assets, video, port, request, multipart, classic):
 
         part("HEAD",0)
         part("GET",0)
-        check("100 bytes cannot issue playbackEvent",lambda: playback(scope,pv,[[0,15000]],"reject"))
+        if item == "partial":
+            playback(scope,pv,[[0,15000]],"reject")
+            return
         part("GET",100)
         part("GET",5000)
         part("HEAD",0)
@@ -105,7 +107,8 @@ def workflow(store, assets, video, port, request, multipart, classic):
 
     if video:
         check("video recommendation",recommended)
-        check("multi-range resume",partial)
+        check("100 bytes cannot issue playbackEvent",lambda: partial("partial"))
+        check("multi-range resume",lambda: partial("resume"))
         check("native ended, revision and single confirmation",complete)
     else:
         check("photo not confirmable",photo)

@@ -72,6 +72,17 @@ def launch(tmp):
                                              str(tmp), evidence], timeout=90)
                     if result.returncode:
                         raise SystemExit(result.returncode)
+                    import sqlite3
+                    with sqlite3.connect((data/"shopflow.sqlite3").as_uri()+"?mode=ro",uri=True) as conn:
+                        rows = conn.execute("SELECT shop_id,slot,sha256 FROM photos").fetchall()
+                    conn.close()
+                    from hashlib import sha256
+                    expected = {(slot,sha256((tmp/(role+".png")).read_bytes()).hexdigest())
+                                for role,slot in [("dish","dish"),("extra","dish"),
+                                                  ("sign","signature"),("store","storefront")]}
+                    if len({r[0] for r in rows}) != 1 or {(r[1],r[2]) for r in rows} != expected:
+                        raise SystemExit("FAIL stored browser categories or digests")
+                    print("PASS browser photo storage")
                 finally:
                     if browser.poll() is None:
                         browser.terminate()
