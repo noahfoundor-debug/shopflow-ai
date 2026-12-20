@@ -1,7 +1,19 @@
-import { readShopWorkspace, createApiClient, newIdempotencyKey } from "./api.js";
+import {
+  readShopWorkspace,
+  createApiClient,
+  createAsyncGuard,
+  describeVideoLabels,
+  diffVideoLabels,
+  evaluateReviewGate,
+  evaluateVideoProductionGate,
+  explainNoMatch,
+  newIdempotencyKey,
+  searchCatalogTags,
+} from "./api.js";
 import {
   describeApiError,
   validateImageFileMeta,
+  validateVideoFileMeta,
 } from "./contract.js";
 import {
   checkVideoPlayable,
@@ -15,7 +27,7 @@ import { mountSyntheticVideoPlaceholder, syntheticCoverDataUrl } from "./placeho
 import { captureContext, matchesSnapshot, matchesConfirmation, recoverRevision } from "./slots.js";
 import { normalizeCrop, sha256Text, canonicalJson, computeParamsHash, sha256Bytes } from "./sha256.js";
 import {
-  declaredCategories, templateHint, configureCatalog, catalog, genericDemo, industries, shopTypes, noTemplates, categoriesFor, acceptsSlot, shopIndustry, industryError,
+  declaredCategories, templateHint, configureCatalog, catalog, catalogIdentity, genericDemo, industries, shopTypes, noTemplates, categoriesFor, acceptsSlot, shopIndustry, industryError,
   buildParams,
   defaultBindingsForMatch,
   evaluateConfirmGate,
@@ -48,6 +60,7 @@ let previewSeq = 0;
 let shopSeq = 0;
 let previewTimer = 0;
 let disposeSynthetic = null;
+let intakeWorkbench = null;
 
 const state = {
   settings: inspecting ? {} : store.getSettings(),
@@ -1133,6 +1146,7 @@ function renderAll() {
   renderPhotos();
   renderRecommendations();
   renderStudio();
+  intakeWorkbench?.render();
 }
 
 function persistDraft() {
@@ -1175,6 +1189,7 @@ function resetWorkspace() {
   ++shopSeq;
   ++recommendSeq;
   invalidateStudio();
+  intakeWorkbench?.invalidate();
   state.shopLoading = state.recommendLoading = false;
   stopSynthetic();
   releaseObjectUrls();
@@ -2043,6 +2058,7 @@ async function init() {
     return;
   }
   bindEvents();
+  intakeWorkbench = mountIntakeWorkbench();
   renderAll();
   const saved = store.getShopSession();
   if (saved?.shopId) {
@@ -2396,6 +2412,823 @@ async function openResult(ctx,line,row,role="reviewer") {
     }
     panel.scrollIntoView({block:"start"});
   } catch(e) { if (current()) message.textContent = explanations[e.code] || e.message; }
+}
+
+function splitTokens(value) {
+  return [...new Set(String(value || "").split(/[,，、\n]+/).map((s) => s.trim()).filter(Boolean))];
+}
+
+function splitLines(value) {
+  return String(value || "").split(/[\n,，]+/).map((s) => s.trim()).filter(Boolean);
+}
+
+export function mountIntakeWorkbench() {
+  const intakeState = {
+    videos: [],
+    selectedId: "",
+    initialPairs: [],
+    correctionPairs: [],
+    assets: [],
+    selectedAssetIds: new Set(),
+    matchResult: null,
+    matchVideoId: "",
+    authBlocked: new Set(),
+    backendGap: "",
+    localFile: null,
+    previewUrl: "",
+    busy: { intake: false, load: false, correct: false, review: false, match: false, assets: false },
+    status: { intake: "", correct: "", review: "", match: "" },
+  };
+  const identityScope = () => [
+    isMockMode,
+    state.settings.tenant,
+    state.settings.devUser,
+    state.settings.token,
+    shopSeq,
+    state.shop?.id || "",
+  ];
+  const writeGuard = createAsyncGuard(identityScope);
+  const assetsGuard = createAsyncGuard(identityScope);
+  const detailGuard = createAsyncGuard(() => [...identityScope(), intakeState.selectedId]);
+  const matchGuard = createAsyncGuard(() => [
+    ...identityScope(),
+    intakeState.selectedId,
+    $("intakeMatchChannel").value.trim(),
+    $("intakeMatchObjective").value.trim(),
+    [...intakeState.selectedAssetIds].sort(),
+  ]);
+
+  const selectedVideo = () => intakeState.videos.find((v) => v.videoId === intakeState.selectedId) || null;
+  const setStatus = (key, text) => {
+    intakeState.status[key] = text || "";
+    const el = $({ intake: "intakeSubmitStatus", correct: "intakeCorrectionStatus", review: "intakeReviewStatus", match: "intakeMatchStatus" }[key]);
+    if (el) el.textContent = intakeState.status[key];
+  };
+
+  function noteApiError(key, error) {
+    const info = describeApiError(error);
+    setStatus(key, `${info.title}：${info.message}`);
+    if (!isMockMode && (error?.status === 404 || error?.status === 501) && String(error?.path || "").startsWith("/api/videos")) {
+      intakeState.backendGap = `${error.path} 返回 HTTP ${error.status}（${info.code}）：当前真实后端尚未注册视频入库服务，仅 GET /api/industry-catalog 可用。前端不会伪造入库、标注、复核或匹配成功。`;
+      renderBackendNotice();
+    }
+  }
+
+  function renderBackendNotice() {
+    const box = $("intakeBackendNotice");
+    box.hidden = !intakeState.backendGap;
+    if (intakeState.backendGap) $("intakeBackendNoticeText").textContent = intakeState.backendGap;
+  }
+
+  function setView(view, { updateUrl = true } = {}) {
+    const intake = view === "intake";
+    $("productionView").hidden = intake;
+    $("intakeView").hidden = !intake;
+    $("tabProduction").classList.toggle("is-active", !intake);
+    $("tabIntake").classList.toggle("is-active", intake);
+    $("tabProduction").setAttribute("aria-selected", String(!intake));
+    $("tabIntake").setAttribute("aria-selected", String(intake));
+    if (updateUrl) {
+      const url = new URL(window.location.href);
+      if (intake) url.searchParams.set("view", "intake");
+      else url.searchParams.delete("view");
+      window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+    }
+    if (intake) {
+      render();
+      if (state.shop && !intakeState.assets.length && !intakeState.busy.assets) refreshAssets();
+    }
+  }
+
+  function upsertVideo(video) {
+    const index = intakeState.videos.findIndex((v) => v.videoId === video.videoId);
+    if (index >= 0) intakeState.videos[index] = video;
+    else intakeState.videos.unshift(video);
+    intakeState.selectedId = video.videoId;
+    syncCorrectionForm(video);
+  }
+
+  function syncCorrectionForm(video) {
+    intakeState.correctionPairs = (video?.labels?.industries || []).map((p) => ({ ...p }));
+    $("intakeCorrScenes").value = (video?.labels?.scenes || []).join(", ");
+    $("intakeCorrSellingPoints").value = (video?.labels?.sellingPoints || []).join(", ");
+    $("intakeCorrShots").value = (video?.labels?.shots || []).join(", ");
+    $("intakeCorrReplaceableTypes").value = (video?.labels?.replaceableTypes || []).join(", ");
+    $("intakeCorrEvidence").value = (video?.labels?.evidence || []).join("\n");
+    $("intakeCorrConfidence").value = String(video?.labels?.confidence ?? 0);
+    $("intakeCorrectionReason").value = "";
+    $("intakeReviewReason").value = "";
+    $("intakeReviewVerify").checked = false;
+    renderTagPicker("correction");
+  }
+
+  function renderTagPicker(kind) {
+    const isInitial = kind === "initial";
+    const pairs = isInitial ? intakeState.initialPairs : intakeState.correctionPairs;
+    const searchEl = $(isInitial ? "intakeInitialSearch" : "intakeCorrectionSearch");
+    const groupEl = isInitial ? null : $("intakeCorrectionGroup");
+    const resultsEl = $(isInitial ? "intakeInitialResults" : "intakeCorrectionResults");
+    const selectedEl = $(isInitial ? "intakeInitialSelected" : "intakeCorrectionSelected");
+    const query = searchEl.value.trim();
+    const groupId = groupEl?.value || "";
+    const matches = searchCatalogTags({ query, groupId, limit: query || groupId ? 120 : 45 });
+    resultsEl.replaceChildren();
+    if (!matches.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted small";
+      empty.textContent = "未找到匹配标签，请调整搜索词或行业组。";
+      resultsEl.append(empty);
+    }
+    for (const item of matches) {
+      const checked = pairs.some((p) => p.tagId === item.tagId);
+      const label = document.createElement("label");
+      label.className = `tag-option${item.active ? "" : " is-inactive"}`;
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = checked;
+      input.disabled = !item.active;
+      input.dataset.tagId = item.tagId;
+      input.dataset.groupId = item.groupId;
+      const text = document.createElement("span");
+      text.textContent = `${item.group} · ${item.tag}`;
+      const meta = document.createElement("span");
+      meta.className = "muted";
+      meta.textContent = item.active ? (item.legacyKeys.length ? `旧:${item.legacyKeys.join("/")}` : "") : "已停用";
+      label.append(input, text, meta);
+      resultsEl.append(label);
+    }
+    selectedEl.replaceChildren();
+    if (!pairs.length) {
+      const hint = document.createElement("span");
+      hint.className = "muted small";
+      hint.textContent = isInitial ? "未选择行业（保持空数组，不预填门店行业）" : "未选择行业（industries=[]，未知行业不得批准）";
+      selectedEl.append(hint);
+    }
+    for (const pair of pairs) {
+      const found = searchCatalogTags({ query: pair.tagId, limit: 5 }).find((x) => x.tagId === pair.tagId);
+      const chip = document.createElement("span");
+      chip.className = "slot-chip chip-removable";
+      chip.textContent = found ? `${found.group} · ${found.tag}` : pair.tagId;
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "×";
+      remove.setAttribute("aria-label", `移除 ${pair.tagId}`);
+      remove.onclick = () => {
+        const target = isInitial ? intakeState.initialPairs : intakeState.correctionPairs;
+        const idx = target.findIndex((p) => p.tagId === pair.tagId);
+        if (idx >= 0) target.splice(idx, 1);
+        renderTagPicker(kind);
+      };
+      chip.append(remove);
+      selectedEl.append(chip);
+    }
+  }
+
+  function renderPrecheck() {
+    const box = $("intakeFilePrecheck");
+    box.replaceChildren();
+    const video = $("intakeLocalPreview");
+    if (!intakeState.localFile) {
+      box.textContent = "尚未选择本地视频。选择后在浏览器本地计算 SHA-256，不会自动上传文件字节。";
+      video.hidden = true;
+      video.removeAttribute("src");
+      return;
+    }
+    const { file, sha256, check } = intakeState.localFile;
+    const meta = document.createElement("div");
+    meta.textContent = `${file.name} · ${(file.size / 1024 / 1024).toFixed(2)} MiB · ${file.type || "未知类型"} · SHA-256 ${sha256.slice(0, 16)}…`;
+    box.append(meta);
+    for (const err of check.errors) {
+      const p = document.createElement("div");
+      p.className = "form-error";
+      p.textContent = `不通过：${err}`;
+      box.append(p);
+    }
+    if (check.ok) {
+      const ok = document.createElement("div");
+      ok.style.color = "var(--success)";
+      ok.textContent = "本地文件预检通过；请填写已暂存句柄 sourceRef、授权凭证与授权 ID 后提交 JSON 入库。";
+      box.append(ok);
+    }
+  }
+
+  function renderList() {
+    const list = $("intakeVideoList");
+    list.replaceChildren();
+    if (!intakeState.videos.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted small";
+      empty.textContent = isMockMode
+        ? "显式模拟队列暂无视频。可在上方提交本地视频入库，或使用 intake.examples.json 的 fixture:clip 体验复核流程。"
+        : "真实队列暂无本会话入库记录。可提交入库或按 videoId 回读；若后端未注册 /api/videos，将如实显示接口未开放。";
+      list.append(empty);
+      return;
+    }
+    for (const video of intakeState.videos) {
+      const labelInfo = describeVideoLabels(video.labels, video.review);
+      const card = document.createElement("article");
+      card.className = `video-card${video.videoId === intakeState.selectedId ? " is-selected" : ""}${labelInfo.warning ? " is-warning" : ""}`;
+      const head = document.createElement("div");
+      head.className = "video-card-head";
+      const title = document.createElement("strong");
+      title.textContent = `${video.videoId} · r${video.revision} · ${video.sourceRef}`;
+      const badges = document.createElement("div");
+      badges.className = "row-actions";
+      const items = [
+        video.usage === "reference" ? ["pill-warning", "参考用途 · 禁止生成/入批"] : ["pill-info", "可用于生产（须复核通过）"],
+        video.review === "approved" ? ["pill-success", "复核通过"] : video.review === "rejected" ? ["pill-error", "复核已驳回"] : ["pill-warning", "待复核 pending"],
+        labelInfo.warning ? ["pill-warning", `${labelInfo.industryText} · ${labelInfo.confidenceText}`] : ["pill-success", labelInfo.confidenceText],
+      ];
+      if (intakeState.authBlocked.has(video.videoId)) items.push(["pill-error", "授权已撤销/无权"]);
+      for (const [cls, text] of items) {
+        const pill = document.createElement("span");
+        pill.className = `pill ${cls}`;
+        pill.textContent = text;
+        badges.append(pill);
+      }
+      head.append(title, badges);
+      const actions = document.createElement("div");
+      actions.className = "row-actions";
+      const open = document.createElement("button");
+      open.type = "button";
+      open.className = "btn btn-small";
+      open.textContent = video.videoId === intakeState.selectedId ? "正在复核此视频" : "查看标签、纠正与历史";
+      open.onclick = () => {
+        intakeState.selectedId = video.videoId;
+        intakeState.matchResult = null;
+        detailGuard.invalidate();
+        matchGuard.invalidate();
+        syncCorrectionForm(video);
+        render();
+      };
+      actions.append(open);
+      card.append(head, actions);
+      list.append(card);
+    }
+  }
+
+  function renderDetail() {
+    const panel = $("intakeDetailPanel");
+    const video = selectedVideo();
+    panel.hidden = !video;
+    if (!video) return;
+    $("intakeDetailTitle").textContent = `视频 ${video.videoId}（当前版本 r${video.revision}）`;
+    const badges = $("intakeDetailBadges");
+    badges.replaceChildren();
+    const labelInfo = describeVideoLabels(video.labels, video.review);
+    for (const [cls, text] of [
+      ["pill-neutral", `tenant=${video.tenant}`],
+      ["pill-neutral", `grantId=${video.grantId}`],
+      [video.usage === "reference" ? "pill-warning" : "pill-info", video.usage === "reference" ? "参考用途 · 禁止生成/入批" : "production · 可用于生产"],
+      [video.review === "approved" ? "pill-success" : video.review === "rejected" ? "pill-error" : "pill-warning", `复核状态：${video.review}`],
+      [labelInfo.warning ? "pill-warning" : "pill-success", `${labelInfo.industryText} · ${labelInfo.confidenceText}`],
+    ]) {
+      const pill = document.createElement("span");
+      pill.className = `pill ${cls}`;
+      pill.textContent = text;
+      badges.append(pill);
+    }
+    const meta = $("intakeDetailMeta");
+    meta.replaceChildren();
+    for (const line of [
+      `intake=${video.intake} · sourceRef=${video.sourceRef}`,
+      `sourceHash=${video.sourceHash}`,
+      `sourceEvidence=${video.sourceEvidence.join("；")}`,
+    ]) {
+      const div = document.createElement("div");
+      div.className = "small";
+      div.textContent = line;
+      meta.append(div);
+    }
+
+    const gate = evaluateVideoProductionGate(video, {
+      shop: state.shop,
+      catalogVersion: catalogIdentity.version,
+      revoked: intakeState.authBlocked.has(video.videoId),
+    });
+    const gateBox = $("intakeGateBox");
+    gateBox.replaceChildren();
+    gateBox.className = `alert compact-alert ${gate.allowed ? "alert-success" : "alert-warning"}`;
+    const gateTitle = document.createElement("strong");
+    gateTitle.textContent = gate.allowed ? "生产门禁：可用于生产（仍须服务端按店匹配与模板核验）" : "生产门禁：已禁用生产 / 生成 / 入批";
+    const gateList = document.createElement("ul");
+    gateList.className = "gate-reasons";
+    for (const reason of gate.reasons.length ? gate.reasons : ["已通过复核且用途为 production；每次匹配/生成仍由服务端重查实时授权"]) {
+      const li = document.createElement("li");
+      li.textContent = reason;
+      gateList.append(li);
+    }
+    const gateWrap = document.createElement("div");
+    gateWrap.append(gateTitle, gateList);
+    gateBox.append(gateWrap);
+
+    const summary = $("intakeDetailLabels");
+    summary.replaceChildren();
+    const industryNames = video.labels.industries.map((pair) => {
+      const found = [...industries.values()].find((c) => c.tagId === pair.tagId);
+      return found ? `${found.group} · ${found.tag}（${pair.tagId}）` : `${pair.groupId}/${pair.tagId}`;
+    });
+    for (const [label, value, warn] of [
+      ["行业大类/细分 industries", industryNames.length ? industryNames.join("；") : "未知行业（空数组，禁止直接批准）", !industryNames.length || industryNames.length > 1],
+      ["场景 scenes", video.labels.scenes.join("、") || "未标注", false],
+      ["卖点 sellingPoints", video.labels.sellingPoints.join("、") || "未标注", false],
+      ["镜头 shots", video.labels.shots.join("、") || "未标注", false],
+      ["可替换类型 replaceableTypes", video.labels.replaceableTypes.join("、") || "未标注", false],
+      ["标注依据 evidence", video.labels.evidence.join("；"), false],
+      ["整组置信度 confidence", labelInfo.confidenceText, labelInfo.low],
+    ]) {
+      const row = document.createElement("div");
+      if (warn) row.className = "is-low";
+      const strong = document.createElement("strong");
+      strong.textContent = `${label}：`;
+      row.append(strong, document.createTextNode(value));
+      summary.append(row);
+    }
+
+    renderReviewForm();
+    renderHistory(video);
+  }
+
+  function renderReviewForm() {
+    const video = selectedVideo();
+    if (!video) return;
+    const decision = $("intakeReviewDecision").value;
+    const reason = $("intakeReviewReason").value;
+    const verified = $("intakeReviewVerify").checked;
+    const gate = evaluateReviewGate(video, { decision, reason, verified });
+    $("intakeReviewVerifyRow").hidden = !(decision === "approved" && gate.needsVerification);
+    const hints = $("intakeReviewHints");
+    hints.replaceChildren();
+    const activeHints = gate.reasons.length ? gate.reasons : [
+      decision === "approved" ? "复核通过后将记录服务端 actor、Unix 时间与前后标签快照，可用于生产匹配" : "驳回后须重新提交标签纠正才能再次进入待复核",
+    ];
+    for (const text of activeHints) {
+      const li = document.createElement("li");
+      li.textContent = text;
+      hints.append(li);
+    }
+    $("intakeReviewSubmit").disabled = !gate.allowed || intakeState.busy.review;
+    $("intakeReviewSubmit").textContent = intakeState.busy.review ? "提交中…" : decision === "approved" ? "复核通过" : "复核驳回";
+    $("intakeCorrectionSubmit").disabled = intakeState.busy.correct;
+    $("intakeCorrectionSubmit").textContent = intakeState.busy.correct ? "提交中…" : "提交标签纠正";
+    $("intakeMatchSelected").disabled = !state.shop || intakeState.busy.match;
+    $("intakeVideoMatchHint").textContent = state.shop
+      ? `当前门店：${state.shop.name}（${state.shop.id}）· 行业 ${industries.get(state.shop.category)?.tag || state.shop.category}`
+      : "尚未选择门店：请先在「门店短视频制作」建档，视频入库与复核无需门店。";
+  }
+
+  function renderHistory(video) {
+    $("intakeCurrentRevision").textContent = `当前版本 r${video.revision} · catalogVersion=${video.labels.catalogVersion}`;
+    const box = $("intakeHistoryList");
+    box.replaceChildren();
+    if (!video.history.length) {
+      const empty = document.createElement("p");
+      empty.className = "muted small";
+      empty.textContent = "暂无历史事件（新入库记录 revision=1、history=[]）。";
+      box.append(empty);
+      return;
+    }
+    const actionNames = { correct: "标签纠正", approved: "复核通过", rejected: "复核驳回" };
+    for (const event of [...video.history].reverse()) {
+      const item = document.createElement("article");
+      item.className = "history-event";
+      const head = document.createElement("div");
+      head.className = "row-actions";
+      for (const text of [`r${event.revision}`, actionNames[event.action] || event.action, `操作人 ${event.actor}`, new Date(event.at * 1000).toLocaleString()]) {
+        const pill = document.createElement("span");
+        pill.className = "pill pill-neutral";
+        pill.textContent = text;
+        head.append(pill);
+      }
+      const reason = document.createElement("p");
+      reason.textContent = `理由：${event.reason}`;
+      reason.style.margin = "6px 0 0";
+      const diff = diffVideoLabels(event.before, event.after);
+      const ul = document.createElement("ul");
+      for (const change of diff.changes) {
+        const li = document.createElement("li");
+        li.textContent = change;
+        ul.append(li);
+      }
+      item.append(head, reason, ul);
+      box.append(item);
+    }
+  }
+
+  function renderMatch() {
+    const shop = state.shop;
+    $("intakeMatchShop").value = shop ? `${shop.name}（${shop.id} · ${industries.get(shop.category)?.tag || shop.category}）` : "";
+    $("intakeMatchButton").disabled = !shop || intakeState.busy.match;
+    $("intakeMatchButton").textContent = intakeState.busy.match ? "匹配中…" : "按当前门店匹配";
+    $("intakeRefreshAssets").disabled = !shop || intakeState.busy.assets;
+    const assetsBox = $("intakeMatchAssets");
+    assetsBox.replaceChildren();
+    if (!shop) {
+      assetsBox.textContent = "请先在「门店短视频制作」创建或选择门店。";
+    } else if (!intakeState.assets.length) {
+      assetsBox.textContent = "本店暂无可用已授权素材，可先上传照片或点击「刷新本店素材」。";
+    } else {
+      for (const asset of intakeState.assets) {
+        const label = document.createElement("label");
+        label.className = "slot-chip chip-removable";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = intakeState.selectedAssetIds.has(asset.id);
+        input.onchange = () => {
+          if (input.checked) intakeState.selectedAssetIds.add(asset.id);
+          else intakeState.selectedAssetIds.delete(asset.id);
+          matchGuard.invalidate();
+          intakeState.matchResult = null;
+          renderMatchResult();
+        };
+        label.append(input, document.createTextNode(`${asset.slot} · ${asset.name}`));
+        assetsBox.append(label);
+      }
+    }
+    renderMatchResult();
+  }
+
+  function renderMatchResult() {
+    const box = $("intakeMatchResult");
+    box.replaceChildren();
+    const result = intakeState.matchResult;
+    if (!result) return;
+    if (result.status === "matched") {
+      for (const hit of result.matches) {
+        const card = document.createElement("article");
+        card.className = "match-hit";
+        const cost = hit.costMinor === null ? "费用待人工核对（costMinor=null）" : `费用 ${hit.costMinor} 分`;
+        card.textContent = `命中视频 ${hit.videoId} · r${hit.revision} · 模板 ${hit.templateVersion} · ${cost} · 命中依据：${hit.reasons.join("、")}`;
+        box.append(card);
+      }
+      return;
+    }
+    const warning = document.createElement("div");
+    warning.className = "alert alert-warning compact-alert";
+    const wrap = document.createElement("div");
+    const title = document.createElement("strong");
+    title.textContent = "无匹配（no_match）· 具体原因";
+    const ul = document.createElement("ul");
+    ul.className = "gate-reasons";
+    const video = intakeState.videos.find((v) => v.videoId === intakeState.matchVideoId) || selectedVideo();
+    for (const reason of explainNoMatch({ result, video, shop: state.shop, revoked: video ? intakeState.authBlocked.has(video.videoId) : false })) {
+      const li = document.createElement("li");
+      li.textContent = reason;
+      ul.append(li);
+    }
+    wrap.append(title, ul);
+    warning.append(wrap);
+    box.append(warning);
+  }
+
+  function render() {
+    $("intakeMockBanner").hidden = !isMockMode;
+    renderBackendNotice();
+    const shop = state.shop;
+    $("intakeShopContext").textContent = shop
+      ? `当前门店：${shop.name}（入库不预填该店行业）`
+      : "未选择门店（可独立入库，匹配前需建档）";
+    $("intakeShopContext").className = `pill ${shop ? "pill-success" : "pill-neutral"}`;
+    $("intakeReferenceWarning").hidden = document.querySelector('input[name="intakeUsage"]:checked')?.value !== "reference";
+    $("intakeInitialIndustryBox").hidden = $("intakeAutoMode").checked;
+    $("intakeSubmit").disabled = intakeState.busy.intake || !intakeState.localFile?.check.ok;
+    $("intakeSubmit").textContent = intakeState.busy.intake ? "入库提交中…" : "提交入库并触发自动标注";
+    renderList();
+    renderDetail();
+    renderMatch();
+  }
+
+  async function handleFileSelect() {
+    const file = $("intakeVideoFile").files?.[0] || null;
+    if (intakeState.previewUrl) {
+      URL.revokeObjectURL(intakeState.previewUrl);
+      intakeState.previewUrl = "";
+    }
+    if (!file) {
+      intakeState.localFile = null;
+      renderPrecheck();
+      render();
+      return;
+    }
+    const token = writeGuard.next();
+    const check = validateVideoFileMeta({ type: file.type, name: file.name, size: file.size });
+    const buffer = await file.arrayBuffer();
+    if (!writeGuard.current(token) || $("intakeVideoFile").files?.[0] !== file) return;
+    const sha256 = sha256Bytes(buffer);
+    intakeState.localFile = { file, sha256, check };
+    intakeState.previewUrl = URL.createObjectURL(file);
+    $("intakeLocalPreview").src = intakeState.previewUrl;
+    $("intakeLocalPreview").hidden = !check.ok;
+    renderPrecheck();
+    render();
+  }
+
+  async function handleIntakeSubmit(event) {
+    event.preventDefault();
+    const local = intakeState.localFile;
+    if (!local?.check.ok) {
+      setStatus("intake", "请先选择有效的本地视频文件");
+      return;
+    }
+    const usage = document.querySelector('input[name="intakeUsage"]:checked')?.value || "reference";
+    const autoMode = $("intakeAutoMode").checked;
+    const evidence = splitLines($("intakeLabelEvidence").value);
+    const payload = {
+      intake: $("intakeSourceType").value,
+      sourceRef: $("intakeSourceRef").value.trim(),
+      sourceHash: local.sha256,
+      sourceEvidence: splitLines($("intakeSourceEvidence").value),
+      grantId: $("intakeGrantId").value.trim(),
+      usage,
+      labels: {
+        catalogVersion: catalogIdentity.version || 1,
+        industries: autoMode ? [] : intakeState.initialPairs.map((p) => ({ ...p })),
+        scenes: splitTokens($("intakeScenes").value),
+        sellingPoints: splitTokens($("intakeSellingPoints").value),
+        shots: splitTokens($("intakeShots").value),
+        replaceableTypes: splitTokens($("intakeReplaceableTypes").value),
+        evidence,
+        confidence: autoMode ? 0 : Number($("intakeConfidence").value),
+      },
+    };
+    const token = writeGuard.next();
+    intakeState.busy.intake = true;
+    setStatus("intake", "正在提交同源 POST /api/videos…");
+    render();
+    try {
+      const { data, status, mock } = await api.intakeVideo(payload);
+      if (!writeGuard.current(token)) return;
+      upsertVideo(data);
+      setStatus("intake", `${mock ? "显式模拟" : "真实服务"}已入库（HTTP ${status}）：${data.videoId} · r${data.revision} · 待复核${autoMode ? "，未预填行业，等待自动标注/人工纠正" : ""}`);
+      $("intakeVideoList").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } catch (error) {
+      if (!writeGuard.current(token)) return;
+      noteApiError("intake", error);
+    } finally {
+      if (writeGuard.current(token)) {
+        intakeState.busy.intake = false;
+        render();
+      }
+    }
+  }
+
+  async function handleLoadVideo(event) {
+    event.preventDefault();
+    const id = $("intakeLoadId").value.trim();
+    if (!id) return;
+    const token = writeGuard.next();
+    intakeState.busy.load = true;
+    setStatus("intake", `正在回读 ${id}…`);
+    render();
+    try {
+      const { data } = await api.getVideo(id);
+      if (!writeGuard.current(token)) return;
+      upsertVideo(data);
+      setStatus("intake", `已回读 ${data.videoId}（r${data.revision} · ${data.review}）`);
+    } catch (error) {
+      if (!writeGuard.current(token)) return;
+      if (error?.status === 403) intakeState.authBlocked.add(id);
+      noteApiError("intake", error);
+    } finally {
+      if (writeGuard.current(token)) {
+        intakeState.busy.load = false;
+        render();
+      }
+    }
+  }
+
+  async function handleCorrectionSubmit(event) {
+    event.preventDefault();
+    const video = selectedVideo();
+    if (!video) return;
+    const reason = $("intakeCorrectionReason").value.trim();
+    if (!reason) {
+      setStatus("correct", "请填写纠正原因");
+      return;
+    }
+    const payload = {
+      expectedRevision: video.revision,
+      reason,
+      labels: {
+        catalogVersion: catalogIdentity.version || video.labels.catalogVersion,
+        industries: intakeState.correctionPairs.map((p) => ({ ...p })),
+        scenes: splitTokens($("intakeCorrScenes").value),
+        sellingPoints: splitTokens($("intakeCorrSellingPoints").value),
+        shots: splitTokens($("intakeCorrShots").value),
+        replaceableTypes: splitTokens($("intakeCorrReplaceableTypes").value),
+        evidence: splitLines($("intakeCorrEvidence").value),
+        confidence: Number($("intakeCorrConfidence").value),
+      },
+    };
+    const token = detailGuard.next();
+    intakeState.busy.correct = true;
+    setStatus("correct", `正在基于 r${video.revision} 提交全量纠正…`);
+    renderReviewForm();
+    try {
+      const { data } = await api.correctVideo(video.videoId, payload);
+      if (!detailGuard.current(token)) return;
+      upsertVideo(data);
+      setStatus("correct", `已生成 r${data.revision}，状态重置为 pending，原确认与推荐已失效`);
+    } catch (error) {
+      if (!detailGuard.current(token)) return;
+      if (error?.status === 409) setStatus("correct", "修订版本或目录已过期（409 CONFLICT），请重新回读最新视频后再纠正");
+      else noteApiError("correct", error);
+    } finally {
+      if (detailGuard.current(token)) {
+        intakeState.busy.correct = false;
+        render();
+      }
+    }
+  }
+
+  async function handleReviewSubmit(event) {
+    event.preventDefault();
+    const video = selectedVideo();
+    if (!video) return;
+    const decision = $("intakeReviewDecision").value;
+    const reason = $("intakeReviewReason").value.trim();
+    const verified = $("intakeReviewVerify").checked;
+    const gate = evaluateReviewGate(video, { decision, reason, verified });
+    if (!gate.allowed) {
+      setStatus("review", gate.reasons.join("；"));
+      renderReviewForm();
+      return;
+    }
+    const token = detailGuard.next();
+    intakeState.busy.review = true;
+    setStatus("review", "正在提交复核结论…");
+    renderReviewForm();
+    try {
+      const { data } = await api.reviewVideo(video.videoId, { expectedRevision: video.revision, decision, reason });
+      if (!detailGuard.current(token)) return;
+      upsertVideo(data);
+      setStatus("review", `复核${decision === "approved" ? "通过" : "驳回"}已记录（r${data.revision}，操作人 ${data.history.at(-1)?.actor}）`);
+    } catch (error) {
+      if (!detailGuard.current(token)) return;
+      if (error?.status === 403) setStatus("review", "当前 X-Dev-User 无复核员权限（403 FORBIDDEN），请切换复核员身份");
+      else if (error?.status === 409) setStatus("review", "状态或修订已变化（409 CONFLICT），请重新回读核实");
+      else noteApiError("review", error);
+    } finally {
+      if (detailGuard.current(token)) {
+        intakeState.busy.review = false;
+        render();
+      }
+    }
+  }
+
+  async function refreshAssets() {
+    const shop = state.shop;
+    if (!shop) {
+      intakeState.assets = [];
+      intakeState.selectedAssetIds.clear();
+      renderMatch();
+      return;
+    }
+    const token = assetsGuard.next();
+    intakeState.busy.assets = true;
+    renderMatch();
+    try {
+      const { data } = await api.listShopPhotos(shop.id);
+      if (!assetsGuard.current(token)) return;
+      intakeState.assets = (data.photos || []).filter((p) => !p.referenceOnly);
+      intakeState.selectedAssetIds = new Set(intakeState.assets.map((p) => p.id));
+      matchGuard.invalidate();
+      intakeState.matchResult = null;
+      setStatus("match", `已加载本店 ${intakeState.assets.length} 项可用素材`);
+    } catch (error) {
+      if (!assetsGuard.current(token)) return;
+      setStatus("match", `素材加载失败：${describeApiError(error).message}`);
+    } finally {
+      if (assetsGuard.current(token)) {
+        intakeState.busy.assets = false;
+        renderMatch();
+      }
+    }
+  }
+
+  async function runMatch() {
+    const shop = state.shop;
+    if (!shop) {
+      setStatus("match", "请先在「门店短视频制作」建档或选择门店");
+      return;
+    }
+    const payload = {
+      shopId: shop.id,
+      channel: $("intakeMatchChannel").value.trim(),
+      objective: $("intakeMatchObjective").value.trim(),
+      assetIds: [...intakeState.selectedAssetIds],
+    };
+    const token = matchGuard.next();
+    intakeState.busy.match = true;
+    intakeState.matchVideoId = intakeState.selectedId;
+    setStatus("match", `正在按门店 ${shop.id} 请求 POST /api/videos/match…`);
+    renderMatch();
+    try {
+      const { data, mock } = await api.matchVideos(payload);
+      if (!matchGuard.current(token)) return;
+      intakeState.matchResult = data;
+      setStatus("match", `${mock ? "显式模拟" : "真实服务"}返回 ${data.status}（命中 ${data.matches.length} 条，缺项 ${data.missingSlots.length} 项）`);
+    } catch (error) {
+      if (!matchGuard.current(token)) return;
+      if (error?.status === 403 && intakeState.selectedId) intakeState.authBlocked.add(intakeState.selectedId);
+      intakeState.matchResult = null;
+      noteApiError("match", error);
+    } finally {
+      if (matchGuard.current(token)) {
+        intakeState.busy.match = false;
+        render();
+      }
+    }
+  }
+
+  function bind() {
+    $("tabProduction").onclick = () => setView("production");
+    $("tabIntake").onclick = () => setView("intake");
+    $("openIntakeEntry").onclick = () => {
+      setView("intake");
+      $("intakeImportHeading").scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    $("intakeVideoFile").onchange = handleFileSelect;
+    $("intakeImportForm").onsubmit = handleIntakeSubmit;
+    $("intakeLoadForm").onsubmit = handleLoadVideo;
+    $("intakeCorrectionForm").onsubmit = handleCorrectionSubmit;
+    $("intakeReviewForm").onsubmit = handleReviewSubmit;
+    $("intakeMatchButton").onclick = runMatch;
+    $("intakeMatchSelected").onclick = () => {
+      $("intakeMatchSection").scrollIntoView({ behavior: "smooth", block: "start" });
+      runMatch();
+    };
+    $("intakeRefreshAssets").onclick = refreshAssets;
+    for (const radio of document.querySelectorAll('input[name="intakeUsage"]')) radio.onchange = render;
+    $("intakeAutoMode").onchange = () => {
+      if (!$("intakeAutoMode").checked) renderTagPicker("initial");
+      render();
+    };
+    $("intakeInitialSearch").oninput = () => renderTagPicker("initial");
+    $("intakeCorrectionSearch").oninput = () => renderTagPicker("correction");
+    $("intakeCorrectionGroup").onchange = () => renderTagPicker("correction");
+    for (const id of ["intakeReviewDecision", "intakeReviewReason", "intakeReviewVerify"]) {
+      $(id).oninput = renderReviewForm;
+      $(id).onchange = renderReviewForm;
+    }
+    for (const id of ["intakeMatchChannel", "intakeMatchObjective"]) {
+      $(id).oninput = () => {
+        matchGuard.invalidate();
+        intakeState.matchResult = null;
+        renderMatchResult();
+      };
+    }
+    $("intakeCorrectionResults").onchange = (event) => {
+      const input = event.target.closest("input[data-tag-id]");
+      if (!input) return;
+      const idx = intakeState.correctionPairs.findIndex((p) => p.tagId === input.dataset.tagId);
+      if (input.checked && idx < 0) intakeState.correctionPairs.push({ groupId: input.dataset.groupId, tagId: input.dataset.tagId });
+      if (!input.checked && idx >= 0) intakeState.correctionPairs.splice(idx, 1);
+      renderTagPicker("correction");
+    };
+    $("intakeInitialResults").onchange = (event) => {
+      const input = event.target.closest("input[data-tag-id]");
+      if (!input) return;
+      const idx = intakeState.initialPairs.findIndex((p) => p.tagId === input.dataset.tagId);
+      if (input.checked && idx < 0) intakeState.initialPairs.push({ groupId: input.dataset.groupId, tagId: input.dataset.tagId });
+      if (!input.checked && idx >= 0) intakeState.initialPairs.splice(idx, 1);
+      renderTagPicker("initial");
+    };
+    window.addEventListener("beforeunload", () => {
+      if (intakeState.previewUrl) URL.revokeObjectURL(intakeState.previewUrl);
+    });
+  }
+
+  function initCatalogControls() {
+    $("intakeCorrectionGroup").replaceChildren(
+      new Option("全部行业组", ""),
+      ...catalog.map((c) => new Option(c.group, c.group)),
+    );
+    renderTagPicker("initial");
+    renderTagPicker("correction");
+  }
+
+  bind();
+  initCatalogControls();
+  setView(query.get("view") === "intake" ? "intake" : "production", { updateUrl: false });
+
+  return {
+    render,
+    setView,
+    state: intakeState,
+    invalidate() {
+      writeGuard.invalidate();
+      assetsGuard.invalidate();
+      detailGuard.invalidate();
+      matchGuard.invalidate();
+      for (const key of Object.keys(intakeState.busy)) intakeState.busy[key] = false;
+      intakeState.assets = [];
+      intakeState.selectedAssetIds.clear();
+      intakeState.matchResult = null;
+      render();
+    },
+    refreshAssets,
+  };
 }
 
 init();

@@ -1,16 +1,23 @@
 import {
   ApiError,
   isPlainObject,
+  LOW_CONFIDENCE_THRESHOLD,
   parseConfirmResponse,
+  parseCorrectionRequest,
+  parseIntakeRequest,
   parseLocalPreviewResponse,
   parseLocalRecommendResponse,
+  parseMatchQuery,
+  parseMatchResult,
   parsePhoto,
   parsePhotoListResponse,
   parsePlaybackResponse,
   parsePreviewResponse,
   parseRecommendResponse,
+  parseReviewRequest,
   parseShop,
   parseUploadResponse,
+  parseVideo,
 } from "./contract.js";
 import { createMockFetch } from "./mock.js";
 
@@ -114,6 +121,7 @@ export function createApiClient(getSettings, fetchImpl) {
       const bodyObj = isPlainObject(payload) ? payload : {};
       const code =
         (typeof bodyObj.code === "string" && bodyObj.code) ||
+        (typeof bodyObj.error === "string" && bodyObj.error) ||
         STATUS_CODE_FALLBACK[response.status] ||
         `HTTP_${response.status}`;
       const retryable =
@@ -155,6 +163,52 @@ export function createApiClient(getSettings, fetchImpl) {
     },
     getCatalog() {
       return request("/api/industry-catalog",{parse:data=>data});
+    },
+    intakeVideo(payload, { signal, idempotencyKey } = {}) {
+      const body = parseIntakeRequest(payload);
+      return request("/api/videos", {
+        method: "POST",
+        body,
+        idempotencyKey: idempotencyKey || newIdempotencyKey("intake"),
+        parse: parseVideo,
+        signal,
+      });
+    },
+    getVideo(videoId, { signal } = {}) {
+      return request(`/api/videos/${encodeURIComponent(videoId)}`, {
+        parse: parseVideo,
+        signal,
+      });
+    },
+    correctVideo(videoId, payload, { signal, idempotencyKey } = {}) {
+      const body = parseCorrectionRequest(payload);
+      return request(`/api/videos/${encodeURIComponent(videoId)}/corrections`, {
+        method: "POST",
+        body,
+        idempotencyKey: idempotencyKey || newIdempotencyKey("correct"),
+        parse: parseVideo,
+        signal,
+      });
+    },
+    reviewVideo(videoId, payload, { signal, idempotencyKey } = {}) {
+      const body = parseReviewRequest(payload);
+      return request(`/api/videos/${encodeURIComponent(videoId)}/reviews`, {
+        method: "POST",
+        body,
+        idempotencyKey: idempotencyKey || newIdempotencyKey("review"),
+        parse: parseVideo,
+        signal,
+      });
+    },
+    matchVideos(payload, { signal, idempotencyKey } = {}) {
+      const body = parseMatchQuery(payload);
+      return request("/api/videos/match", {
+        method: "POST",
+        body,
+        idempotencyKey: idempotencyKey || newIdempotencyKey("vmatch"),
+        parse: parseMatchResult,
+        signal,
+      });
     },
     createShop({ name, category = "hotpot", signal, identity=false }) {
       return request("/api/shops", {
@@ -413,7 +467,7 @@ export function decision(r, passed, reason) {
   return {attempt:r.attempt,outputHash:r.outputHash,passed,reason:reason.trim() || "OK"};
 }
 
-import {industryError, industries, industryFields, resolveShop} from "./slots.js";
+import {catalogIdentity, industryError, industries, industryFields, resolveShop} from "./slots.js";
 
 export function batchExclusion(match,bindings=[],category="hotpot") {
   const mismatch = industryError(match,category);
@@ -447,7 +501,7 @@ export async function verifyArtifact(blob,ext,result) {
       sha256Bytes(new Uint8Array(await blob.arrayBuffer()))===result.outputHash) return blob;
   throw Error("文件类型、清单或摘要不符，已阻止下载");
 }
-import { sha256Bytes } from "./sha256.js";
+import { canonicalJson, sha256Bytes } from "./sha256.js";
 
 export function inspectionLink(page,store,attempt) {
   const url = new URL(page);
@@ -520,4 +574,144 @@ export async function readShopWorkspace(client,id,generic=false) {
   if (!Array.isArray(rec?.matches)) throw Error("推荐列表响应异常，请重新加载");
   if (!Array.isArray(templates)) throw Error("模板列表响应异常，请重新加载");
   return {list,rec,templates};
+}
+
+export function describeVideoLabels(labels, review) {
+  const count = labels?.industries?.length || 0;
+  const confidence = typeof labels?.confidence === "number" ? labels.confidence : 0;
+  const low = confidence < LOW_CONFIDENCE_THRESHOLD;
+  const level = count === 0 ? "unknown" : count > 1 ? "mixed" : low ? "low" : "normal";
+  const warning = review === "pending" || level !== "normal";
+  const industryText = count === 0 ? "未知行业（待标注/纠正）" : count > 1 ? `混合行业（${count} 项，须逐项核证）` : "单一行业";
+  const confidenceText = `置信度 ${confidence.toFixed(2)}${low ? "（低置信 <0.80）" : ""}`;
+  return { level, warning, low, industryText, confidenceText };
+}
+
+export function resolveShopTagId(shop) {
+  if (!shop) return "";
+  return shop.tagId || industries.get(shop.category)?.tagId || shop.category || "";
+}
+
+export function evaluateVideoProductionGate(video, { shop = null, tenant = "", catalogVersion = 0, revoked = false, expired = false } = {}) {
+  const reasons = [];
+  if (!video || typeof video !== "object") {
+    return { allowed: false, reasons: ["未选择已入库视频"] };
+  }
+  const expectedTenant = tenant || shop?.tenant || "";
+  if (expectedTenant && video.tenant !== expectedTenant) reasons.push("跨租户视频禁止在本店使用");
+  if (revoked) reasons.push("授权已撤销，立即阻断生产、预览、入批与交付");
+  if (expired) reasons.push("授权已到期，须重新取得授权");
+  if (video.usage !== "production") reasons.push("参考用途（reference）素材禁止进入生成或入批");
+  if (video.review === "pending") reasons.push("标签待复核（pending），复核通过前禁止生产使用");
+  if (video.review === "rejected") reasons.push("复核已驳回（rejected），须重新纠正并复核");
+  const pairs = Array.isArray(video.labels?.industries) ? video.labels.industries : [];
+  if (!pairs.length) reasons.push("行业未知（industries 为空），须人工纠正并复核通过");
+  if (catalogVersion && video.labels?.catalogVersion !== catalogVersion) {
+    reasons.push(`目录版本不一致（视频 v${video.labels?.catalogVersion} / 当前 v${catalogVersion}），须重新纠正`);
+  }
+  const shopTagId = resolveShopTagId(shop);
+  if (shopTagId && pairs.length && !pairs.some((p) => p.tagId === shopTagId)) {
+    reasons.push("行业与当前门店不符：specific 须来源含目标，cross/generic 须模板显式声明目标标签");
+  }
+  return { allowed: reasons.length === 0, reasons };
+}
+
+export function evaluateReviewGate(video, { decision, reason = "", verified = false } = {}) {
+  const reasons = [];
+  if (!video) return { allowed: false, needsVerification: false, reasons: ["请先选择视频"] };
+  if (video.review !== "pending") reasons.push("仅待复核（pending）状态可审批；已通过或已驳回须先提交标签纠正重置为待复核");
+  if (!reason.trim()) reasons.push("请填写复核理由");
+  let needsVerification = false;
+  if (decision === "approved") {
+    const count = video.labels?.industries?.length || 0;
+    if (count === 0) reasons.push("未知行业（industries 为空）不得批准，请先提交多选纠正");
+    needsVerification = count > 1 || (video.labels?.confidence ?? 0) < LOW_CONFIDENCE_THRESHOLD;
+    if (needsVerification && !verified) reasons.push("混合行业或低置信度（<0.80）须人工逐项核证并勾选确认");
+  }
+  return { allowed: reasons.length === 0, needsVerification, reasons };
+}
+
+function formatPair(pair) {
+  const found = [...industries.values()].find((c) => c.tagId === pair.tagId);
+  return found ? `${found.group} · ${found.tag}` : `${pair.groupId}/${pair.tagId}`;
+}
+
+export function diffVideoLabels(before, after) {
+  const changes = [];
+  const beforePairs = new Map((before?.industries || []).map((p) => [p.tagId, p]));
+  const afterPairs = new Map((after?.industries || []).map((p) => [p.tagId, p]));
+  const addedIndustries = [...afterPairs.values()].filter((p) => !beforePairs.has(p.tagId)).map(formatPair);
+  const removedIndustries = [...beforePairs.values()].filter((p) => !afterPairs.has(p.tagId)).map(formatPair);
+  if (addedIndustries.length) changes.push(`新增行业：${addedIndustries.join("、")}`);
+  if (removedIndustries.length) changes.push(`移除行业：${removedIndustries.join("、")}`);
+  for (const [key, label] of [["scenes", "场景"], ["sellingPoints", "卖点"], ["shots", "镜头"], ["replaceableTypes", "可替换类型"]]) {
+    const prev = new Set(before?.[key] || []);
+    const next = new Set(after?.[key] || []);
+    const added = [...next].filter((x) => !prev.has(x));
+    const removed = [...prev].filter((x) => !next.has(x));
+    if (added.length) changes.push(`${label} +${added.join("、")}`);
+    if (removed.length) changes.push(`${label} -${removed.join("、")}`);
+  }
+  if (before?.confidence !== after?.confidence) changes.push(`置信度 ${before?.confidence} → ${after?.confidence}`);
+  if (before?.catalogVersion !== after?.catalogVersion) changes.push(`目录版本 v${before?.catalogVersion} → v${after?.catalogVersion}`);
+  if (canonicalJson(before?.evidence || []) !== canonicalJson(after?.evidence || [])) changes.push("标注依据（证据）已更新");
+  if (!changes.length) changes.push("标签快照无变化");
+  return { addedIndustries, removedIndustries, changes };
+}
+
+export function searchCatalogTags({ query = "", groupId = "", limit = 120 } = {}) {
+  const value = String(query || "").trim().toLowerCase();
+  const legacyByTag = new Map();
+  for (const [legacyKey, tagId] of Object.entries(catalogIdentity.legacy || {})) {
+    if (!legacyByTag.has(tagId)) legacyByTag.set(tagId, []);
+    legacyByTag.get(tagId).push(legacyKey);
+  }
+  const groupsById = new Map(Object.entries(catalogIdentity.groups || {}).map(([name, g]) => [g.id, { name, ...g }]));
+  const results = [];
+  for (const [tag, entry] of Object.entries(catalogIdentity.tags || {})) {
+    const group = groupsById.get(entry.groupId);
+    if (!group) continue;
+    if (groupId && entry.groupId !== groupId && group.name !== groupId) continue;
+    const legacyKeys = legacyByTag.get(entry.id) || [];
+    const active = entry.active === true && group.active === true;
+    const haystack = [tag, group.name, entry.id, entry.groupId, ...(entry.aliases || []), ...(group.aliases || []), ...legacyKeys]
+      .map((s) => String(s).toLowerCase());
+    if (value && !haystack.some((s) => s.includes(value))) continue;
+    results.push({ tag, group: group.name, tagId: entry.id, groupId: entry.groupId, active, aliases: entry.aliases || [], legacyKeys });
+    if (results.length >= limit) break;
+  }
+  return results;
+}
+
+export function createAsyncGuard(readScope) {
+  let seq = 0;
+  return {
+    next() {
+      seq += 1;
+      return { seq, snapshot: canonicalJson(readScope()) };
+    },
+    invalidate() {
+      seq += 1;
+    },
+    current(token) {
+      return Boolean(token) && token.seq === seq && token.snapshot === canonicalJson(readScope());
+    },
+  };
+}
+
+export function explainNoMatch({ result, video, shop, revoked = false, expired = false } = {}) {
+  const reasons = [];
+  if (result?.status === "matched") return reasons;
+  const missing = [...new Set(result?.missingSlots || [])];
+  if (missing.length) reasons.push(`缺少必选槽位：${missing.join("、")}（请补片或选择合规通用模板）`);
+  const gate = evaluateVideoProductionGate(video, { shop, revoked, expired });
+  if (video) {
+    for (const reason of gate.reasons) reasons.push(`当前视频不可匹配：${reason}`);
+  } else {
+    reasons.push("未选择具体视频：服务端仅返回已授权且适用候选的缺项，无权候选会被静默排除");
+  }
+  if (!missing.length) {
+    reasons.push("服务端未返回槽位缺项：当前门店与渠道下无已授权、已复核通过且关联模板版本的适用候选，请补片、确认授权或选择合规通用模板");
+  }
+  return reasons;
 }

@@ -962,6 +962,7 @@ export const catalogFixture = {catalogVersion:1,catalog:[
 
 const profiles = new Map(industries);
 export const catalog = [];
+export const catalogIdentity = {version:0,sourceSha256:"",groups:{},tags:{},legacy:{}};
 export const genericDemo = {id:"demo-overview",name:"通用展示（已授权测试占位）",
   slots:["general"],ms:5000,applicable:[]};
 
@@ -1007,6 +1008,11 @@ export function configureCatalog(payload) {
   }
   industries.clear();
   for (const [key,value] of next) industries.set(key,value);
+  catalogIdentity.version = catalogVersion;
+  catalogIdentity.sourceSha256 = identity.sourceSha256;
+  catalogIdentity.groups = identity.groups;
+  catalogIdentity.tags = identity.tags;
+  catalogIdentity.legacy = identity.legacy;
   catalog.splice(0,catalog.length,...rows);
   genericDemo.applicable = [...industries].filter(([,c])=>c.active && !c.batch.length).map(([id])=>id);
 }

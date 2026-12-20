@@ -1,6 +1,17 @@
-# ShopFlow 员工工作台（FE02：首屏建档 → 分类上传 → 模板推荐与原片确认）
+# ShopFlow 员工工作台（FE02 门店短视频制作 + FE07 视频入库与标签复核）
 
-零构建原生前端（HTML + CSS + 原生 ES Module JS），无第三方运行时依赖。**默认直连同源真实服务**（对齐集成提交 当前版本 的 `services/api` 与 `contracts/openapi.local.json`），仅当 URL 显式携带 `?mock=1` 时才进入明确标识的模拟模式。
+零构建原生前端（HTML + CSS + 原生 ES Module JS），无第三方运行时依赖。**默认直连同源真实服务**（对齐 `services/api`、`contracts/openapi.local.json` 与 `contracts/openapi.intake.json`），仅当 URL 显式携带 `?mock=1` 时才进入明确标识的模拟模式。
+
+## FE07 视频入库与标签复核工作台
+
+- 入口：顶栏下方「视频入库与标签复核」页签、制作页顶部入口卡片，或 URL `?view=intake`（可与 `?mock=1` 叠加）。
+- 手工导入与授权：选择本地视频后仅在浏览器计算原始字节 SHA-256（`sourceHash`）并本地预览；填写 `intake`（`manual_import` / `authorized_fetch`）、已暂存句柄 `sourceRef`、`grantId`、`sourceEvidence`，明确区分 `reference`（参考用途，显著标黄并禁止生成/入批）与 `production`（可用于生产）。
+- 免预填行业：默认不选行业（`industries=[]`、`confidence=0`），绝不用当前门店行业代替视频分类；也可按 45 组 782 标签（含 `aliases` / `active` / `legacy`）搜索并多选已知真值。
+- 自动标签、证据与置信度：展示 `labels` 的行业大类/细分、场景、卖点、镜头、可替换类型、`evidence` 与 `confidence`；`pending`、未知行业、混合行业或置信度 `<0.80` 均标黄警示。
+- 多选纠正与复核：`POST /api/videos/{videoId}/corrections` 全量替换 `labels` 并附 `expectedRevision` 与 `reason`，重置为 `pending`；`POST /api/videos/{videoId}/reviews` 支持 `approved` / `rejected`（未知行业禁批，混合/低置信须勾选人工核证）。版本历史展示每次事件的 actor、Unix 时间、理由与前后标签差异。
+- 按店匹配与门禁：`POST /api/videos/match` 使用当前门店有效已授权素材；`no_match` 逐项列出缺必选槽位及本地可判定的参考用途/待复核/已驳回/未授权/已撤权/行业不符原因。
+- 隔离与真实边界：上传、回读、纠正、复核、匹配均按租户/身份/门店/请求序号隔离，迟到响应不跨店回写。真实后端未注册 `/api/videos*` 时如实提示 404/501，不伪造成功。
+- 已知契约/后端缺口（详见 FE07 交付报告）：`/api/videos*` 未在 `services/api/server.py` 注册；契约无二进制暂存上传接口、无独立自动标注触发字段/接口、无视频列表接口、无视频撤权接口，且 `Labels.evidence` 要求至少 1 条。所有新逻辑均复用 `services/api/webstatic.py` 已放行的现有 `src/*.js` 模块。
 
 ## 目录结构
 
