@@ -1,0 +1,87 @@
+"""Launch only this checkout's BE02. Ctrl+C stops only the child we started."""
+import argparse
+from http.client import HTTPConnection
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+root = Path(__file__).resolve().parents[2]
+parser = argparse.ArgumentParser()
+parser.add_argument("--port", type=int, default=0)
+parser.add_argument("--data-dir", type=Path)
+parser.add_argument("--accept", action="store_true")
+args = parser.parse_args()
+if args.accept and (args.port or args.data_dir):
+    parser.error("Acceptance requires an isolated port and temporary data")
+
+
+def check(port, path):
+    conn = HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET", path)
+        res = conn.getresponse()
+        if res.status != 200 or res.getheader("X-ShopFlow-Mock"):
+            raise RuntimeError(path)
+        return res.read()
+    finally:
+        conn.close()
+
+
+def launch(tmp):
+    data = args.data_dir.resolve() if args.data_dir else tmp/"db"
+    entry = root/"services/api/server.py"
+    cmd = [sys.executable, "-B", str(entry), "--host", "127.0.0.1", "--port", str(args.port),
+           "--data-dir", str(data)]
+    env = {k:v for k,v in os.environ.items() if not k.startswith("SHOPFLOW_")}
+    with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, cwd=root, env=env) as child:
+        try:
+            line = child.stdout.readline().strip()
+            prefix = "LISTENING http://127.0.0.1:"
+            if not line.startswith(prefix):
+                raise RuntimeError("No listening address from server")
+            port = int(line[len(prefix):])
+            health = json.loads(check(port, "/health"))
+            page = "/web/index.html"
+            if (child.poll() is not None or health["service"] != "shopflow-api"
+                    or health["status"] != "ok" or check(port, page) != (root/"apps/web/index.html").read_bytes()):
+                raise RuntimeError("Unexpected service or page")
+            url = f"http://127.0.0.1:{port}{page}"
+            print(entry, child.pid, url, "health OK", health["video_status"], flush=True)
+            if not args.accept:
+                while child.poll() is None:
+                    time.sleep(.5)
+                raise RuntimeError("Server exited")
+            from photos import photos
+            from PIL import Image, ImageOps
+            for role, raw in photos():
+                (tmp/(role+".png")).write_bytes(raw)
+            with Image.open(tmp/"dish.png") as image:
+                ImageOps.flip(image).save(tmp/"extra.png")
+            evidence = tempfile.mkdtemp(prefix="shopflow-evidence-")
+            print("Evidence:", evidence, flush=True)
+            chrome = os.getenv("CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+            with subprocess.Popen([chrome, "--headless", "--no-first-run", "--disable-sync",
+                                   "--disable-background-networking", "--remote-debugging-port=0",
+                                   "--user-data-dir="+str(tmp/"profile"), "about:blank"]) as browser:
+                try:
+                    result = subprocess.run(["node", str(Path(__file__).with_name("accept.mjs")), url,
+                                             str(tmp), evidence], timeout=90)
+                    if result.returncode:
+                        raise SystemExit(result.returncode)
+                finally:
+                    if browser.poll() is None:
+                        browser.terminate()
+        finally:
+            if child.poll() is None:
+                child.terminate()
+
+
+try:
+    with tempfile.TemporaryDirectory() as temp:
+        launch(Path(temp))
+except KeyboardInterrupt:
+    print("Stopped")
