@@ -165,7 +165,8 @@ function normalizeHints(raw) {
 }
 
 function resolveVideoFields(payload) {
-  const hasVideo = payload?.has_video === true;
+  const media = typeof payload?.original === "string" && payload.original.startsWith("/v1/playback/media/");
+  const hasVideo = payload?.has_video === true || (payload?.has_video === undefined && media);
   const videoStatus = typeof payload?.video_status === "string"
     ? payload.video_status
     : hasVideo ? "available" : "not_available";
@@ -173,7 +174,7 @@ function resolveVideoFields(payload) {
     ? payload.video.trim()
     : isPlainObject(payload?.video) && isNonEmptyString(payload.video.url)
       ? payload.video.url.trim()
-      : "";
+      : media ? payload.original : "";
   const photoLike = /\.(png|jpe?g|webp|gif|bmp)$/i.test(rawVideo) || /\/photos\/[^/]+\/content(?:\?|$)/.test(rawVideo);
   return {
     hasVideo: hasVideo && Boolean(rawVideo) && !photoLike,

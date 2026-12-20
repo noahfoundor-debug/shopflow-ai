@@ -168,6 +168,7 @@ preview = schema(dict(shop_id="A", category="hotpot", video_note="note", **video
 preview["properties"].update(flags, video=dict(type="null"), original=dict(type=["string","null"]),
                              photos=dict(type="array", items=photo), count=dict(type="integer", minimum=0))
 preview["required"] = list(preview["properties"])
+flags = dict(has_video=dict(type="boolean"), video_status=dict(type="string",enum=["available","not_available"]))
 rec.update(flags, video_note=schema("note"), photo_count=dict(type="integer", minimum=0),
            original_preview=preview, missing_hints=hints)
 strings = dict(type="array", items=schema("slot"))
@@ -175,4 +176,24 @@ match.update(flags, template_id=schema("id"), template_name=schema("name"), rank
              score=dict(type="number", minimum=0, maximum=100), reasons=strings, covered_slots=strings,
              missing_slots=strings, missing_hints=hints, duration_ms=schema(1),
              aspect_ratio=dict(type="string", enum=["9:16","16:9"]))
+rec["matches"]["items"]["allOf"] = [{
+    "if":{"required":["has_video"],"properties":{"has_video":{"const":True}}},
+    "then":{"required":["duration_ms","video_status"],"properties":{
+        "sourceHash":{"pattern":"^[a-f0-9]{64}$"},"original":{"pattern":"^/v1/playback/media/"},
+        "video_status":{"const":"available"}}},
+    "else":{"properties":{"video_status":{"const":"not_available"}}}
+}]
+for op_name in ("preview","playback","confirm"):
+    lp["/v1/"+op_name]["post"]["security"] = dev + [{"session":[]}]
+lp["/v1/playback"]["post"]["parameters"].append({
+    "in":"header","name":"X-Played-Ranges","required":True,
+    "description":"JSON milliseconds from HTMLMediaElement.played after ended. Total gap <= min(250,max(150,round(duration_ms*0.02))).",
+    "content":{"application/json":{"schema":dict(type="array",minItems=1,items=dict(
+        type="array",minItems=2,maxItems=2,items=dict(type="number",minimum=0)))}}})
+lp["/v1/playback/media/{token}"] = {
+    method:dict(operationId=method+"OriginalMedia",security=[],parameters=[
+        {"in":"path","name":"token","required":True,"schema":schema("token")},
+        {"in":"header","name":"Range","schema":dict(type="string",pattern=r"^bytes=([0-9]+-[0-9]*|-[0-9]+)$")}],
+        responses={str(k):dict(description=v) for k,v in [(200,"MP4"),(206,"Partial MP4"),(403,"Denied"),(416,"Unsatisfiable")]})
+    for method in ("get","head")}
 (root/"openapi.local.json").write_bytes((json.dumps(local, ensure_ascii=False, indent=2)+"\n").encode())

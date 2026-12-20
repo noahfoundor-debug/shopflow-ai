@@ -43,6 +43,7 @@ def launch(tmp):
         folder = tmp/"preview"
         folder.mkdir()
         generate(folder/"hotpot-classic.mp4", 15)
+        generate(folder/"hotpot-promo.mp4", 12, "640x360")
         cmd.extend(["--preview-dir", str(folder)])
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, cwd=root, env=env) as child:
         try:
@@ -65,7 +66,10 @@ def launch(tmp):
             from photos import photos
             from gates import pot_png
             (tmp/"pot.png").write_bytes(pot_png())
-            from PIL import Image, ImageOps
+            from PIL import Image, ImageOps, ImageDraw
+            menu = Image.new("RGB",(1080,1440),"#f7eee0")
+            ImageDraw.Draw(menu).multiline_text((80,130),"MENU\n\nHot pot  58\nDish  18",font_size=100,fill="#832611")
+            menu.save(tmp/"menu.png")
             for role, raw in photos():
                 (tmp/(role+".png")).write_bytes(raw)
             with Image.open(tmp/"dish.png") as image:
@@ -91,6 +95,8 @@ def launch(tmp):
                     expected = {(slot,sha256((tmp/(role+".png")).read_bytes()).hexdigest())
                                 for role,slot in [("dish","dish"),("extra","dish"),
                                                   ("sign","signature"),("store","storefront"),("pot","pot")]}
+                    if args.video:
+                        expected.add(("menu",sha256((tmp/"menu.png").read_bytes()).hexdigest()))
                     if len({r[0] for r in rows}) != 1 or {(r[1],r[2]) for r in rows} != expected:
                         raise SystemExit("FAIL stored browser categories or digests")
                     print("PASS browser photo storage")

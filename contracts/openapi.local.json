@@ -636,14 +636,12 @@
                             }
                           },
                           "has_video": {
-                            "type": "boolean",
-                            "enum": [
-                              false
-                            ]
+                            "type": "boolean"
                           },
                           "video_status": {
                             "type": "string",
                             "enum": [
+                              "available",
                               "not_available"
                             ]
                           },
@@ -728,18 +726,54 @@
                               "16:9"
                             ]
                           }
-                        }
+                        },
+                        "allOf": [
+                          {
+                            "if": {
+                              "required": [
+                                "has_video"
+                              ],
+                              "properties": {
+                                "has_video": {
+                                  "const": true
+                                }
+                              }
+                            },
+                            "then": {
+                              "required": [
+                                "duration_ms",
+                                "video_status"
+                              ],
+                              "properties": {
+                                "sourceHash": {
+                                  "pattern": "^[a-f0-9]{64}$"
+                                },
+                                "original": {
+                                  "pattern": "^/v1/playback/media/"
+                                },
+                                "video_status": {
+                                  "const": "available"
+                                }
+                              }
+                            },
+                            "else": {
+                              "properties": {
+                                "video_status": {
+                                  "const": "not_available"
+                                }
+                              }
+                            }
+                          }
+                        ]
                       }
                     },
                     "has_video": {
-                      "type": "boolean",
-                      "enum": [
-                        false
-                      ]
+                      "type": "boolean"
                     },
                     "video_status": {
                       "type": "string",
                       "enum": [
+                        "available",
                         "not_available"
                       ]
                     },
@@ -1685,7 +1719,16 @@
             }
           }
         },
-        "description": "空绑定或缺必选仅可预览授权原片及缺项占位，补齐须新增版本并重新播放。"
+        "description": "空绑定或缺必选仅可预览授权原片及缺项占位，补齐须新增版本并重新播放。",
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/v1/playback": {
@@ -1701,6 +1744,29 @@
               "minLength": 1
             },
             "example": "playback-1"
+          },
+          {
+            "in": "header",
+            "name": "X-Played-Ranges",
+            "required": true,
+            "description": "JSON milliseconds from HTMLMediaElement.played after ended. Total gap <= min(250,max(150,round(duration_ms*0.02))).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "array",
+                    "minItems": 2,
+                    "maxItems": 2,
+                    "items": {
+                      "type": "number",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
           }
         ],
         "responses": {
@@ -2014,7 +2080,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/v1/confirm": {
@@ -2378,7 +2453,16 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ]
       }
     },
     "/v1/batch": {
@@ -5453,6 +5537,82 @@
           },
           "415": {
             "description": "UNSUPPORTED_MEDIA"
+          }
+        }
+      }
+    },
+    "/v1/playback/media/{token}": {
+      "get": {
+        "operationId": "getOriginalMedia",
+        "security": [],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "schema": {
+              "type": "string",
+              "pattern": "^bytes=([0-9]+-[0-9]*|-[0-9]+)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MP4"
+          },
+          "206": {
+            "description": "Partial MP4"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "416": {
+            "description": "Unsatisfiable"
+          }
+        }
+      },
+      "head": {
+        "operationId": "headOriginalMedia",
+        "security": [],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "token",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "in": "header",
+            "name": "Range",
+            "schema": {
+              "type": "string",
+              "pattern": "^bytes=([0-9]+-[0-9]*|-[0-9]+)$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "MP4"
+          },
+          "206": {
+            "description": "Partial MP4"
+          },
+          "403": {
+            "description": "Denied"
+          },
+          "416": {
+            "description": "Unsatisfiable"
           }
         }
       }

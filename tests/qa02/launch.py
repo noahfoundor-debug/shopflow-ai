@@ -13,10 +13,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-CANDIDATES = (
-    ("931842c", "BE02 931842c"),
-    ("139ded6", "集成分支提取 139ded6"),
-)
+CANDIDATES = (("HEAD", "current worktree"),)
 LISTEN_RE = re.compile(r"LISTENING http://(\S+):(\d+)")
 VERSION_RE = re.compile(r'^SERVICE_VERSION\s*=\s*"([^"]+)"', re.M)
 
@@ -81,22 +78,6 @@ def _full_hash(commit):
     return proc.stdout.decode("utf-8", "replace").strip()
 
 
-def _extract(commit, dest):
-    proc = _git(["archive", "--format=tar", commit, "services/api"])
-    if proc.returncode != 0:
-        raise LaunchError(commit, "git-archive", proc.stderr.decode("utf-8", "replace").strip() or "archive failed")
-    if not proc.stdout:
-        raise LaunchError(commit, "git-archive", "empty archive")
-    try:
-        tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:").extractall(dest)
-    except tarfile.TarError as exc:
-        raise LaunchError(commit, "extract", str(exc))
-    server = dest / "services" / "api" / "server.py"
-    if not server.is_file():
-        raise LaunchError(commit, "services/api", "server.py is not in this commit")
-    return server.parent
-
-
 def _source_version(api_dir):
     text = (api_dir / "server.py").read_text(encoding="utf-8")
     match = VERSION_RE.search(text)
@@ -117,17 +98,18 @@ def _start_one(commit, label, forbidden_pids):
     data_dir = Path(tempfile.mkdtemp(prefix="qa02-data-"))
     proc = None
     try:
-        api_dir = _extract(full, extract_dir)
+        api_dir = ROOT / "services" / "api"
         version = _source_version(api_dir)
         flags = 0
         if os.name == "nt":
             flags = subprocess.CREATE_NEW_PROCESS_GROUP
         proc = subprocess.Popen(
-            [sys.executable, "-B", "server.py", "--port", "0", "--data-dir", str(data_dir)],
+            [sys.executable, "-B", "server.py", "--host", "127.0.0.1", "--port", "0", "--data-dir", str(data_dir)],
             cwd=str(api_dir),
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             creationflags=flags,
+            env={k:v for k,v in os.environ.items() if not k.startswith("SHOPFLOW_")},
         )
         stdout, stderr = [], []
         threading.Thread(target=_pump, args=(proc.stdout, stdout), daemon=True).start()

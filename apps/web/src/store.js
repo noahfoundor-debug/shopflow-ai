@@ -91,11 +91,15 @@ export function createStore(win = globalThis) {
     },
     getDraft(shopKey) {
       if (!shopKey) return {};
-      return readJson(local, `${PREFIX}.draft.${shopKey}`, {}) || {};
+      const key = `${PREFIX}.draft.${shopKey}`;
+      return {...readJson(local,key,{}), ...readJson(session,key,{})};
     },
     saveDraft(shopKey, draft) {
       if (!shopKey) return;
-      safeSet(local, `${PREFIX}.draft.${shopKey}`, JSON.stringify(draft));
+      const key = `${PREFIX}.draft.${shopKey}`;
+      const {previewByKey,confirmationByKey,...publicDraft} = draft;
+      safeSet(local,key,JSON.stringify(publicDraft));
+      safeSet(session,key,JSON.stringify({previewByKey,confirmationByKey}));
     },
   };
 }

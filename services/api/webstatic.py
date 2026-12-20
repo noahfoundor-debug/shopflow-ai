@@ -1,7 +1,7 @@
 """Read-only static file whitelist for apps/web (BE02).
 
 Whitelist is derived from the actual workbench page modules in frontend
-commit 36a4222 (apps/web/index.html, apps/web/styles.css and the exact
+commit current (apps/web/index.html, apps/web/styles.css and the exact
 modules imported by index.html -> src/app.js -> ./api.js/contract.js/
 placeholder.js/sha256.js/slots.js/store.js). Everything else (README.md,
 package.json, tests/**, unlisted src files, assets, hidden files and
@@ -11,11 +11,13 @@ import re
 from pathlib import Path
 from urllib.parse import unquote
 
-# Exact relative paths referenced/loaded by the 36a4222 workbench page.
+# Exact relative paths referenced/loaded by the current workbench page.
 STATIC_WHITELIST = frozenset({
     "index.html",
     "styles.css",
     "src/app.js",
+    "src/mock.js",
+    "src/playback.js",
     "src/api.js",
     "src/contract.js",
     "src/placeholder.js",

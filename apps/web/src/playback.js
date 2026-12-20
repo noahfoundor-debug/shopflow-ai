@@ -46,8 +46,9 @@ export function timeRangesToMs(timeRanges, durationMs = 0) {
 }
 
 export function evaluatePlayedCoverage(playedRanges, durationMs, options = {}) {
-  const edgeToleranceMs = options.edgeToleranceMs ?? EDGE_TOLERANCE_MS;
-  const maxGapMs = options.maxGapMs ?? FRAME_GAP_TOLERANCE_MS;
+  const tolerance = Math.min(EDGE_TOLERANCE_MS, Math.max(150, Math.round(durationMs * 0.02)));
+  const edgeToleranceMs = options.edgeToleranceMs ?? tolerance;
+  const maxGapMs = options.maxGapMs ?? tolerance;
   const duration = toFiniteMs(durationMs);
   const merged = mergePlayedRanges(playedRanges);
 
@@ -98,10 +99,13 @@ export function evaluatePlayedCoverage(playedRanges, durationMs, options = {}) {
   const ratio = Math.min(1, coveredMs / duration);
   const startsAtHead = merged[0][0] <= edgeToleranceMs;
   const endsAtTail = merged[merged.length - 1][1] >= duration - edgeToleranceMs;
-  const covered = startsAtHead && endsAtTail && gaps.length === 0;
+  const withinDuration = merged[merged.length - 1][1] <= duration + tolerance;
+  const covered = withinDuration && startsAtHead && endsAtTail && gaps.length === 0 && coveredMs >= duration - tolerance;
 
   let reason = "";
-  if (!startsAtHead) {
+  if (!withinDuration) {
+    reason = "播放区间超过原片时长";
+  } else if (!startsAtHead) {
     reason = `片头 0–${merged[0][0]}ms 未播放`;
   } else if (gaps.length > 0) {
     const [gapStart, gapEnd] = gaps[0];
@@ -110,6 +114,7 @@ export function evaluatePlayedCoverage(playedRanges, durationMs, options = {}) {
     reason = `片尾 ${merged[merged.length - 1][1]}–${duration}ms 未播放`;
   }
 
+  if (!covered && !reason) reason = "累计未播时长超过容差，请完整重播";
   return { covered, ratio, coveredMs, durationMs: duration, mergedRanges: merged, gaps, reason };
 }
 

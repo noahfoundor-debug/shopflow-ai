@@ -3,7 +3,7 @@
 
 Starts real subprocess servers on 127.0.0.1 with temporary data dirs and a
 temporary preview-dir containing MP4 fixtures generated on the fly via the
-integration tool tests/integration/media.py from commit 139ded6 (nothing is
+integration tool tests/integration/media.py from commit current (nothing is
 written into the repository). Prints actual HTTP status codes and snippets.
 
 Run from repo root:
@@ -197,7 +197,7 @@ def main():
             "POST", "/web/README.md", b"x"), ["code", "message"], expect=405)
 
         # ---------------- video server with temporary preview-dir ----------------
-        print("\n== generating real temporary MP4 fixtures via 139ded6 tests/integration/media.py ==")
+        print("\n== generating real temporary MP4 fixtures via current tests/integration/media.py ==")
         fixtures = realmedia.generate_template_fixtures(preview_dir)
         for tid, info in fixtures.items():
             print("    %s: duration_ms=%s size=%s sha256=%s fixture=%s" % (
@@ -423,9 +423,9 @@ def main():
         assert seg_event not in log_text
         assert "/v1/playback/media/[redacted]" in log_text
 
-        # ---------------- static frontend whitelist real HTTP (36a4222 files) ----------------
-        print("\n== static whitelist HTTP with 36a4222 workbench files (temp web root) ==")
-        realmedia.materialize_frontend_36a4222(web_dir)
+        # ---------------- static frontend whitelist real HTTP (current files) ----------------
+        print("\n== static whitelist HTTP with current workbench files (temp web root) ==")
+        realmedia.materialize_frontend_current(web_dir)
         static_data = tempfile.mkdtemp(prefix="shopflow-be02-manual-static-")
         try:
             db.init_db(Path(static_data) / "shopflow.sqlite3")

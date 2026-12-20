@@ -437,8 +437,9 @@ function renderRecommendations() {
 
   for (const match of matches) {
     const key = match.key;
-    const isSelected = state.selectedKey === key;
-    const evalBindings = isSelected ? state.bindings : defaultBindingsForMatch(match, state.photos);
+    const isActive = state.selectedKey === key;
+    const isSelected = Boolean(state.itemByKey[key]);
+    const evalBindings = isActive ? state.bindings : store.getDraft(shopKey()).bindingsByKey?.[key] || defaultBindingsForMatch(match, state.photos);
     const evaluation = evaluateTemplate(match, evalBindings, state.photos);
     const card = document.createElement("article");
     card.className = `template-card${isSelected ? " is-selected" : ""}`;
@@ -530,9 +531,25 @@ function renderRecommendations() {
     const selectButton = document.createElement("button");
     selectButton.type = "button";
     selectButton.className = isSelected ? "btn btn-small" : "btn btn-small btn-primary";
-    selectButton.textContent = isSelected ? "已选择（查看下方预览）" : "选择模板";
+    selectButton.textContent = isActive ? "正在编辑" : isSelected ? "切换到此模板" : "添加模板";
+    selectButton.dataset.action = "select";
     selectButton.onclick = () => selectTemplate(key, { scroll: true });
     body.append(selectButton);
+    if (isSelected) {
+      const remove = document.createElement("button");
+      remove.className = "btn btn-small btn-ghost";
+      remove.type = "button";
+      remove.dataset.action = "remove";
+      remove.textContent = "移除";
+      remove.onclick = () => removeTemplate(key);
+      body.append(remove);
+      if (store.getDraft(shopKey()).confirmationByKey?.[key]) {
+        const badge = document.createElement("span");
+        badge.className = "pill pill-success";
+        badge.textContent = "已确认";
+        body.append(badge);
+      }
+    }
     card.append(cover, body);
     grid.append(card);
   }
@@ -726,6 +743,10 @@ function renderPlaybackStatus() {
   }
   if (state.videoError) {
     el.textContent = "视频加载失败，confirmable=false，禁止申请播放凭证与确认。";
+    return;
+  }
+  if (state.confirmation) {
+    el.textContent = "当前版本已确认。更换素材后请重新完整播放。";
     return;
   }
   if (state.playbackLoading) {
@@ -929,7 +950,7 @@ function renderStudio() {
   $("replayVideoButton").hidden = !match.hasVideo || state.videoMode !== "server";
 
   const confirmButton = $("confirmButton");
-  confirmButton.disabled = !gate.allowed;
+  confirmButton.disabled = !gate.allowed || Boolean(state.confirmation);
   confirmButton.textContent = state.confirming
     ? "确认中…"
     : state.confirmation?.templateKey === state.selectedKey && state.confirmation?.revision === state.preview?.revision
@@ -939,7 +960,7 @@ function renderStudio() {
   const result = $("confirmResult");
   if (state.confirmation?.templateKey === state.selectedKey) {
     result.hidden = false;
-    result.textContent = `模板已确认（尚未生成视频，不会扣费）。confirmation=${state.confirmation.confirmation} · revision=r${state.confirmation.revision} · trace=${state.confirmation.trace || "无"}`;
+    result.textContent = `模板已确认（尚未生成视频，不会扣费）。revision=r${state.confirmation.revision} · trace=${state.confirmation.trace || "无"}`;
   } else {
     result.hidden = true;
   }
@@ -977,7 +998,7 @@ function persistDraft() {
     },
     confirmationByKey: {
       ...(previous.confirmationByKey || {}),
-      ...(state.selectedKey && state.confirmation ? { [state.selectedKey]: state.confirmation } : {}),
+      ...(state.selectedKey ? { [state.selectedKey]: state.confirmation } : {}),
     },
     videoIdentityByKey: {
       ...(previous.videoIdentityByKey || {}),
@@ -1031,6 +1052,20 @@ async function refreshShopData({ refreshPreview = false } = {}) {
   }
   if (recResult.status === "fulfilled") {
     showAlert("global", null);
+    if (photosResult.status === "fulfilled" && state.photos.length && !state.settings.mock) {
+      try {
+        const live = await api.recommend({tenant:state.shop.tenant, store:state.shop.id,
+          photos:state.photos.map(p=>p.sha256), industry:"hotpot", idempotencyKey:newIdempotencyKey("rec")});
+        if (seq !== recommendSeq) return;
+        recResult.value.data = live.data;
+      } catch (error) {
+        if (seq !== recommendSeq) return;
+        state.recommendLoading = false;
+        showAlert("global",error,refreshShopData);
+        renderAll();
+        return;
+      }
+    }
     state.recommendation = recResult.value.data;
     state.recommendWarnings = recResult.value.data.warnings;
     const match = currentMatch();
@@ -1183,7 +1218,7 @@ async function performUpload(entry) {
     state.uploads = state.uploads.filter((item) => item.id !== entry.id);
     announce(`照片 ${entry.name} 已上传到槽位 ${data.slot}（HTTP ${status}）`);
     await refreshShopData();
-    if (entry.slotToBind) {
+    if (entry.slotToBind && !state.bindings.some(b=>b.slot===entry.slotToBind && b.assetHash===data.sha256)) {
       bindSlot(entry.slotToBind, data.sha256);
     }
     return data;
@@ -1221,7 +1256,32 @@ async function handleUploadSubmit(event) {
   }
 }
 
+function removeTemplate(key) {
+  if (state.confirming || state.previewLoading || state.playbackLoading) return;
+  const draft = store.getDraft(shopKey());
+  delete state.itemByKey[key];
+  for (const map of ["bindingsByKey","previewByKey","confirmationByKey","videoIdentityByKey"]) {
+    if (draft[map]) delete draft[map][key];
+  }
+  draft.itemByKey = state.itemByKey;
+  if (key === state.selectedKey) {
+    clearTimeout(previewTimer);
+    ++previewSeq;
+    state.selectedKey = draft.selectedKey = "";
+    state.bindings = draft.bindings = [];
+    state.preview = state.previewSnapshot = state.confirmation = null;
+    resetPlayedTracking();
+    setupVideo(true);
+  }
+  store.saveDraft(shopKey(),draft);
+  if (!state.selectedKey && Object.keys(state.itemByKey).length) {
+    selectTemplate(Object.keys(state.itemByKey)[0]);
+  } else renderAll();
+}
+
 function selectTemplate(key, { scroll = false } = {}) {
+  if (state.confirming || state.previewLoading || state.playbackLoading) return;
+  clearTimeout(previewTimer);
   const match = state.recommendation?.matches.find((item) => item.key === key);
   if (!match || !state.shop) return;
   if (key === state.selectedKey && state.preview && !state.previewDirty) {
@@ -1258,7 +1318,7 @@ function restoreSelectedTemplate(key, { fillMissing = false, forcePreview = fals
 
   state.bindings = savedBindings;
   if (!state.itemByKey[key]) {
-    state.itemByKey[key] = makeItemId(state.shop.id, match.templateId);
+    state.itemByKey[key] = newIdempotencyKey("item");
   }
   const savedPreview = draft.previewByKey?.[key];
   const savedConfirmation = draft.confirmationByKey?.[key] || null;
@@ -1269,10 +1329,10 @@ function restoreSelectedTemplate(key, { fillMissing = false, forcePreview = fals
     savedPreview.snapshot?.matchKey === key &&
     canonicalJson(savedPreview.snapshot.bindings) === canonicalJson(state.bindings) &&
     savedPreview.preview?.hasVideo === match.hasVideo &&
-    savedPreview.preview?.videoUrl === match.videoUrl;
+    (!match.hasVideo || Boolean(savedPreview.preview?.videoUrl));
 
   resetPlayedTracking();
-  if (bindingsUnchanged && !forcePreview) {
+  if (bindingsUnchanged && (!forcePreview || savedConfirmation)) {
     state.preview = savedPreview.preview;
     state.previewSnapshot = savedPreview.snapshot;
     state.previewDirty = false;
@@ -1400,7 +1460,7 @@ async function handleVideoError() {
 async function requestPlayback() {
   const match = currentMatch();
   const video = $("originalVideo");
-  if (!checkVideoPlayable(match).ok || state.videoError || video.error || !state.preview || state.preview.source !== "v1" || state.previewDirty || state.videoMode !== "server") return;
+  if (state.confirmation || state.playbackLoading || !checkVideoPlayable(match).ok || state.videoError || video.error || !state.preview || state.preview.source !== "v1" || state.previewDirty || state.videoMode !== "server") return;
   syncPlayedRanges();
   const durationMs = effectiveDurationMs(match);
   const coverage = evaluatePlayedCoverage(state.playedRanges, durationMs);
@@ -1539,6 +1599,8 @@ async function handleConfirm() {
       templateKey: state.selectedKey,
     };
     persistDraft();
+    state.playback = null;
+    renderRecommendations();
     announce("模板已确认。本阶段不启动视频生成。");
   } catch (error) {
     if (error?.status === 409) {

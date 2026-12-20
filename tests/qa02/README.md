@@ -28,7 +28,7 @@ set QA02_BASE_URL=http://127.0.0.1:端口
 python tests/qa02/run.py
 ```
 
-自启已提交后端。优先只读提取本地提交 `931842c` 的 `services/api`；该提交不在本地或解出来不能启动时，再只读提取 `139ded6`。不联网，不 checkout 其他工作区。启动参数是 `python -B server.py --port 0 --data-dir <新建临时目录>`。脚本读取进程输出里的实际端口，跑完只结束自己启动的 pid 及其子进程，并删除临时 data-dir。不会按端口清理，也不会结束 8765 上的进程。
+自启使用当前工作树 services/api/server.py，绑定 127.0.0.1 随机端口和临时数据目录。报告记录 HEAD 和实际进程 PID。
 
 ```text
 python tests/qa02/run.py --self-start
@@ -41,10 +41,10 @@ python tests/qa02/run.py --self-start
 每次实际连上地址后，先打印这三项，再决定是否评分：
 
 1. `GET /health` 的状态码和响应体。
-2. 响应里的 `version` 是否等于这次启动的那份源码中的 `SERVICE_VERSION`。源码里读不到版本时写未知，不把未知当成后端失败。`931842c` 与 `139ded6` 的版本字符串相同，提交身份以实际解压并启动的提交为准。
+2. 自启时将健康检查版本与本工作树 SERVICE_VERSION 比对。
 3. 开发鉴权只使用该提交写明的本地约定。`GET /` 的 `auth` 写明 `X-Dev-User`、`X-Dev-Tenant`（默认 `local`）、`X-Shop-Token`，以及 `Authorization: Bearer <shop_token>` 或 `Bearer dev:<user>`。测试使用 `X-Dev-User: qa02` 和 `X-Dev-Tenant: local`，不发明密钥，不调用付费服务。该提交若没有鉴权要求，记录「该版本未要求」。
 
-报告里的目标类型只能是下面四个之一：前端模拟、BE02 931842c、集成分支提取 139ded6、未启动。健康检查或版本显示仍是前端模拟时，停止评分，六类都标前端模拟观测，退出码 2。
+健康检查识别到模拟服务时不计为真实通过。
 
 ## 退出码
 
@@ -92,13 +92,13 @@ openapi 没有照片 GET。BE02 提交里写了上述本地照片路径，后端
 
 ### 4. 推荐缺项不阻止预览
 
-不调用推荐接口。先 `GET /api/shops/{id}/preview`。再按契约 `POST /v1/preview`，`bindings` 为 `[]`。
+使用本店上传摘要请求 /v1/recommend，再取首条匹配的真实原片标识、版本、摘要和模板版本，以空 bindings 请求 /v1/preview。
 
-通过：本地 GET 预览返回 200。没有照片时 `original` 可以为空，`confirmable` 为 false，这仍然算预览可用。
+本地 GET 和契约 POST 都须返回 200。契约响应须符合结构、有 missingSlots 且 confirmable=false。
 
-失败：本地预览因没有推荐或没有照片而返回 4xx 或 5xx。
+任一预览接口返回 501 或其他错误都判失败。
 
-接口差异：BE02 把 `POST /v1/preview` 标成未实现。返回 501 时只记录差异，不把“缺推荐导致预览失败”判成后端缺陷，只要本地 GET 预览是 200。
+
 
 ### 5. 非法文件
 
@@ -135,7 +135,7 @@ openapi 没有照片 GET。BE02 提交里写了上述本地照片路径，后端
 - openapi 成功码是 200。建档约定没有写状态码，创建店铺接受 2xx。BE02 创建成功实现为 201。
 - `/v1/*` 要求 `Idempotency-Key`。建档在该提交里把这个头当作可选；测试在重复请求用例里会带上它。
 - 全局安全方案在 openapi 里是 bearer session，但没有签发接口。BE02 写明的是本地开发头和店铺 token。测试使用这份已提交说明，不另造登录。
-- `POST /v1/preview` 在 BE02 中返回 501。本地预览是 `GET /api/shops/{id}/preview`。
+
 
 ## 前端人工验收
 

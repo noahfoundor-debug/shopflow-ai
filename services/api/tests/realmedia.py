@@ -1,25 +1,17 @@
-"""Temporary fixture helpers for BE02 tests (no media checked into the repo).
-
-Real MP4 fixtures are generated at test time by the integration tool
-`tests/integration/media.py` from commit 139ded6 (extracted via git show to a
-temporary directory and called read-only). If git/commit or FFmpeg is not
-available, a minimal ISO-BMFF fallback with real mvhd metadata is written so
-duration parsing still runs; the returned dict reports which path was used.
-"""
+"""Generate actual H.264 fixtures; synthetic boxes are for parser unit tests only."""
 import contextlib
 import hashlib
 import importlib.util
 import io
-import subprocess
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-INTEGRATION_COMMIT = "139ded6"
-FRONTEND_COMMIT = "36a4222"
 FRONTEND_FILES = [
     "index.html",
     "styles.css",
     "src/app.js",
+    "src/mock.js",
+    "src/playback.js",
     "src/api.js",
     "src/contract.js",
     "src/placeholder.js",
@@ -27,12 +19,6 @@ FRONTEND_FILES = [
     "src/slots.js",
     "src/store.js",
 ]
-
-
-def _git_show(spec):
-    return subprocess.check_output(
-        ["git", "show", spec], cwd=str(REPO_ROOT), stderr=subprocess.DEVNULL
-    )
 
 
 def _box(box_type, payload):
@@ -74,45 +60,16 @@ def make_fallback_mp4(duration_ms=500, seed=0):
 
 
 def generate_real_mp4(target, duration=0.5, size="160x90"):
-    """Generate a real decodable MP4 using 139ded6 integration media.py."""
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.unlink(missing_ok=True)
-    tools_dir = target.parent / "_media_tool_139ded6"
-    tools_dir.mkdir(parents=True, exist_ok=True)
-    tool_path = tools_dir / "integration_media_139ded6.py"
-    module = None
-    try:
-        source = _git_show("139ded6:tests/integration/media.py").decode("utf-8")
-        tool_path.write_text(source, encoding="utf-8")
-        spec = importlib.util.spec_from_file_location(
-            "integration_media_139ded6", str(tool_path))
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    except Exception:
-        module = None
-    if module is not None and hasattr(module, "generate"):
-        try:
-            with contextlib.redirect_stdout(io.StringIO()):
-                module.generate(target, duration=duration, size=size)
-            data = target.read_bytes()
-            return {
-                "fixture": "tests/integration/media.py@139ded6",
-                "duration_ms": int(round(float(duration) * 1000)),
-                "sha256": hashlib.sha256(data).hexdigest(),
-                "size": len(data),
-            }
-        except (SystemExit, Exception):
-            pass
-    data = make_fallback_mp4(duration_ms=int(round(float(duration) * 1000)),
-                             seed=sum(ord(ch) for ch in target.name))
-    target.write_bytes(data)
-    return {
-        "fixture": "fallback-synthetic-iso-bmff",
-        "duration_ms": int(round(float(duration) * 1000)),
-        "sha256": hashlib.sha256(data).hexdigest(),
-        "size": len(data),
-    }
+    spec = importlib.util.spec_from_file_location("integration_media", REPO_ROOT/"tests/integration/media.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    with contextlib.redirect_stdout(io.StringIO()):
+        module.generate(target, duration=duration, size=size)
+    data = target.read_bytes()
+    return dict(fixture="current tests/integration/media.py", duration_ms=round(duration*1000),
+                sha256=hashlib.sha256(data).hexdigest(), size=len(data))
 
 
 def generate_template_fixtures(preview_dir, durations=None):
@@ -132,12 +89,12 @@ def generate_template_fixtures(preview_dir, durations=None):
     return results
 
 
-def materialize_frontend_36a4222(dest_dir):
-    """Write the exact 36a4222 workbench files plus excluded decoys into dest_dir."""
+def materialize_frontend_current(dest_dir):
+    """Write the exact current workbench files plus excluded decoys into dest_dir."""
     dest = Path(dest_dir)
     dest.mkdir(parents=True, exist_ok=True)
     for rel in FRONTEND_FILES:
-        data = _git_show("36a4222:apps/web/" + rel)
+        data = (REPO_ROOT/"apps/web"/rel).read_bytes()
         path = dest / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)

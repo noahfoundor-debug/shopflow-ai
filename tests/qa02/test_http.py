@@ -220,10 +220,6 @@ def preview_body(store):
         "store": store,
         "item": "i",
         "expectedRevision": 0,
-        "originalId": "ad1",
-        "originalVersion": 1,
-        "sourceHash": "src",
-        "templateVersion": "food@1",
         "bindings": [],
         "paramsHash": "p",
     }
@@ -462,7 +458,7 @@ def run_isolation(client, live, transport, first, asset_hash, blob):
     return finish(case, "pass")
 
 
-def run_preview(client, live, transport, store, view):
+def run_preview(client, live, transport, store, view, asset_hash=None):
     case = Case("preview", "推荐缺项不阻止预览")
     local = "/api/shops/%s/preview" % urllib.parse.quote(str(store), safe="")
     body = preview_body(store)
@@ -479,6 +475,14 @@ def run_preview(client, live, transport, store, view):
     headers = client.headers({"Content-Type": "application/json"})
     if view["idempotency"]:
         headers[view["idempotency"]] = "qa02-preview-" + uuid.uuid4().hex[:8]
+    rec = client.call("POST", "/v1/recommend", json.dumps(dict(tenant=DEV_TENANT,store=store,
+        photos=[asset_hash],industry="hotpot")).encode(), client.headers({
+            "Content-Type":"application/json","Idempotency-Key":uuid.uuid4().hex}))
+    if rec.status != 200 or not rec.json_value.get("matches"):
+        case.notes.append("No live recommendation for preview")
+        return finish(case,"fail")
+    match = rec.json_value["matches"][0]
+    body.update({k:match[k] for k in ("originalId","originalVersion","sourceHash","templateVersion")})
     contract = client.call("POST", "/v1/preview", json.dumps(body).encode("utf-8"), headers)
     note_attempt(case, "POST", "/v1/preview", _brief(body), contract)
     if contract.error:
@@ -487,10 +491,7 @@ def run_preview(client, live, transport, store, view):
     if local_resp.status != 200:
         case.notes.append("没有推荐时本地预览状态码是 %s。" % local_resp.status)
         return finish(case, "fail")
-    if contract.status == 501:
-        case.notes.append("接口差异：POST /v1/preview 返回 501，BE02 将该契约路径标为未实现。本地 GET 预览返回 200，不因推荐为空而失败。")
-        return finish(case, "pass")
-    if contract.status == 200 and not check_schema(contract.json_value, view["preview_schema"]):
+    if contract.status == 200 and contract.json_value.get("missingSlots") and contract.json_value.get("confirmable") is False and not check_schema(contract.json_value, view["preview_schema"]):
         case.notes.append("契约预览返回 200，且本地预览可用。")
         return finish(case, "pass")
     if 400 <= contract.status < 600:
@@ -718,7 +719,7 @@ def run(base_url=None, launch_info=None, startup_errors=None):
     if mock:
         label = "前端模拟"
     elif not label:
-        label = "BE02 931842c" if body.get("service") == "shopflow-api" else "未启动"
+        label = "BE02 live service" if body.get("service") == "shopflow-api" else "未启动"
     print("target=%s" % label)
     print("base=%s" % client.base)
     if launch_info is not None:
@@ -773,8 +774,8 @@ def run(base_url=None, launch_info=None, startup_errors=None):
     shop_name = "qa02-" + uuid.uuid4().hex[:8]
     shop_case, created = run_shop(client, True, "", shop_name)
     store = str(created["id"]) if created else "qa02-missing-store"
-    preview = run_preview(client, True, "", store, view)
     upload_case, asset_hash = run_upload(client, True, "", store, view)
+    preview = run_preview(client, True, "", store, view, asset_hash)
     isolation = run_isolation(client, True, "", created, asset_hash, fixtures.legal_jpeg().body)
     illegal = run_illegal(client, True, "", store)
     replay = run_replay(client, True, "", view)

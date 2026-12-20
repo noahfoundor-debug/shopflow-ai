@@ -1,7 +1,7 @@
 # ShopFlow 本地 API（BE02 一期 + 续作 + 无片/分段播放修复）
 
 本地商家建档、照片上传/真实格式校验、模板种子、规则推荐、`/v1/preview` 预览会话、`/v1/playback` 播放凭证、`/v1/confirm` 逐条确认与同源视频 Range 播放；本轮修复“无片可确认”与“分段播放/跳播校验”。
-仅使用 Python 3.11 标准库（`http.server` + `sqlite3`），不安装依赖、不联网、不下载模型、不调用付费 API、不租用 GPU。测试临时夹具由集成提交 `139ded6` 的 `tests/integration/media.py`（FFmpeg 合成 MP4）现场生成，测后清理，不提交媒体文件到仓库。
+仅使用 Python 3.11 标准库（`http.server` + `sqlite3`），不安装依赖、不联网、不下载模型、不调用付费 API、不租用 GPU。测试临时夹具由当前工作树的 `tests/integration/media.py`（FFmpeg 合成 MP4）现场生成，测后清理，不提交媒体文件到仓库。
 
 ## 运行方式与参数
 
@@ -63,7 +63,7 @@ python -B services/api/server.py --port 8765 --data-dir <临时目录> \
 | `POST /v1/playback` | 店铺/Bearer | 必需 | 请求体同契约 + 请求头 `X-Played-Ranges`（可选 `X-Played-Ended`）；签发一次性 `playbackEvent` |
 | `GET\|HEAD /v1/playback/media/{token}` | 能力 token（可选鉴权头） | - | 原片/预览/推荐模板视频播放；支持重复 HEAD 与单段 Range（206/416） |
 | `POST /v1/confirm` | 店铺/Bearer | 必需 | 逐条确认；严格 `{trace,confirmation}` |
-| `GET\|HEAD /web/<whitelisted>` | 无（只读静态） | - | 仅 36a4222 工作台模块白名单（见下） |
+| `GET\|HEAD /web/<whitelisted>` | 无（只读静态） | - | 仅当前工作台模块白名单（见下） |
 
 ## 推荐真实视频信息（`/v1/recommend` 与本地推荐）
 
@@ -92,7 +92,7 @@ python -B services/api/server.py --port 8765 --data-dir <临时目录> \
 - 签发凭证必须同时满足（全部在 `BEGIN IMMEDIATE` 内校验）：
   1. 会话存在且属于当前店铺/actor、未过期、item/revision/snapshot 与当前最新 revision 一致，originalId/originalVersion/sourceHash/templateVersion 匹配；
   2. 快照 `hasVideo:true`、`confirmable:true`（无视频占位或缺必选槽位拒绝），当前视频文件 sha256 与快照/请求 `sourceHash` 一致、`duration_ms` 与快照元数据一致；
-  3. **客户端已播区间**：合并后覆盖首尾与中间，首段起点 ≤ 容差、末段终点 ≥ 时长−容差、中间最大间隙 ≤ 容差、总覆盖 ≥ 时长−容差；容差 `tolerance_ms = clamp(round(duration_ms*2%), 150, 500)` 毫秒（小幅帧误差容忍，如 500ms 片容差 150ms）；
+  3. **客户端已播区间**：合并后覆盖首尾与中间，首段起点 ≤ 容差、末段终点 ≥ 时长−容差、中间最大间隙 ≤ 容差、总覆盖 ≥ 时长−容差；容差 `tolerance_ms = clamp(round(duration_ms*2%), 150, 250)` 毫秒（小幅帧误差容忍，如 500ms 片容差 150ms）；
   4. **服务端实际传输覆盖**：`media_ranges` 中该会话 original GET 的字节区间并集覆盖文件起点到终点且覆盖率 ≥ 99%；
   5. **时间合理性**：从首次 original GET 到本次请求的经过时间 ≥ 时长−容差，且客户端声称覆盖时长 ≤ 经过时间+容差（不能一次全量 GET 立即冒充看完；HEAD-only、只播 preview token、只播推荐阶段 template token、跳播跳过中间、只传部分字节均拒绝 409）；
   6. 每预览会话只签发一个 `playbackEvent`；同幂等键同体（含规范化 played ranges 与 ended）回放原响应，异体 409；已签发后新键 409。
@@ -106,39 +106,19 @@ python -B services/api/server.py --port 8765 --data-dir <临时目录> \
 - 失效：新 `/v1/preview` revision 在事务内使旧确认 `invalidated_at`/`invalidated_reason=superseded_by_revision_<N>`；旧确认回放 409、旧 event 复用 403/409；`GET /api/shops/{id}/confirmations[/{item}]` 返回 `status:valid|needs_reconfirm`、`valid`、`needs_reconfirm`、`revision`、`current_revision`、`template_version`、`current_template_version`、`snapshot_changed`、`invalidated_reason`。重新确认必须基于最新 revision 重新 preview → 重复 Range/HEAD + 完整播放 → playback → confirm。
 - 幂等键作用域同前：建档 `(tenant, actor, create_shop, key)`；店铺操作 `(tenant, shop_id, owner, op, key)`，跨重启持久化。
 
-## 静态白名单（依据前端提交 36a4222）
+## 静态白名单
 
-前端 `36a4222` 实际工作台页面加载链：`index.html` → `./styles.css` 与 `<script type="module" src="./src/app.js">`；`src/app.js` 静态导入 `./api.js`、`./contract.js`、`./placeholder.js`、`./sha256.js`、`./slots.js`、`./store.js`；`slots.js`/`store.js` 再导入 `./contract.js`；无图片/字体 assets 引用。
-因此 `/web/*` **精确白名单**（只有这些相对路径可 200）：
-`index.html`、`styles.css`、`src/app.js`、`src/api.js`、`src/contract.js`、`src/placeholder.js`、`src/sha256.js`、`src/slots.js`、`src/store.js`。
-- 不再放行：`README.md`（`/web/README.md` 404）、`package.json`、`tests/**`（`http_test.py`、`unit.test.mjs`、fixtures、screenshots）、`serve.py`、未列出的 `src/*`（不放开 `src/` 整树）、`assets/`、`scripts/`、`node_modules/`、隐藏文件/目录、`.git/`、其他任何路径。
-- 仅 `GET`/`HEAD`（其他方法 405），非普通文件/符号链接/越界 404，路径穿越（`..`、`%2e%2e`、`..%5c`、双重编码、绝对路径、盘符、结尾斜杠）403。当前 `be02-api` 工作区 `apps/web/` 仅有 `README.md`，因此未合入前端时本地 `/web/*` 均 404；合入 36a4222 或测试用临时 web root 时上述 9 个文件 200、README/tests/未列出文件 404（自动化测试已用 36a4222 真实文件验证）。
+仅允许 /web/ 下 index.html、styles.css 与 src/ 下 app.js、api.js、contract.js、mock.js、playback.js、placeholder.js、sha256.js、slots.js、store.js。README、测试、未列出文件和越界路径均拒绝。mock.js 是 api.js 的静态依赖，默认使用真实接口。
 
-## 契约依据与差异
+## 本地契约
 
-- 已核对 `main` 仍为 `3a50c3a`（无新契约提交）；同时只读检查了集成提交 `139ded6`（`contracts/openapi.local.json`、`docs/phase2/local.md`、`tests/integration/media.py`）与前端 `36a4222` 文件清单，未修改它们。
-- `openapi.local.json` 已列出本地扩展字段（match 的 `has_video/video_status/template_id/template_name/rank/score/reasons/covered_slots/missing_slots/missing_hints/duration_ms/aspect_ratio` 与顶层扩展）；但其 `has_video`/`video_status` 枚举仍固定 `false`/`not_available`。按本轮要求，有真实视频时改为 `has_video:true`/`video_status:"available"` 且 `duration_ms` 为实际元数据值；无视频时不输出 `duration_ms`、回退照片 `sourceHash`；需契约后续同步枚举/可选性。
-- `/v1/preview`、`/v1/playback`、`/v1/confirm` 成功/错误响应体仍保持契约字段封闭；新增请求头 `X-Played-Ranges`（必需）/`X-Played-Ended`（可选）为本轮协议扩展（契约尚未列出）。
-- 新增本地接口 `/api/shops/{id}/preview/placeholder` 与媒体 `/v1/playback/media/{token}`；`/v1/playback/media` 作为契约外媒体读取接口（含推荐阶段模板能力 token）。
+contracts/build.py 生成 openapi.local.json，包含视频状态、必需的 X-Played-Ranges 和同一会话媒体 GET/HEAD Range。每个有视频的推荐必须提供视频摘要、原片地址和实际 duration_ms。无片时回退照片，不能申领凭证。预览返回短时地址，播放只使用当前快照的 original。
 - 其余 8 个契约接口（`/v1/batch`、`status`、`retry`、`cancel`、`review`、`deliver`、`download`、`revoke`）仍返回 501；`/v1/upload` 保留一期 413/415/404 等扩展状态码。
 - 无视频时 `/v1/preview` 不再返回照片 URL 作为 `original`（改为 204 占位 URL），`confirmable` 恒为 false；与上一版“照片模式可确认”行为不同，符合本轮“无片仅占位预览并禁止 playback/confirm”的要求。
 
-## 测试与实测
+## 测试
 
-```sh
-python -B services/api/tests/test_api.py -v          # 44 用例（1 个 Windows 符号链接用例跳过）
-python -B services/api/tests/manual_http_check.py    # 真实 HTTP 76 请求，临时 mp4 现场生成并清理
-python -B services/api/server.py --help
-python -B tests/check.py                             # 仓库基线
-```
-
-覆盖与实测要点：
-- 无片/无效片（未配置 preview-dir、文件缺失、非 MP4、目录、白名单外/穿越）：推荐 has_video=false 且无 duration_ms；preview 200 占位 confirmable=false + 204 placeholder；playback 409/缺头 422；confirm 409/缺项 422+`X-Missing-Slots`；无确认记录。
-- 推荐真实视频：4 个模板临时真实 MP4 时长 500/1000/1500/2000ms（由 139ded6 `media.py` 用 FFmpeg 生成，非模板固定 15/20/12/18s），`/v1/recommend` 与本地 recommend 均返回真实 duration_ms/sourceHash/originalId=video:<id>/templateVersion/has_video=true；`match.original` HEAD/Range/重复 GET 可用。
-- 媒体重复播放：同一 preview URL 多次 HEAD、Range 0-999 重复、全量 GET 重复均 200/206 不核销；非法 Range 416 不破坏 token；过期 410；篡改 403；错店 token/用户 403；媒体字节变更 409，恢复后可用。
-- 分段播放：单次全量 GET 立即申领 → 409（时间过短），等待足够时长后单段完整播放 → 200；跳播到结尾跳过中间 → 409；客户端区间中段缺口/缺头/缺尾 → 409；服务端字节覆盖不足 → 409；HEAD-only/仅 preview token/仅推荐模板 URL → 409；分段 4 块 + 重叠 + 乱序 played ranges 合并覆盖首尾中间并等待 → 200；容差内（500ms 片播到 450ms）→ 200；`X-Played-Ranges` 缺头/非法/负值/倒序/非数字/NaN/超时长/空/过多区间 → 422；`X-Played-Ended:false` → 409。
-- 确认/凭证：playbackEvent 签发幂等/一次性；confirm 同键回放、异体 409、event 复用/篡改 403；同版篡改（素材/裁剪/paramsHash/版本/照片降级）409 且不消费 event；并发异键仅一个 200、并发同键同一结果；新 revision 后旧确认 `needs_reconfirm`、旧键 409、旧 event/媒体 URL 409，重新走完整流程确认成功；重启后确认/媒体 token/幂等持久化。
-- 静态：用 36a4222 真实文件在临时 web root 实测 9 个模块 200；README/package/tests/未列出 src/assets 404；穿越 403；POST/PUT 405。
+仓库根目录执行 python -B services/api/tests/test_api.py。完整同源浏览器验收执行 python -B tests/integration/check_all.py，详见 docs/phase2/handoff.md。
 
 ## 未实现项与限制
 

@@ -97,6 +97,7 @@ def workflow(store, assets, video, port, request, multipart, classic):
         assert pv["confirmable"] and pv["original"].startswith("/v1/playback/media/")
         ranges = verify(video, f"http://127.0.0.1:{port}"+pv["original"])
         assert len(ranges)==1 and ranges[0][0]<=100 and abs(ranges[0][1]-15000)<=100
+        check("middle gap denied after real transfer",lambda: playback(scope,pv,[[0,2000],[12000,15000]],"reject"))
         event = playback(scope,pv,ranges)["playbackEvent"]
         old = dict(scope, **snapshot, playbackEvent=event)
         snapshot["paramsHash"] = "revised"

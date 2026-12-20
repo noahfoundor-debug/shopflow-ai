@@ -319,7 +319,7 @@ test("X-Played-Ranges 纯逻辑：TimeRanges 合并、首尾+中间覆盖、帧�
   const fromMedia = timeRangesToMs(fakeTimeRanges, 5000);
   assert.deepEqual(fromMedia, [[0, 5000]]);
   assert.equal(serializePlayedRangesHeader(fromMedia), "[[0,5000]]");
-  assert.equal(evaluatePlayedCoverage(timeRangesToMs({ length: 2, start: (i) => [0, 1.2][i], end: (i) => [1.0, 5.0][i] }, 5000), 5000).covered, true);
+  assert.equal(evaluatePlayedCoverage(timeRangesToMs({ length: 2, start: (i) => [0, 1.1][i], end: (i) => [1.0, 5.0][i] }, 5000), 5000).covered, true);
 
   const full = evaluatePlayedCoverage([[0, 15000]], 15000);
   assert.equal(full.covered, true);
@@ -331,9 +331,11 @@ test("X-Played-Ranges 纯逻辑：TimeRanges 合并、首尾+中间覆盖、帧�
   assert.equal(evaluatePlayedCoverage([[0, 15000]], 0).covered, false, "无 duration_ms 拦截");
 
   const frameGaps = evaluatePlayedCoverage([[0, 5000], [5120, 10000], [10200, 15000]], 15000);
-  assert.equal(frameGaps.covered, true, "≤250ms 帧误差空洞应容忍");
+  assert.equal(frameGaps.covered, false, "累计缺口超过容差");
   assert.deepEqual(frameGaps.mergedRanges, [[0, 5000], [5120, 10000], [10200, 15000]]);
 
+  assert.equal(evaluatePlayedCoverage([[0, 15600]], 15000).covered, false);
+  assert.equal(evaluatePlayedCoverage([[0, 1000],[1200,5000]],5000).covered,false);
   const seekHole = evaluatePlayedCoverage([[0, 4000], [9000, 15000]], 15000);
   assert.equal(seekHole.covered, false, "拖拽跳过的大段空洞必须拦截");
   assert.deepEqual(seekHole.gaps, [[4000, 9000]]);

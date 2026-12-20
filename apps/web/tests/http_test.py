@@ -1,18 +1,12 @@
-"""对 139ded6 真实后端运行 FE02 真实 HTTP 回归（独立临时目录 + 空闲端口，不占用 8765）。
-
-仅通过 `git archive 139ded6` 读取指定 Git 对象，不读取任何他人工作树。
-"""
+"""Run the current checkout on a private loopback port."""
 from __future__ import annotations
 
 import hashlib
-import io
+import os
 import json
-import shutil
-import socket
 import struct
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import urllib.error
@@ -26,7 +20,7 @@ if hasattr(sys.stdout, "reconfigure"):
     sys.stderr.reconfigure(encoding="utf-8")
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-REFERENCE_COMMIT = "139ded6"
+
 DEV_HEADERS = {"X-Dev-User": "employee", "X-Dev-Tenant": "local"}
 
 
@@ -86,15 +80,6 @@ def upload_photo(base: str, shop_id: str, slot: str, content: bytes, key: str | 
     return call(base, "POST", f"/api/shops/{shop_id}/photos", raw=raw, headers=hdrs)
 
 
-def pick_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        port = sock.getsockname()[1]
-    if port == 8765:
-        return pick_free_port()
-    return port
-
-
 def run_checks(base: str) -> None:
     status, health, _ = call(base, "GET", "/health")
     assert status == 200 and health["has_video"] is False
@@ -122,15 +107,15 @@ def run_checks(base: str) -> None:
     assert empty_rec["has_video"] is False and any(h["kind"] == "no_photos" for h in empty_rec["missing_hints"])
     status, preview, _ = call(base, "GET", f"/api/shops/{shop_id}/preview", headers=DEV_HEADERS)
     assert status == 200 and preview["has_video"] is False and preview["confirmable"] is False and preview["video"] is None
-    status, not_impl, _ = call(
+    status, invalid, _ = call(
         base,
         "POST",
         "/v1/preview",
         {"tenant": "local", "store": shop_id},
-        {**DEV_HEADERS, "Idempotency-Key": "prev-501"},
+        {**DEV_HEADERS, "Idempotency-Key": "prev-invalid"},
     )
-    assert status == 501 and not_impl["code"] == "NOT_IMPLEMENTED"
-    print("PASS empty recommend hints, /preview has_video=false & confirmable=false, /v1/preview 501")
+    assert status == 422 and invalid["code"] == "INVALID"
+    print("PASS empty recommend hints, /preview has_video=false & confirmable=false, /v1/preview 422")
 
     pot_png = make_png(540, 960, (190, 60, 30))
     dish_png = make_png(540, 960, (40, 130, 70))
@@ -208,29 +193,12 @@ def run_checks(base: str) -> None:
 def main() -> int:
     with tempfile.TemporaryDirectory(prefix="shopflow-fe02-http-") as tmp:
         tmp_path = Path(tmp)
-        ref_dir = tmp_path / "ref"
-        ref_dir.mkdir()
-        archive = subprocess.run(
-            ["git", "archive", REFERENCE_COMMIT, "services/api", "contracts/openapi.local.json", "docs/phase2/local.md"],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            check=True,
-        ).stdout
-        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-            for member in tar.getmembers():
-                member_path = Path(member.name)
-                if member_path.is_absolute() or ".." in member_path.parts or not member.isfile() and not member.isdir():
-                    raise RuntimeError(f"unsafe archive member: {member.name}")
-            tar.extractall(ref_dir)
-        web_dest = ref_dir / "apps" / "web"
-        shutil.copytree(REPO_ROOT / "apps" / "web", web_dest)
-
-        port = pick_free_port()
+        port = 0
         proc = subprocess.Popen(
             [
                 sys.executable,
                 "-B",
-                str(ref_dir / "services" / "api" / "server.py"),
+                str(REPO_ROOT / "services" / "api" / "server.py"),
                 "--host",
                 "127.0.0.1",
                 "--port",
@@ -240,6 +208,7 @@ def main() -> int:
             ],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
+            env={k:v for k,v in os.environ.items() if not k.startswith("SHOPFLOW_")},
             text=True,
         )
         try:
@@ -248,12 +217,13 @@ def main() -> int:
             while time.time() < deadline:
                 line = proc.stdout.readline()
                 if line.startswith("LISTENING "):
+                    port = int(line.strip().rsplit(":",1)[1])
                     ready = True
                     break
                 if proc.poll() is not None:
                     break
             if not ready:
-                raise RuntimeError("139ded6 backend failed to start")
+                raise RuntimeError("Current backend failed to start")
             run_checks(f"http://127.0.0.1:{port}")
         finally:
             proc.terminate()

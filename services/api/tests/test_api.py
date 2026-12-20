@@ -539,10 +539,10 @@ def cover_media_ranges(client, url, total, parts=4):
 
 
 class StaticWhitelistUnitTests(unittest.TestCase):
-    def test_whitelist_matches_frontend_36a4222_modules_only(self):
+    def test_whitelist_matches_frontend_current_modules_only(self):
         root = Path(tempfile.mkdtemp(prefix="shopflow-be02-web-"))
         try:
-            realmedia.materialize_frontend_36a4222(root)
+            realmedia.materialize_frontend_current(root)
             for rel in realmedia.FRONTEND_FILES:
                 status, resolved = webstatic.resolve_web_path(root, "/web/" + rel)
                 self.assertEqual(status, 200, rel)
@@ -573,12 +573,10 @@ class StaticWhitelistUnitTests(unittest.TestCase):
             shutil.rmtree(root, ignore_errors=True)
 
     def test_whitelist_rejects_symlink_even_if_name_allowed(self):
-        if os.name == "nt":
-            self.skipTest("symlink creation needs extra privileges on Windows")
         root = Path(tempfile.mkdtemp(prefix="shopflow-be02-web-"))
         outside_dir = Path(tempfile.mkdtemp(prefix="shopflow-be02-outside-"))
         try:
-            realmedia.materialize_frontend_36a4222(root)
+            realmedia.materialize_frontend_current(root)
             outside = outside_dir / "secret.js"
             outside.write_text("secret", encoding="utf-8")
             (root / "index.html").unlink()
@@ -597,7 +595,7 @@ class Mp4UnitTests(unittest.TestCase):
         try:
             target = tmp / "hotpot-classic.mp4"
             info_gen = realmedia.generate_real_mp4(target, duration=0.5, size="160x90")
-            self.assertIn("media.py@139ded6", info_gen["fixture"])
+            self.assertEqual("current tests/integration/media.py", info_gen["fixture"])
             info = mp4.inspect_video_file(target)
             self.assertEqual(info["duration_ms"], 500)
             self.assertEqual(info["sha256"], hashlib.sha256(target.read_bytes()).hexdigest())
@@ -742,8 +740,8 @@ class WorkflowUnitTests(unittest.TestCase):
         self.assertFalse(workflow.coverage_summary([(0.0, 300.0)], 500, 150)["complete"])
         self.assertTrue(workflow.coverage_summary([(0.0, 450.0)], 500, 150)["complete"])
         self.assertEqual(api_server._playback_tolerance_ms(500), 150)
-        self.assertEqual(api_server._playback_tolerance_ms(15000), 300)
-        self.assertEqual(api_server._playback_tolerance_ms(30000), 500)
+        self.assertEqual(api_server._playback_tolerance_ms(15000), 250)
+        self.assertEqual(api_server._playback_tolerance_ms(30000), 250)
 
     def test_preview_dir_whitelist_and_range(self):
         import types
@@ -1245,11 +1243,13 @@ class MainApiTests(unittest.TestCase):
         self.assertEqual(recommend_v1([sha], key=None).status, 422)
 
     def test_08_local_static_whitelist_traversal_and_no_readme(self):
-        # Local apps/web only has README.md, which is no longer whitelisted.
+        # Verify the integrated workbench while keeping test files private.
         r = self.client.request("GET", "/web/README.md")
         self.assertEqual(r.status, 404)
         for path in ("/web/index.html", "/web/styles.css", "/web/src/app.js",
-                     "/web/src/api.js", "/web/package.json", "/web/tests/http_test.py"):
+                     "/web/src/api.js", "/web/src/mock.js", "/web/src/playback.js"):
+            self.assertEqual(self.client.request("GET", path).status, 200, path)
+        for path in ("/web/package.json", "/web/tests/http_test.py"):
             r = self.client.request("GET", path)
             self.assertEqual(r.status, 404, path)
         r = self.client.request("POST", "/web/README.md", b"x")
@@ -1447,7 +1447,7 @@ class MainApiTests(unittest.TestCase):
 
 
 class VideoPreviewTests(unittest.TestCase):
-    """Real preview-dir MP4 fixtures (generated at test time via 139ded6 media.py)."""
+    """Real preview-dir MP4 fixtures (generated at test time via current media.py)."""
 
     @classmethod
     def setUpClass(cls):
@@ -2484,12 +2484,12 @@ class SessionExpiryTests(unittest.TestCase):
 
 
 class StaticFrontendHttpTests(unittest.TestCase):
-    """Serve real HTTP static whitelist from the 36a4222 workbench module set."""
+    """Serve real HTTP static whitelist from the current workbench module set."""
 
     @classmethod
     def setUpClass(cls):
         cls.webroot = Path(tempfile.mkdtemp(prefix="shopflow-be02-frontend-"))
-        realmedia.materialize_frontend_36a4222(cls.webroot)
+        realmedia.materialize_frontend_current(cls.webroot)
         cls.datadir = Path(tempfile.mkdtemp(prefix="shopflow-be02-static-data-"))
         db_path = cls.datadir / "shopflow.sqlite3"
         db.init_db(db_path)

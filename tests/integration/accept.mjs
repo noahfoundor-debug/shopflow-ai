@@ -57,7 +57,9 @@ async function shot(name,selector){
   await js(`document.querySelector('${selector}').scrollIntoView({block:'center',behavior:'instant'})`);
   await sleep(550);
   assert(await js('!settingsPanel.open'));
+  await js("document.querySelector('#shopBadge').style.visibility='hidden'");
   const {data}=await send('Page.captureScreenshot');
+  await js("document.querySelector('#shopBadge').style.removeProperty('visibility')");
   writeFileSync(join(output,name+'.png'),Buffer.from(data,'base64'));
 }
 async function file(selector,name){
@@ -70,7 +72,7 @@ await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceSc
 await send('Page.navigate',{url});
 await wait('document.readyState==="complete" && document.querySelector("#photoCategory")!==null');
 assert(await js('fetch("/health").then(r=>r.json()).then(h=>h.service==="shopflow-api" && h.status==="ok")'));
-const expected=['styles.css',...['app','api','contract','mock','placeholder','sha256','slots','store'].map(n=>'src/'+n+'.js')];
+const expected=['styles.css',...['app','api','contract','mock','playback','placeholder','sha256','slots','store'].map(n=>'src/'+n+'.js')];
 const failed=expected.filter(name=>!events.some(([p,s,m])=>p==='/web/'+name && s===200 &&
   (name.endsWith('.css')?m==='text/css':/^(text|application)\/javascript$/.test(m))));
 if(failed.length){
@@ -106,7 +108,7 @@ assert(await js('templateGrid.innerText.includes("缺")'));
 const classic='[data-template-key="hotpot-classic@1"]';
 const promo='[data-template-key="hotpot-promo@1"]';
 async function choose(selector){
-  await js(`document.querySelector('${selector} button').click()`);
+  await js(`document.querySelector('${selector} button[data-action=select]').click()`);
   await wait(`document.querySelector('${selector}').classList.contains("is-selected")`);
 }
 await choose(classic);
@@ -147,11 +149,14 @@ await choose(classic);
 await wait(select+'.selectedOptions[0].text.includes("dish.png")');
 if(mode==='video'){
   await wait('!originalVideo.hidden && originalVideo.readyState>=1 && originalVideo.duration===15');
-  await js('originalVideo.muted=true;originalVideo.currentTime=14;originalVideo.play()');
+  await js('originalVideo.muted=true;originalVideo.play()');
+  await wait('originalVideo.currentTime>0.5');
+  await js('originalVideo.currentTime=14');
   await wait('originalVideo.ended');
   await sleep(500);
   assert.equal(playedHeaders.length,0,'seek to end requested playback');
   assert(await js('confirmButton.disabled'));
+  await shot('06-seek-blocked','#studioSection');
   await js('originalVideo.currentTime=0;originalVideo.play()');
   await sleep(14500);
   await wait('originalVideo.ended && !confirmButton.disabled');
@@ -162,6 +167,7 @@ if(mode==='video'){
   await js('confirmButton.click()');
   await sleep(700);
   assert(events.some(([p,s])=>p==='/v1/confirm' && s===200));
+  await shot('07-confirmed','#confirmResult');
 }else{
   assert(await js('confirmButton.disabled && missingSummary.innerText.includes("暂无视频")'));
   assert(!events.some(([p])=>['/v1/playback','/v1/confirm'].includes(p)));
@@ -171,5 +177,46 @@ await choose(promo);
 await wait('document.querySelector("#slot-card-menu")!==null');
 assert(await js(`document.querySelector('${classic}.is-selected')!==null && document.querySelector('${promo}.is-selected')!==null`),
        'FAIL second template replaced the first, simultaneous selection not demonstrated');
+await shot('08-two-items','#templateGrid');
+async function replayAndConfirm(duration, count){
+  await wait(`originalVideo.readyState>=1 && originalVideo.duration===${duration} && confirmButton.disabled`);
+  await js('originalVideo.muted=true;originalVideo.currentTime=0;originalVideo.play()');
+  await sleep(duration*1000-500);
+  await wait('originalVideo.ended && !confirmButton.disabled');
+  assert.equal(playedHeaders.length,count);
+  await js('confirmButton.click()');
+  await wait('!confirmResult.hidden && confirmButton.disabled');
+  assert.equal(events.filter(([p,s])=>p==='/v1/confirm' && s===200).length,count);
+}
+if(mode==='video'){
+  await js('if(!rightsConfirm.checked)rightsConfirm.click()');
+  await file('input[data-slot=menu]','menu');
+  await wait('photoList.innerText.includes("menu.png") && missingSummary.innerText.includes("满足")');
+  await sleep(800);
+  await replayAndConfirm(12,2);
+}
+await choose(classic);
+await wait('studioSubtitle.innerText.includes("hotpot-classic")');
+assert(await js(select+'.selectedOptions[0].text.includes("dish.png")'));
+if(mode==='video'){
+  assert(await js('!confirmResult.hidden'));
+  const revision = await js('previewMeta.innerText');
+  await js(`{const s=${select};s.value=[...s.options].find(o=>o.text.includes('extra.png')).value;s.dispatchEvent(new Event('change',{bubbles:true}))}`);
+  await wait('confirmResult.hidden && confirmButton.disabled && previewMeta.innerText!=='+JSON.stringify(revision));
+  await sleep(600);
+  await replayAndConfirm(15,3);
+  await choose(promo);
+  await wait('studioSubtitle.innerText.includes("hotpot-promo") && !confirmResult.hidden');
+  assert(await js(select+'.selectedOptions[0].text.includes("dish.png")'));
+  await shot('09-independent-confirmations','#templateGrid');
+  await send('Page.reload',{ignoreCache:true});
+  await sleep(700);
+  await wait('document.querySelectorAll(".template-card.is-selected").length===2 && !confirmResult.hidden && studioSubtitle.innerText.includes("hotpot-promo")');
+  await sleep(500);
+}
+await js(`document.querySelector('${promo} button[data-action=remove]').click()`);
+await wait('studioSubtitle.innerText.includes("hotpot-classic") && document.querySelectorAll(".template-card.is-selected").length===1');
+if(mode==='video') assert(await js('!confirmResult.hidden && '+select+'.selectedOptions[0].text.includes("extra.png")'));
+console.log('PASS independent templates, switching and removal',mode);
 ws.close();
 
