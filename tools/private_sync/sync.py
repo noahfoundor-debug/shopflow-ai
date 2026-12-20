@@ -104,6 +104,8 @@ IMAGES = {
 }
 
 LEDGERS = {
+    # b15ad50: reviewed integration snapshot.
+    ("ops/progress.csv", "b89be6de6e118e954d9b8ca36870ecf7e071efbe"),
     ("ops/progress.csv", "180625b78e61161ab10d59f21d10a731dd5b3105"),
     ("ops/usage.csv", "1b7d61d66405bb7f88ea326ba0d82a4b74459b6f"),
     ("ops/usage.csv", "2b721103689578550162a559074005cc73157f41"),
@@ -117,6 +119,16 @@ LEDGERS = {
 }
 
 TOKEN_FIXTURES = {
+    # b15ad50: reviewed integration snapshot.
+    ("apps/web/src/app.js", "9816b7c2a411c7623787c7b9d1dffef893e7f7d3"),
+    ("apps/web/src/store.js", "456b6b3138643265a921289a5008bf77a018a4c5"),
+    ("apps/web/tests/unit.test.mjs", "a00a5cda173d7c7d99393ac6b7d37c1a89c7ef41"),
+    ("contracts/build.py", "23193ff89dcad7803c741f8adc993292e9f052ab"),
+    ("contracts/openapi.local.json", "d99537d4f327384a8b29565997266524414e25bf"),
+    ("services/api/server.py", "49dab839a34f65bf2d0365e5046628ac209ba018"),
+    ("services/api/tests/manual_http_check.py", "059211bd5c67e90d4164d5e8a01600d996f556ac"),
+    ("services/api/tests/test_api.py", "007393ef849d7752256aa4a2b1f3b44470f53807"),
+    ("tests/qa02/test_http.py", "b99277ecc7d461ee104da4beb4ccd10c7a254d78"),
     # ea0c443: variable references, mock responses, negative authentication tests.
     ("apps/web/src/app.js", "f3851d14ce1d7d719dedc4d94e7ebec5bfbf416f"),
     ("apps/web/tests/unit.test.mjs", "e4a5e6240298f26cdf568ed8fb501f81d157efef"),

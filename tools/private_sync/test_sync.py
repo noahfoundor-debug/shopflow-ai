@@ -48,6 +48,27 @@ class Tests(unittest.TestCase):
         self.assertIsNone(sync.inspect(b'{"items":[{"title":"sample","count":2}]}', "data.json"))
         self.assertIsNone(sync.inspect(b'{"??":"sample"}', "data.json"))
 
+    def test_integration_snapshot_is_exact(self):
+        reviewed = [
+            ("apps/web/src/app.js", "9816b7c2a411c7623787c7b9d1dffef893e7f7d3"),
+            ("apps/web/src/store.js", "456b6b3138643265a921289a5008bf77a018a4c5"),
+            ("apps/web/tests/unit.test.mjs", "a00a5cda173d7c7d99393ac6b7d37c1a89c7ef41"),
+            ("contracts/build.py", "23193ff89dcad7803c741f8adc993292e9f052ab"),
+            ("contracts/openapi.local.json", "d99537d4f327384a8b29565997266524414e25bf"),
+            ("services/api/server.py", "49dab839a34f65bf2d0365e5046628ac209ba018"),
+            ("services/api/tests/manual_http_check.py", "059211bd5c67e90d4164d5e8a01600d996f556ac"),
+            ("services/api/tests/test_api.py", "007393ef849d7752256aa4a2b1f3b44470f53807"),
+            ("tests/qa02/test_http.py", "b99277ecc7d461ee104da4beb4ccd10c7a254d78"),
+            ("ops/progress.csv", "b89be6de6e118e954d9b8ca36870ecf7e071efbe"),
+        ]
+        for path, oid in reviewed:
+            with self.subTest(path=path):
+                data = sync.run("git", "cat-file", "blob", oid)
+                self.assertIsNone(sync.inspect(data, path))
+                reason = "restricted path" if path.endswith(".csv") else "sensitive pattern"
+                self.assertEqual(sync.inspect(data + b" ", path), reason)
+                self.assertEqual(sync.inspect(data, "other/" + path), reason)
+
     def test_exact_images(self):
         self.assertEqual(len(sync.IMAGES), 19)
         name = "tests/a.png"
