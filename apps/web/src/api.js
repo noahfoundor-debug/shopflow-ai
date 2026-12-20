@@ -72,7 +72,8 @@ export function createApiClient(getSettings, fetchImpl) {
     if (!options.skipAccept) headers.set("Accept", "application/json");
     if (settings.devUser) headers.set("X-Dev-User", settings.devUser);
     if (settings.tenant) headers.set("X-Dev-Tenant", settings.tenant);
-    if (settings.token) headers.set("X-Shop-Token", settings.token);
+    if (settings.inspection) headers.delete("X-Shop-Token");
+    if (settings.token && !settings.inspection) headers.set("X-Shop-Token", settings.token);
     if (options.idempotencyKey) headers.set("Idempotency-Key", options.idempotencyKey);
     return headers;
   }
@@ -100,7 +101,7 @@ export function createApiClient(getSettings, fetchImpl) {
         headers,
         body,
         signal: options.signal,
-        credentials: "same-origin", redirect:"error", cache:"no-store",
+        credentials: getSettings().inspection ? "omit" : "same-origin", redirect:"error", cache:"no-store",
       });
     } catch (error) {
       if (error?.name === "AbortError") throw error;
@@ -212,7 +213,7 @@ export function createApiClient(getSettings, fetchImpl) {
           method: "GET",
           headers: buildHeaders({ skipAccept: true }),
           signal,
-          credentials: "same-origin", redirect:"error", cache:"no-store",
+          credentials: getSettings().inspection ? "omit" : "same-origin", redirect:"error", cache:"no-store",
         });
       } catch (error) {
         if (error?.name === "AbortError") throw error;
@@ -294,7 +295,7 @@ export function eligible(rows, store) {
   for (const row of rows) {
     const {item, revision, confirmation} = row;
     const reason = row.store !== store ? "跨店禁止提交" :
-      row.exclusion || (!confirmation ? "尚未确认" :
+      row.exclusion || (!confirmation ? "缺少确认凭证，请重新确认" :
       !row.valid || !item || !Number.isInteger(revision) || revision < 1 ? "确认已失效，请重新确认" :
       items.has(item) ? "重复条目" : "");
     if (reason) errors.push(row.key + " · " + reason);
@@ -397,3 +398,65 @@ export async function verifyArtifact(blob,ext,result) {
   throw Error("文件类型、清单或摘要不符，已阻止下载");
 }
 import { sha256Bytes } from "./sha256.js";
+
+export function inspectionLink(page,store,attempt) {
+  const url = new URL(page);
+  url.hash = "";
+  url.search = new URLSearchParams({store,attempt});
+  return url.href;
+}
+
+export function inspectionClient({tenant,devUser,store,attempt},fetchImpl) {
+  const valid = id=>typeof id==="string" && /^[a-zA-Z0-9_-]+$/.test(id);
+  if (!valid(store) || !valid(attempt) || !tenant.trim() || !devUser.trim())
+    throw Error("请核对审片链接、租户和审核员身份");
+  const api = createApiClient(()=>({tenant,devUser,inspection:true}),fetchImpl);
+  const base = "/api/shops/"+store+"/attempts/"+attempt;
+  return {
+    batchRequest(path,options={}) {
+      if (!(path===base+"/result" && !options.method ||
+          path==="/v1/review" && options.method==="POST" && options.body?.store===store &&
+          options.body.attempt===attempt)) throw Error("审片入口仅支持查看和审核指定成片");
+      return api.batchRequest(path,options);
+    },
+    fetchMediaBlob(path,options) {
+      if (!localMedia(path) || !path.startsWith(base+"/preview/") ||
+          !valid(path.slice((base+"/preview/").length))) throw Error("审片预览地址无效");
+      return api.fetchMediaBlob(path,options);
+    }
+  };
+}
+
+// One retry for a lost response, one renewal for an expired ticket.
+// A new user action always starts with a new signing key.
+export async function signedAction(read,post,result,accept) {
+  for (let round=0;round<2;round++) {
+    const latest = await read();
+    if (latest.issues.some(code=>code.toUpperCase()==="REVOKED"))
+      throw Object.assign(Error("授权已撤销"),{code:"REVOKED",status:403});
+    // The first successful deliver can create the delivery before its ticket expires.
+    const justDelivered = round && !result.deliveryId && !accept && latest.deliveryId;
+    if (latest.attempt!==result.attempt || latest.outputHash!==result.outputHash ||
+        (!justDelivered && latest.deliveryId!==result.deliveryId) ||
+        !(latest.deliveryId ? deliveryGate(latest).download : deliveryGate(latest).deliver))
+      throw Error("成片或权限已变化，请重新查询");
+    const key = newIdempotencyKey("deliver");
+    const issue = ()=>post("deliver",{attempt:result.attempt},"application/json",key);
+    let d;
+    try { d = await issue(); }
+    catch (e) {
+      if (e.code?.toUpperCase()==="REVOKED" || !(e.kind==="network" || e.status>=500)) throw e;
+      d = await issue();
+    }
+    if (!d.ticket || d.outputHash!==result.outputHash || !Number.isFinite(d.expiresMs))
+      throw Error("交付凭据或摘要无效");
+    if (d.expiresMs<=Date.now()) continue;
+    if (!accept) return d;
+    try { return await post("download",{ticket:d.ticket},accept); }
+    catch (e) {
+      if (e.code?.toUpperCase()==="REVOKED" || !(e.code==="EXPIRED" ||
+          (e.code==="DENIED" && d.expiresMs<=Date.now()))) throw e;
+    }
+  }
+  throw Error("交付凭据过期，请重新查询");
+}

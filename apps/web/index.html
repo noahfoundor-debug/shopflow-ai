@@ -16,6 +16,7 @@
         </div>
       </div>
       <div class="topbar-meta">
+        <a class="btn" href="?review=1" target="_blank" rel="noopener">独立审片</a>
         <span id="envBadge" class="pill pill-neutral">接口检测中…</span>
         <span id="shopBadge" class="pill pill-neutral">未建档</span>
         <details id="settingsPanel" class="settings">
@@ -52,6 +53,18 @@
       <button id="globalRetry" type="button" class="btn btn-small">重试</button>
     </div>
 
+    <section id="inspection" class="container" hidden>
+      <h1>独立审片</h1>
+      <p>本地试用，未接入生产登录。请使用本店授权的审核员身份，权限由服务端核验。</p>
+      <form class="panel f5" id="inspectionForm" autocomplete="off">
+        <label>审片链接 <input id="locationInput" type="text" required placeholder="粘贴店主复制的审片链接"></label>
+        <label>租户 <input id="reviewTenant" value="local" required></label>
+        <label>审核员 <input id="reviewUser" required placeholder="开发身份"></label>
+        <button class="btn btn-primary">打开成片</button>
+        <button type="reset" class="btn">退出审片</button>
+        <p id="reviewNotice" role="alert"></p>
+      </form>
+    </section>
     <main class="container">
       <ol class="stepper" aria-label="操作步骤">
         <li id="stepShop" class="is-active"><span>1</span> 门店建档</li>
