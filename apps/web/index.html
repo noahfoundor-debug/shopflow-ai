@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ShopFlow 员工工作台 · 火锅店建档与选模板</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">锅</span>
+        <div>
+          <h1>ShopFlow 员工工作台</h1>
+          <p>火锅店建档 · 照片校验 · 模板推荐 · 原片确认</p>
+        </div>
+      </div>
+      <div class="topbar-meta">
+        <span id="envBadge" class="pill pill-neutral">接口检测中…</span>
+        <span id="shopBadge" class="pill pill-neutral">未建档</span>
+        <details id="settingsPanel" class="settings">
+          <summary>接口与授权设置</summary>
+          <form id="settingsForm" class="settings-body">
+            <label>
+              租户标识 tenant
+              <input id="settingTenant" name="tenant" autocomplete="off" placeholder="local-dev" />
+            </label>
+            <label>
+              会话令牌 Bearer Token（仅保存在本次会话）
+              <input id="settingToken" name="token" type="password" autocomplete="off" placeholder="未登录时可留空，401 时在此填写" />
+            </label>
+            <label>
+              素材商用授权凭证 grant
+              <input id="settingGrant" name="grant" autocomplete="off" placeholder="synthetic-grant" />
+            </label>
+            <label>
+              授权有效期（天）
+              <input id="settingRightsDays" name="rightsDays" type="number" min="1" max="3650" value="365" />
+            </label>
+            <div class="settings-actions">
+              <button type="submit" class="btn btn-small btn-primary">保存设置</button>
+              <span id="settingsSaved" class="muted" role="status"></span>
+            </div>
+            <p class="muted small">所有请求均发往当前页面同源地址（本地预览 http://127.0.0.1:8765）。</p>
+          </form>
+        </details>
+      </div>
+    </header>
+
+    <div id="globalError" class="alert alert-error global-error" role="alert" hidden>
+      <div>
+        <strong id="globalErrorTitle">服务错误</strong>
+        <p id="globalErrorMessage"></p>
+        <p id="globalErrorTrace" class="muted small"></p>
+      </div>
+      <button id="globalRetry" type="button" class="btn btn-small">重试</button>
+    </div>
+
+    <main class="container">
+      <ol class="stepper" aria-label="操作步骤">
+        <li id="stepShop" class="is-active"><span>1</span> 门店建档</li>
+        <li id="stepPhotos"><span>2</span> 分类上传照片</li>
+        <li id="stepTemplate"><span>3</span> 选模板并确认</li>
+      </ol>
+
+      <section id="shopSection" class="card" aria-labelledby="shopHeading">
+        <div class="section-head">
+          <div>
+            <h2 id="shopHeading">1. 火锅店建档</h2>
+            <p class="muted">创建门店档案后，刷新页面会通过 GET /api/shops/{id} 自动回读恢复。</p>
+          </div>
+          <div id="shopActions" class="row-actions" hidden>
+            <button id="reloadShopButton" type="button" class="btn btn-small">重新回读</button>
+            <button id="resetShopButton" type="button" class="btn btn-small btn-ghost">切换 / 重新建档</button>
+          </div>
+        </div>
+        <form id="shopForm" class="shop-form">
+          <label class="field-grow">
+            店名 <span class="required">*</span>
+            <input id="shopName" name="name" required maxlength="100" placeholder="例如：江城老火锅（滨江店）" autocomplete="organization" />
+          </label>
+          <label>
+            经营品类
+            <select id="shopCategory" name="category">
+              <option value="hotpot" selected>火锅（hotpot）</option>
+            </select>
+          </label>
+          <button id="shopSubmit" type="submit" class="btn btn-primary">创建门店档案</button>
+        </form>
+        <div id="shopSummary" class="shop-summary" hidden></div>
+        <p id="shopError" class="form-error" role="alert" hidden></p>
+      </section>
+
+      <section id="uploadSection" class="card" aria-labelledby="uploadHeading">
+        <div class="section-head">
+          <div>
+            <h2 id="uploadHeading">2. 照片分类上传与校验</h2>
+            <p class="muted">仅需上传照片，无需上传视频。支持 JPEG / PNG，单张不超过 20MiB、不超过 4000 万像素。</p>
+          </div>
+        </div>
+        <div class="upload-layout">
+          <form id="uploadForm" class="upload-form">
+            <label>
+              照片分类
+              <select id="photoCategory" name="category"></select>
+            </label>
+            <label>
+              选择照片文件
+              <input id="photoFile" name="file" type="file" accept="image/jpeg,image/png" />
+            </label>
+            <div id="filePrecheck" class="precheck muted">尚未选择文件。</div>
+            <label class="checkbox-row">
+              <input id="rightsConfirm" type="checkbox" />
+              <span>确认本店拥有该照片商用授权；若含人物，已取得出镜同意。</span>
+            </label>
+            <button id="uploadSubmit" type="submit" class="btn btn-primary" disabled>上传到本店素材库</button>
+            <p id="uploadError" class="form-error" role="alert" hidden></p>
+          </form>
+          <div>
+            <h3 class="list-title">已上传素材 <span id="photoCount" class="muted">(0)</span></h3>
+            <div id="photoList" class="photo-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section id="recommendSection" class="card" aria-labelledby="recommendHeading">
+        <div class="section-head">
+          <div>
+            <h2 id="recommendHeading">3. 模板推荐</h2>
+            <p class="muted">基于已上传照片匹配火锅行业模板；原片由模板提供，缺项会逐项标明原因。</p>
+          </div>
+          <button id="recommendRefresh" type="button" class="btn btn-small" disabled>重新推荐</button>
+        </div>
+        <div id="recommendStatus" class="status-box muted">请先完成建档并至少上传 1 张照片。</div>
+        <div id="templateGrid" class="template-grid"></div>
+      </section>
+
+      <section id="studioSection" class="card studio" aria-labelledby="studioHeading" hidden>
+        <div class="section-head">
+          <div>
+            <h2 id="studioHeading">4. 原片预览、槽位换选与确认</h2>
+            <p id="studioSubtitle" class="muted"></p>
+          </div>
+          <button id="changeTemplateButton" type="button" class="btn btn-small btn-ghost">返回模板列表</button>
+        </div>
+
+        <div id="previewMeta" class="preview-meta"></div>
+        <div id="studioError" class="alert alert-error" role="alert" hidden>
+          <div>
+            <strong id="studioErrorTitle">服务错误</strong>
+            <p id="studioErrorMessage"></p>
+            <p id="studioErrorTrace" class="muted small"></p>
+          </div>
+          <button id="studioRetry" type="button" class="btn btn-small">重试</button>
+        </div>
+
+        <div class="studio-grid">
+          <div class="studio-left">
+            <div class="video-shell">
+              <video id="originalVideo" controls playsinline preload="metadata" hidden></video>
+              <div id="videoState" class="video-placeholder">
+                <div class="placeholder-badge">暂无视频</div>
+                <p>选择模板后加载模板提供的授权原片。</p>
+              </div>
+            </div>
+            <div class="video-toolbar">
+              <p id="playbackStatus" class="muted small">完整播放原片后，将自动向服务端申请播放凭证。</p>
+              <button id="syntheticVideoButton" type="button" class="btn btn-small btn-ghost">查看本地测试占位画面</button>
+            </div>
+
+            <div class="timeline-card">
+              <h3>模板时间轴与槽位</h3>
+              <div id="timelineBar" class="timeline-bar"></div>
+              <div id="timelineLabels" class="timeline-labels"></div>
+            </div>
+          </div>
+
+          <div class="studio-right">
+            <h3 class="list-title">槽位绑定（支持换选与增选）</h3>
+            <div id="slotList" class="slot-list"></div>
+
+            <div class="confirm-box">
+              <div id="missingSummary" class="missing-summary"></div>
+              <ul id="gateReasons" class="gate-reasons"></ul>
+              <button id="confirmButton" type="button" class="btn btn-primary btn-block" disabled>确认模板</button>
+              <p class="muted small">本阶段仅确认模板与槽位绑定，不会启动视频生成或产生生成费用。</p>
+              <div id="confirmResult" class="alert alert-success" role="status" hidden></div>
+            </div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <div id="liveRegion" class="sr-only" aria-live="polite"></div>
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>

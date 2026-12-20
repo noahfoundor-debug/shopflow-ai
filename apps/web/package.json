@@ -1,0 +1,11 @@
+{
+  "name": "@shopflow/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/unit.test.mjs",
+    "serve": "python -B tests/serve.py --mock-api",
+    "test:http": "python -B tests/http_test.py"
+  }
+}
