@@ -17,7 +17,12 @@ parser.add_argument("--accept", action="store_true")
 parser.add_argument("--video", action="store_true")
 parser.add_argument("--batch", action="store_true")
 parser.add_argument("--industry", action="store_true")
+parser.add_argument("--intake", action="store_true")
 args = parser.parse_args()
+if args.intake:
+    if args.industry or args.batch or args.video:
+        parser.error("Intake uses its own fixtures")
+    args.accept = True
 if args.industry:
     if args.batch or args.video:
         parser.error("Industry uses its own fixtures")
@@ -82,17 +87,21 @@ def launch(tmp):
             if args.industry:
                 from industry_cases import prepare
                 prepare(tmp)
-            from photos import photos
-            from gates import pot_png
-            (tmp/"pot.png").write_bytes(pot_png())
-            from PIL import Image, ImageOps, ImageDraw
-            menu = Image.new("RGB",(1080,1440),"#f7eee0")
-            ImageDraw.Draw(menu).multiline_text((80,130),"MENU\n\nHot pot  58\nDish  18",font_size=100,fill="#832611")
-            menu.save(tmp/"menu.png")
-            for role, raw in photos():
-                (tmp/(role+".png")).write_bytes(raw)
-            with Image.open(tmp/"dish.png") as image:
-                ImageOps.flip(image).save(tmp/"extra.png")
+            if args.intake:
+                from media import generate
+                generate(tmp/"neutral.mp4")
+            else:
+                from photos import photos
+                from gates import pot_png
+                (tmp/"pot.png").write_bytes(pot_png())
+                from PIL import Image, ImageOps, ImageDraw
+                menu = Image.new("RGB",(1080,1440),"#f7eee0")
+                ImageDraw.Draw(menu).multiline_text((80,130),"MENU\n\nHot pot  58\nDish  18",font_size=100,fill="#832611")
+                menu.save(tmp/"menu.png")
+                for role, raw in photos():
+                    (tmp/(role+".png")).write_bytes(raw)
+                with Image.open(tmp/"dish.png") as image:
+                    ImageOps.flip(image).save(tmp/"extra.png")
             evidence = tempfile.mkdtemp(prefix="shopflow-evidence-")
             print("Evidence:", evidence, flush=True)
             chrome = os.getenv("CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
@@ -101,7 +110,7 @@ def launch(tmp):
                                    "--user-data-dir="+str(tmp/"profile"), "about:blank"]) as browser:
                 try:
                     result = subprocess.run(["node", str(Path(__file__).with_name("accept.mjs")), url,
-                                             str(tmp), evidence, "industry" if args.industry else
+                                             str(tmp), evidence, "intake" if args.intake else "industry" if args.industry else
                                              ("video" if args.video else "photo"),
                                              sys.executable if args.batch or args.industry else ""],
                                             timeout=1200 if args.industry else 200, env=env)
@@ -110,7 +119,7 @@ def launch(tmp):
                     print("PASS post-run health and checkout page")
                     if result.returncode:
                         raise SystemExit(result.returncode)
-                    if args.industry:
+                    if args.industry or args.intake:
                         return
                     import sqlite3
                     with sqlite3.connect((data/"shopflow.sqlite3").as_uri()+"?mode=ro",uri=True) as conn:

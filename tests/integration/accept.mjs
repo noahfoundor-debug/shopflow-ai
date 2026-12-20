@@ -45,10 +45,10 @@ ws.onmessage=({data})=>{
     assert(!Object.keys(params.response.headers).some(k=>k.toLowerCase()==='x-shopflow-mock'));
     const {status,url:address}=params.response;
     const path=new URL(address).pathname;
-    if(!path.startsWith('/web/') || /\.(js|css)$/.test(path)) {
+    if(mode==='intake' || !path.startsWith('/web/') || /\.(js|css)$/.test(path)) {
       events.push([path,status,params.response.mimeType]);
       const safe=path.replace(/\/(shops|attempts|confirmations|photos|preview)\/[^/]+/g,'/$1/…');
-      console.log(path.includes('/media/')?'media':safe,status,params.response.mimeType);
+      if(mode!=='intake') console.log(path.includes('/media/')?'media':safe,status,params.response.mimeType);
     }
   }
 };
@@ -87,6 +87,15 @@ async function file(selector,name){
 await send('Network.enable');
 await send('Emulation.setDeviceMetricsOverride',{width:1440,height:1050,deviceScaleFactor:1,mobile:false});
 await send('Page.navigate',{url});
+if(mode==='intake'){
+  try {
+    await wait('document.readyState==="complete" && location.href==='+JSON.stringify(url));
+    process.exitCode=await (await import('./intake_browser.mjs')).run({js,wait,tmp,send,events,output});
+  } finally {
+    ws.close();
+  }
+  process.exit(process.exitCode);
+}
 if(mode==='industry'){
   try {
     await wait('document.readyState==="complete" && location.href==='+JSON.stringify(url));
