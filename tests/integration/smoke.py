@@ -12,6 +12,7 @@ from uuid import uuid4
 from media import generate, TEMPLATES
 from photos import photos
 from gates import workflow
+from contract_schema import validate
 
 root = Path(__file__).resolve().parents[2]
 paths = json.loads((root/"contracts/openapi.local.json").read_bytes())["paths"]
@@ -29,29 +30,6 @@ def multipart(fields, photo, role):
                  f'filename="{role}.png"\r\nContent-Type: image/png\r\n\r\n')
     return (''.join(parts).encode() + photo + f'\r\n--{boundary}--\r\n'.encode(),
             "multipart/form-data; boundary=" + boundary)
-
-
-def validate(value, spec):
-    kinds = {"object": dict, "array": list, "string": str, "integer": int,
-             "boolean": bool, "null": type(None), "number": (int, float)}
-    types = spec["type"]
-    assert any(isinstance(value, kinds[t]) and (type(value) != bool or t == "boolean")
-               for t in ([types] if isinstance(types, str) else types)), types
-    if "enum" in spec:
-        assert value in spec["enum"]
-    if isinstance(value, dict):
-        assert spec["additionalProperties"] is False
-        assert set(spec["required"]) <= value.keys() <= spec["properties"].keys(), value.keys()
-        for key, item in value.items():
-            validate(item, spec["properties"][key])
-    elif isinstance(value, list):
-        assert len(value) >= spec.get("minItems", 0)
-        for item in value:
-            validate(item, spec["items"])
-    elif isinstance(value, str):
-        assert len(value) >= spec.get("minLength", 0) and re.search(spec.get("pattern", ""), value)
-    elif type(value) in (int, float):
-        assert spec.get("minimum", value) <= value <= spec.get("maximum", value)
 
 
 def request(path, data=None, kind="application/json", status=200, user="tester", code=None, played=None):

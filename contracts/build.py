@@ -196,4 +196,38 @@ lp["/v1/playback/media/{token}"] = {
         {"in":"header","name":"Range","schema":dict(type="string",pattern=r"^bytes=([0-9]+-[0-9]*|-[0-9]+)$")}],
         responses={str(k):dict(description=v) for k,v in [(200,"MP4"),(206,"Partial MP4"),(403,"Denied"),(416,"Unsatisfiable")]})
     for method in ("get","head")}
+# Local batch fixtures share the baseline request shapes.
+batch_ops = {
+    "batch": "Submit distinct confirmed items from one store at current revisions. Preserve input order.",
+    "status": "Read current attempts by batch after refresh or restart. Use a fresh key per read. "
+              "The reason is nonempty. No fixture grants review or download access.",
+    "cancel": "Cancel only a current queued attempt. Read status again after mutation.",
+    "retry": "Retry only a current failed attempt. Keep lineId, link parent to the old attempt "
+             "and allocate a new queued attempt. Recheck revision and grants.",
+}
+for name, description in batch_ops.items():
+    endpoint = lp["/v1/"+name]["post"]
+    endpoint["security"] = dev + [{"session":[]}]
+    endpoint["description"] = (description + " Require matching tenant and store ownership. "
+        "Replay identical keyed writes without duplicating work. Changed body under the same key "
+        "conflicts (409). Never bypass revocation. After an ambiguous failure repeat the original "
+        "key and body, then read status with a new key.")
+    for code, reason in (("400","INVALID"), ("404","NOT_FOUND")):
+        endpoint["responses"][code] = dict(description=reason, content=content(
+            dict(trace="tr", code=reason, retryable=False)))
+    for code, response in endpoint["responses"].items():
+        if code != "200":
+            error = response["content"]["application/json"]
+            error["schema"]["properties"]["code"]["enum"] = [error["example"]["code"]]
+
+def batch_example(name, request=False):
+    post = lp["/v1/"+name]["post"]
+    body = post["requestBody"] if request else post["responses"]["200"]
+    return body["content"]["application/json"]["example"]
+
+batch_example("batch", True)["items"].append(dict(item="j", revision=2, confirmation="d"))
+second = dict(item="j", revision=2, lineId="l2", attempt="a2", state="queued")
+batch_example("batch")["lines"].append(second)
+batch_example("status")["lines"].append(dict(second, reason="QUEUED"))
+batch_example("cancel", True)["attempt"] = "a2"
 (root/"openapi.local.json").write_bytes((json.dumps(local, ensure_ascii=False, indent=2)+"\n").encode())

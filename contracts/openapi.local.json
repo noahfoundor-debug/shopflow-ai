@@ -2559,6 +2559,13 @@
                       "lineId": "l",
                       "attempt": "a",
                       "state": "queued"
+                    },
+                    {
+                      "item": "j",
+                      "revision": 2,
+                      "lineId": "l2",
+                      "attempt": "a2",
+                      "state": "queued"
                     }
                   ]
                 }
@@ -2584,7 +2591,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -2618,7 +2628,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -2652,7 +2665,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -2686,7 +2702,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -2720,7 +2739,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -2754,7 +2776,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -2765,6 +2790,80 @@
                   "trace": "tr",
                   "code": "BUSY",
                   "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
                 }
               }
             }
@@ -2828,12 +2927,27 @@
                     "item": "i",
                     "revision": 1,
                     "confirmation": "c"
+                  },
+                  {
+                    "item": "j",
+                    "revision": 2,
+                    "confirmation": "d"
                   }
                 ]
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "description": "Submit distinct confirmed items from one store at current revisions. Preserve input order. Require matching tenant and store ownership. Replay identical keyed writes without duplicating work. Changed body under the same key conflicts (409). Never bypass revocation. After an ambiguous failure repeat the original key and body, then read status with a new key."
       }
     },
     "/v1/status": {
@@ -2930,6 +3044,14 @@
                       "attempt": "a",
                       "state": "failed",
                       "reason": "TIMEOUT"
+                    },
+                    {
+                      "item": "j",
+                      "revision": 2,
+                      "lineId": "l2",
+                      "attempt": "a2",
+                      "state": "queued",
+                      "reason": "QUEUED"
                     }
                   ]
                 }
@@ -2955,7 +3077,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -2989,7 +3114,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3023,7 +3151,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3057,7 +3188,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3091,7 +3225,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3125,7 +3262,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3136,6 +3276,80 @@
                   "trace": "tr",
                   "code": "BUSY",
                   "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
                 }
               }
             }
@@ -3175,7 +3389,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "description": "Read current attempts by batch after refresh or restart. Use a fresh key per read. The reason is nonempty. No fixture grants review or download access. Require matching tenant and store ownership. Replay identical keyed writes without duplicating work. Changed body under the same key conflicts (409). Never bypass revocation. After an ambiguous failure repeat the original key and body, then read status with a new key."
       }
     },
     "/v1/retry": {
@@ -3280,7 +3504,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3314,7 +3541,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3348,7 +3578,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3382,7 +3615,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3416,7 +3652,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3450,7 +3689,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3461,6 +3703,80 @@
                   "trace": "tr",
                   "code": "BUSY",
                   "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
                 }
               }
             }
@@ -3512,7 +3828,17 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "description": "Retry only a current failed attempt. Keep lineId, link parent to the old attempt and allocate a new queued attempt. Recheck revision and grants. Require matching tenant and store ownership. Replay identical keyed writes without duplicating work. Changed body under the same key conflicts (409). Never bypass revocation. After an ambiguous failure repeat the original key and body, then read status with a new key."
       }
     },
     "/v1/cancel": {
@@ -3587,7 +3913,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LOGIN"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3621,7 +3950,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "DENIED"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3655,7 +3987,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "CONFLICT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3689,7 +4024,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3723,7 +4061,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "LIMIT"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3757,7 +4098,10 @@
                     },
                     "code": {
                       "type": "string",
-                      "minLength": 1
+                      "minLength": 1,
+                      "enum": [
+                        "BUSY"
+                      ]
                     },
                     "retryable": {
                       "type": "boolean"
@@ -3768,6 +4112,80 @@
                   "trace": "tr",
                   "code": "BUSY",
                   "retryable": true
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "INVALID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "INVALID"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "INVALID",
+                  "retryable": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "trace",
+                    "code",
+                    "retryable"
+                  ],
+                  "additionalProperties": false,
+                  "properties": {
+                    "trace": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "code": {
+                      "type": "string",
+                      "minLength": 1,
+                      "enum": [
+                        "NOT_FOUND"
+                      ]
+                    },
+                    "retryable": {
+                      "type": "boolean"
+                    }
+                  }
+                },
+                "example": {
+                  "trace": "tr",
+                  "code": "NOT_FOUND",
+                  "retryable": false
                 }
               }
             }
@@ -3803,11 +4221,21 @@
               "example": {
                 "tenant": "t",
                 "store": "A",
-                "attempt": "a"
+                "attempt": "a2"
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "User": [],
+            "Tenant": []
+          },
+          {
+            "session": []
+          }
+        ],
+        "description": "Cancel only a current queued attempt. Read status again after mutation. Require matching tenant and store ownership. Replay identical keyed writes without duplicating work. Changed body under the same key conflicts (409). Never bypass revocation. After an ambiguous failure repeat the original key and body, then read status with a new key."
       }
     },
     "/v1/review": {
