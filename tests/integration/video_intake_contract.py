@@ -30,7 +30,7 @@ def candidates(record, store, now=1800000001):
     for link in record["templates"]:
         version = link["templateVersion"]
         profile = profiles.get(version)
-        if (profile and profile["category"] == category
+        if (profile and category in profile["applicableCategories"]
                 and category in link["applicableCategories"]
                 and set(profile["requiredSlots"]) <= set(record["tags"]["replaceableTypes"])):
             result.append(version)
@@ -62,6 +62,17 @@ class Intake(unittest.TestCase):
         self.assertEqual(candidates(self.video, dict(shop, category="hotpot")), [])
         self.video["tags"]["replaceableTypes"].remove("lounge")
         self.assertEqual(candidates(self.video, shop), [])
+
+    def test_all_store_types(self):
+        for version, profile in profiles.items():
+            category = profile["category"]
+            self.video["sourceIndustry"] = dict(category=category, group=catalog[category]["group"])
+            self.video["tags"]["replaceableTypes"] = profile["requiredSlots"]
+            self.video["templates"] = [dict(templateVersion=version, applicableCategories=[category])]
+            self.assertEqual(candidates(self.video, dict(shop, category=category)), [version])
+            for other in set(catalog) - {category} | {"unknown"}:
+                self.video["templates"][0]["applicableCategories"] = [other]
+                self.assertEqual(candidates(self.video, dict(shop, category=other)), [])
 
     def test_review_and_grants(self):
         for review in ("pending", "rejected"):

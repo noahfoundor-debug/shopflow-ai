@@ -1,4 +1,4 @@
-﻿# 本地行业接口
+# 本地行业接口
 
 门店创建和读取沿用 category。旧店 hotpot 无需迁移，洗浴中心用 bathhouse。推荐请求沿用 industry，客户端发送门店的 category 值，旧火锅别名“火锅”和 huoguo 保持兼容。服务端以租户下的实际门店为准，拒绝不一致的行业和模板，预览、确认和入队均需复核。
 
@@ -10,6 +10,12 @@ openapi.local.json 的 x-render-profiles 仅列出无人物 9:16 渲染模板。
 | hotpot-signature@1 | storefront → interior → pot → dish | 20 |
 | bathhouse-tour@1 | storefront 门头 → interior 大厅 → lounge 休息区 | 15 |
 | bathhouse-relax@1 | storefront → interior → amenity 设施空景 → lounge | 20 |
+| bbq-tour@1 | storefront → interior → dish 烧烤特色菜 | 15 |
+| chinese_restaurant-tour@1 | storefront → interior → dish 中餐招牌菜 | 15 |
+| cafe_drinks-tour@1 | storefront → interior → drink 招牌饮品 | 15 |
+| ktv-tour@1 | storefront → interior → room 包厢空景 | 15 |
+| billiards-tour@1 | storefront → interior → amenity 球台 | 15 |
+| board_games-tour@1 | storefront → interior → amenity 棋牌设施 | 15 |
 
 原片目录按模板 ID 加 .mp4 查找，例如 bathhouse-tour.mp4 对应 video:bathhouse-tour，originalVersion 为 1。sourceHash 取实际文件 SHA-256。无有效视频时仅展示照片占位，has_video 为 false。缺槽仍可预览，missingSlots 列出缺项。缺槽或无视频时 confirmable 为 false。齐备后仍需通过原片播放覆盖、快照和授权检查。
 
@@ -18,6 +24,10 @@ openapi.local.json 的 x-render-profiles 仅列出无人物 9:16 渲染模板。
 运行 python tests/integration/industry_contract.py 验证本地契约和按行业筛选后的工作流快照。测试不启动 HTTP 服务，不验证实际授权来源或渲染。
 
 ## 分批接入行业（本地契约）
+
+首批契约包含餐饮 food_service（hotpot、bbq、chinese_restaurant、cafe_drinks）与休闲娱乐 leisure（bathhouse、ktv、billiards、board_games）。category 和 industry 始终传细分 ID。实际服务接入需单独验收。
+
+前后端可读取生成的 contracts/industry-catalog.json。industries 按细分 ID 索引，提供 label、group 和 shopEnabled。templates 按含版本的完整 ID 索引。按店型检查 applicableCategories，不能按大类、名称前缀或相同槽位推断适用性。未知店型返回空候选。示例见 tests/integration/video_intake_contract.py 的 test_all_store_types。
 
 目标覆盖全部本地生活行业。contracts/build.py 中 industries 是识别目录，输出为 x-industry-catalog。键为稳定细分 ID，group 为大类。新增细分只需加一条配置，例如 hotel 属于 lodging。shopEnabled 控制本地门店契约枚举，酒店示例为 false。识别目录不代表业务服务已接入。启用门店也不会自动获得渲染能力，必须有匹配的 x-render-profiles 版本。无模板时返回空候选，禁止回退到其他行业。历史行业 ID 不变。
 

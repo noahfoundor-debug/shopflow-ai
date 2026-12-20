@@ -1,0 +1,213 @@
+{
+  "industries": {
+    "hotpot": {
+      "label": "火锅",
+      "group": "food_service",
+      "shopEnabled": true
+    },
+    "bathhouse": {
+      "label": "洗浴中心",
+      "group": "leisure",
+      "shopEnabled": true
+    },
+    "bbq": {
+      "label": "烧烤",
+      "group": "food_service",
+      "shopEnabled": true
+    },
+    "chinese_restaurant": {
+      "label": "中餐",
+      "group": "food_service",
+      "shopEnabled": true
+    },
+    "cafe_drinks": {
+      "label": "茶饮咖啡",
+      "group": "food_service",
+      "shopEnabled": true
+    },
+    "ktv": {
+      "label": "KTV",
+      "group": "leisure",
+      "shopEnabled": true
+    },
+    "billiards": {
+      "label": "台球",
+      "group": "leisure",
+      "shopEnabled": true
+    },
+    "board_games": {
+      "label": "棋牌室",
+      "group": "leisure",
+      "shopEnabled": true
+    },
+    "hotel": {
+      "label": "酒店住宿",
+      "group": "lodging",
+      "shopEnabled": false
+    }
+  },
+  "templates": {
+    "hotpot-classic@1": {
+      "category": "hotpot",
+      "applicableCategories": [
+        "hotpot"
+      ],
+      "originalId": "video:hotpot-classic",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "pot",
+        "dish",
+        "storefront"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "hotpot-signature@1": {
+      "category": "hotpot",
+      "applicableCategories": [
+        "hotpot"
+      ],
+      "originalId": "video:hotpot-signature",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "pot",
+        "dish"
+      ],
+      "duration_ms": 20000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "bbq-tour@1": {
+      "category": "bbq",
+      "applicableCategories": [
+        "bbq"
+      ],
+      "originalId": "video:bbq-tour",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "dish"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "chinese_restaurant-tour@1": {
+      "category": "chinese_restaurant",
+      "applicableCategories": [
+        "chinese_restaurant"
+      ],
+      "originalId": "video:chinese_restaurant-tour",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "dish"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "cafe_drinks-tour@1": {
+      "category": "cafe_drinks",
+      "applicableCategories": [
+        "cafe_drinks"
+      ],
+      "originalId": "video:cafe_drinks-tour",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "drink"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "ktv-tour@1": {
+      "category": "ktv",
+      "applicableCategories": [
+        "ktv"
+      ],
+      "originalId": "video:ktv-tour",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "room"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "billiards-tour@1": {
+      "category": "billiards",
+      "applicableCategories": [
+        "billiards"
+      ],
+      "originalId": "video:billiards-tour",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "amenity"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "board_games-tour@1": {
+      "category": "board_games",
+      "applicableCategories": [
+        "board_games"
+      ],
+      "originalId": "video:board_games-tour",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "amenity"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "bathhouse-tour@1": {
+      "category": "bathhouse",
+      "applicableCategories": [
+        "bathhouse"
+      ],
+      "originalId": "video:bathhouse-tour",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "lounge"
+      ],
+      "duration_ms": 15000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    },
+    "bathhouse-relax@1": {
+      "category": "bathhouse",
+      "applicableCategories": [
+        "bathhouse"
+      ],
+      "originalId": "video:bathhouse-relax",
+      "originalVersion": 1,
+      "requiredSlots": [
+        "storefront",
+        "interior",
+        "amenity",
+        "lounge"
+      ],
+      "duration_ms": 20000,
+      "aspect_ratio": "9:16",
+      "requiresPerson": false
+    }
+  }
+}

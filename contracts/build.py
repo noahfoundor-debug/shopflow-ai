@@ -96,21 +96,38 @@ profiles = local["x-render-profiles"] = {}
 for template_id, slots in (
     ("hotpot-classic", ["pot", "dish", "storefront"]),
     ("hotpot-signature", ["storefront", "interior", "pot", "dish"]),
+    ("bbq-tour", ["storefront", "interior", "dish"]),
+    ("chinese_restaurant-tour", ["storefront", "interior", "dish"]),
+    ("cafe_drinks-tour", ["storefront", "interior", "drink"]),
+    ("ktv-tour", ["storefront", "interior", "room"]),
+    ("billiards-tour", ["storefront", "interior", "amenity"]),
+    ("board_games-tour", ["storefront", "interior", "amenity"]),
     ("bathhouse-tour", ["storefront", "interior", "lounge"]),
     ("bathhouse-relax", ["storefront", "interior", "amenity", "lounge"]),
 ):
     profiles[template_id + "@1"] = dict(
-        category=template_id.split("-")[0], originalId="video:" + template_id,
+        category=template_id.split("-")[0], applicableCategories=[template_id.split("-")[0]],
+        originalId="video:" + template_id,
         originalVersion=1, requiredSlots=slots, duration_ms=5000 * len(slots),
         aspect_ratio="9:16", requiresPerson=False)
 # Classification can expand before shops or renderer support a category.
 industries = local["x-industry-catalog"] = {
-    "hotpot": dict(group="dining", shopEnabled=True),
-    "bathhouse": dict(group="leisure", shopEnabled=True),
-    "hotel": dict(group="lodging", shopEnabled=False),
+    "hotpot": dict(label="火锅", group="food_service", shopEnabled=True),
+    "bathhouse": dict(label="洗浴中心", group="leisure", shopEnabled=True),
+    "bbq": dict(label="烧烤", group="food_service", shopEnabled=True),
+    "chinese_restaurant": dict(label="中餐", group="food_service", shopEnabled=True),
+    "cafe_drinks": dict(label="茶饮咖啡", group="food_service", shopEnabled=True),
+    "ktv": dict(label="KTV", group="leisure", shopEnabled=True),
+    "billiards": dict(label="台球", group="leisure", shopEnabled=True),
+    "board_games": dict(label="棋牌室", group="leisure", shopEnabled=True),
+    "hotel": dict(label="酒店住宿", group="lodging", shopEnabled=False),
 }
 shop_categories = [key for key, row in industries.items() if row["shopEnabled"]]
 assert all(p["category"] in shop_categories for p in profiles.values())
+
+catalog = dict(industries=industries, templates=profiles)
+(root / "industry-catalog.json").write_bytes(
+    (json.dumps(catalog, ensure_ascii=False, indent=2) + "\n").encode())
 
 # Proposed common intake record only. No route is registered.
 example = dict(

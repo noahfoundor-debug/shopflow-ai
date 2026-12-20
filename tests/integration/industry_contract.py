@@ -16,12 +16,29 @@ class IndustryContract(unittest.TestCase):
     def test_categories(self):
         shop = api["paths"]["/api/shops"]["post"]["requestBody"]
         fields = shop["content"]["application/json"]["schema"]["properties"]
-        self.assertEqual(fields["category"]["enum"], ["hotpot", "bathhouse"])
+        self.assertCountEqual(fields["category"]["enum"], [
+            "hotpot", "bathhouse", "bbq", "chinese_restaurant", "cafe_drinks",
+            "ktv", "billiards", "board_games"])
+        shared = json.loads((ROOT / "contracts/industry-catalog.json").read_bytes())
+        self.assertEqual(shared["industries"], api["x-industry-catalog"])
+        self.assertEqual(shared["templates"], profiles)
+        for group, names in [
+            ("food_service", "hotpot bbq chinese_restaurant cafe_drinks"),
+            ("leisure", "bathhouse ktv billiards board_games"),
+        ]:
+            for name in names.split():
+                self.assertEqual(shared["industries"][name]["group"], group)
 
     def test_profiles(self):
         for name, seconds, order in (
             ("hotpot-classic", 15, "pot dish storefront"),
             ("hotpot-signature", 20, "storefront interior pot dish"),
+            ("bbq-tour", 15, "storefront interior dish"),
+            ("chinese_restaurant-tour", 15, "storefront interior dish"),
+            ("cafe_drinks-tour", 15, "storefront interior drink"),
+            ("ktv-tour", 15, "storefront interior room"),
+            ("billiards-tour", 15, "storefront interior amenity"),
+            ("board_games-tour", 15, "storefront interior amenity"),
             ("bathhouse-tour", 15, "storefront interior lounge"),
             ("bathhouse-relax", 20, "storefront interior amenity lounge"),
         ):
@@ -35,10 +52,11 @@ class IndustryContract(unittest.TestCase):
                 self.assertFalse(profile["requiresPerson"])
                 self.assertEqual(profile["originalId"], "video:" + name)
                 self.assertEqual(profile["originalVersion"], 1)
-                for category in ("hotpot", "bathhouse"):
+                self.assertEqual(profile["applicableCategories"], [profile["category"]])
+                for category in api["x-industry-catalog"]:
                     catalog = [dict(template_id=k.split("@")[0], version=1,
                                     slots=[dict(slot=s, required=True) for s in p["requiredSlots"]])
-                               for k, p in profiles.items() if p["category"] == category]
+                               for k, p in profiles.items() if category in p["applicableCategories"]]
                     if category != profile["category"]:
                         with self.assertRaises(ValueError):
                             workflow.parse_template_version(version, catalog)
