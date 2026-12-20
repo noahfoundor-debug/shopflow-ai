@@ -81,6 +81,20 @@ export function prerequisites(rows) {
     facts.add(route+'-revision');
   }
   if(facts.has('manual-file') && facts.has('authorized-fetch')) facts.add('omit-labels');
+  const [hit,empty]=rows.filter(x=>x.route==='match');
+  if(hit?.status===200 && hit.result?.status==='matched' && hit.result.matches?.length===1 &&
+     hit.result.matches[0].templateVersion==='local-tour@1' && hit.result.matches[0].revision===3 &&
+     records.get(hit.result.matches[0].videoId)?.review==='approved' &&
+     records.get(hit.result.matches[0].videoId)?.usage==='production' &&
+     new Set(hit.body?.assetIds).size===3 &&
+     hit.scope && hit.scope===empty?.scope && equal(hit.body,empty.body) &&
+     empty.status===200 && empty.result.status==='no_match' && equal(empty.result.matches,[]))
+    facts.add('same-scope-hit-then-empty');
+  const [first,retry]=rows.filter(x=>x.route==='review');
+  if(first?.dropped && first.key && retry?.key && first.target===retry.target &&
+     first.scope===retry.scope && equal(first.body,retry.body) && first.status===200 &&
+     retry.status===409 && retry.result.error==='CONFLICT' && first.key!==retry.key)
+    facts.add('retry-new-key-conflict');
   return [...facts].sort();
 }
 
@@ -106,7 +120,33 @@ export function collector(origin,send){
     if(result.value!==expected) throw Error('browser file mismatch');
     verified=true;
   }
+  let armed=false;
+  async function dropReview(){
+    armed=true;
+    await send('Fetch.enable',{patterns:[{urlPattern:origin+'/api/videos/*/reviews',requestStage:'Response'}]});
+  }
   function observe(method,p){
+    if(method==='Fetch.requestPaused'){
+      const row=pending.get(p.networkId);
+      if(!armed || row?.route!=='review' || p.responseStatusCode!==200){
+        void send('Fetch.continueRequest',{requestId:p.requestId});
+        return;
+      }
+      armed=false;
+      tasks.push((async()=>{
+        try {
+          if(p.responseHeaders.some(h=>h.name.toLowerCase()==='x-shopflow-mock')) throw Error();
+          const {body,base64Encoded}=await send('Fetch.getResponseBody',{requestId:p.requestId});
+          row.result=JSON.parse(base64Encoded?Buffer.from(body,'base64').toString():body);
+          row.status=200;
+          row.dropped=true;
+          rows.push(row);
+          pending.delete(p.networkId);
+        } catch { failed=true; }
+        finally { await send('Fetch.failRequest',{requestId:p.requestId,errorReason:'ConnectionReset'}); }
+      })());
+      return;
+    }
     const id=p.requestId;
     if(method==='Network.requestWillBeSent'){
       const q=p.request;
@@ -159,7 +199,7 @@ export function collector(origin,send){
     if(failed || pending.size || (!verified && rows.some(r=>r.file))) throw Error('incomplete or untrusted intake exchange');
     const facts=prerequisites(rows);
     if(facts.includes('invalid-replay')) throw Error('inconsistent replay');
-    return {observed:rows.map(({route,status})=>({route,status})),facts};
+    return {observed:rows.map(({route,status,dropped})=>dropped ? {route,status,dropped:true} : {route,status}),facts};
   }
   // Future UI bindings must sample the actual visible control after its exchange.
   // Return only a boolean. No page strings leave Chrome.
@@ -175,5 +215,5 @@ export function collector(origin,send){
     })()`});
     return result?.value===true;
   }
-  return {observe,selectFile,report,visibleResult};
+  return {observe,selectFile,report,visibleResult,dropReview};
 }

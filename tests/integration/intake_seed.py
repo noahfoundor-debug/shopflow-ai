@@ -1,4 +1,4 @@
-﻿from pathlib import Path
+from pathlib import Path
 from types import SimpleNamespace
 from contextlib import closing
 import hashlib
@@ -18,7 +18,28 @@ def prepare(tmp, action="seed"):
         if action == "shop":
             shops = [r[0] for r in conn.execute("SELECT id FROM shops WHERE tenant='demo' AND owner='clerk'")]
             assert len(shops) == 1
+            from PIL import Image
+            shop = shops[0]
             fx.seed_membership(conn, "demo", "clerk", ["shop_member"], [], shops)
+            tag = conn.execute("SELECT tagId FROM shop_industry WHERE shop_id=?", (shop,)).fetchone()[0]
+            vid, rev = conn.execute("SELECT video_id, revision FROM videos WHERE tenant='demo' AND review='approved' AND usage='production'").fetchone()
+            assert rev == 3
+            version = "local-tour@1"
+            spec = fx.seed_template(conn, "demo", version, mode="generic", targets=[],
+                                    channels=["local"], objectives=["visit"], costMinor=100,
+                                    authorized=True, renderCapable=True)
+            fx.link_template(conn, "demo", vid, rev, version, [tag])
+            conn.execute("UPDATE video_grants SET shop_ids_json=? WHERE tenant='demo' AND grant_id='grant-fetch'",
+                         (fx.db.canonical_json(shops),))
+            for i, slot in enumerate(spec["slots"]):
+                name = slot["slot"] + ".png"
+                path = cfg.data_dir / name
+                Image.new("RGB", (360,640), (60,90,100+i*40)).save(path)
+                raw = path.read_bytes()
+                conn.execute("INSERT INTO photos VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    ("asset"+str(i), shop, "demo", hashlib.sha256(raw).hexdigest(), len(raw),
+                     "png", 360, 640, slot["slot"], name, "image/png", name, None, None,
+                     "clerk", "local", fx.db.now_ms()))
             return
         for user, role in [("editor","operator"), ("reviewer","reviewer")]:
             fx.seed_membership(conn, "demo", user, [role], ["research","production"])
@@ -27,7 +48,7 @@ def prepare(tmp, action="seed"):
                       source_evidence=["fixture:manifest"])
         raw = fx.make_video_bytes(workdir=tmp/"generated")
         (tmp/"fetch.mp4").write_bytes(raw)
-        fx.register_fetch(cfg, conn, "demo", raw, usage="reference", metadata={"title":"电影院"})
+        fx.register_fetch(cfg, conn, "demo", raw, usage="production", grant_overrides={"channels":["local"], "shop_ids":["pending"]}, metadata={"title":"电影院"})
 
 
 if __name__ == "__main__":

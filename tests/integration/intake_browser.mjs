@@ -18,7 +18,7 @@ export async function run({js, wait, tmp, events, output, intake, python}) {
   const has=f=>network.facts.includes(f);
   if(checks.includes('manual-selected') && !network.observed.some(e=>e.route==='upload'))
     cases['manual-file']='blocked-no-upload';
-  if(checks.includes('fetch-local-copy') && checks.includes('fetch-needs-file'))
+  if(checks.includes('fetch-local-copy') && has('provided-labels'))
     cases['authorized-fetch']='partial-local-copy-required';
   if(has('provided-labels')){
     cases['omit-labels']='failed-labels-sent';
@@ -31,6 +31,13 @@ export async function run({js, wait, tmp, events, output, intake, python}) {
   if(checks.includes('revoked-read') && has('read-denied') && checks.includes('stale-card'))
     cases.revocation='partial-denied-card-visible';
   if(checks.includes('empty-shop') && has('no-match')) cases['shop-match']='partial-empty-only';
+  if(checks.includes('match-revoke') && has('same-scope-hit-then-empty')){
+    cases['shop-match']='matched-visible';
+    cases.revocation='same-query-cleared';
+  }
+  if(checks.includes('review-r3') && checks.includes('retry-conflict') &&
+     has('retry-new-key-conflict') && has('history-readback'))
+    cases['correct-review-history']='retry-conflict-single-write';
   const report = {
     bootstrap:'loaded', syntheticVideo:true, ...network,checks,
     cases

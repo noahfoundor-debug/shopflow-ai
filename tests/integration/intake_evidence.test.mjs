@@ -63,3 +63,28 @@ test('offline cached, mocked or non-local replies cannot enter the evidence stre
     await assert.rejects(probe.report(),/untrusted/);
   }
 });
+
+test('offline retry requires dropped response, same request body and changed key',()=>{
+  const lost={...review,dropped:true};
+  const retry={...review,key:'new',status:409,result:{error:'CONFLICT'}};
+  const detected=(a,b)=>facts([...start,correct,a,b,read]).includes('retry-new-key-conflict');
+  assert(detected(lost,retry));
+  assert(!detected(review,retry));
+  for(const patch of [{key:lost.key},{scope:'other'},{body:{...review.body,reason:'changed'}}])
+    assert(!detected(lost,{...retry,...patch}));
+});
+
+test('offline match comparison rejects changed shop, assets or actor',()=>{
+  const prod=structuredClone([...start,correct,review,read]);
+  prod[2].body.usage='production';
+  prod[0].result.sources[0].usage='production';
+  for(const row of prod.slice(2)) row.result.usage='production';
+  const hit={route:'match',scope:'member',status:200,body:{...f.match,assetIds:['a','b','c']},
+    result:{status:'matched',matches:[{videoId:'v1',revision:3,templateVersion:'local-tour@1'}]}};
+  const empty={...hit,result:f.empty};
+  const detected=row=>facts([...prod,hit,row]).includes('same-scope-hit-then-empty');
+  assert(detected(empty));
+  assert(!detected({...empty,scope:'other'}));
+  for(const patch of [{shopId:'other'},{assetIds:[]},{channel:'other'}])
+    assert(!detected({...empty,body:{...empty.body,...patch}}));
+});

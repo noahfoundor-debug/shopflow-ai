@@ -1,0 +1,67 @@
+{
+  "bootstrap": "loaded",
+  "syntheticVideo": true,
+  "observed": [
+    {
+      "route": "intake",
+      "status": 201
+    },
+    {
+      "route": "correct",
+      "status": 200
+    },
+    {
+      "route": "read",
+      "status": 200
+    },
+    {
+      "route": "review",
+      "status": 200,
+      "dropped": true
+    },
+    {
+      "route": "review",
+      "status": 409
+    },
+    {
+      "route": "read",
+      "status": 200
+    },
+    {
+      "route": "match",
+      "status": 200
+    },
+    {
+      "route": "match",
+      "status": 200
+    }
+  ],
+  "facts": [
+    "correct-revision",
+    "history-readback",
+    "no-match",
+    "provided-labels",
+    "retry-new-key-conflict",
+    "review-revision",
+    "same-scope-hit-then-empty"
+  ],
+  "checks": [
+    "fetch-local-copy",
+    "correct-r2",
+    "retry-conflict",
+    "review-r3",
+    "visible-match",
+    "match-revoke"
+  ],
+  "cases": {
+    "authorized-fetch": "partial-local-copy-required",
+    "manual-file": "untested",
+    "omit-labels": "failed-labels-sent",
+    "text-only": "blocked-auto-skipped",
+    "visual-only": "untested",
+    "no-evidence": "untested",
+    "correct-review-history": "retry-conflict-single-write",
+    "revocation": "same-query-cleared",
+    "shop-match": "matched-visible"
+  }
+}
