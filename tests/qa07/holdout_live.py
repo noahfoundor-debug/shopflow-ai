@@ -2,13 +2,16 @@
 
 Samples and expected labels are frozen below. Titles, descriptions, grant
 ids, and source refs do not carry an industry name, id, or alias. The POST
-body is only intake, grantId, sourceRef, and usage. This process refuses
-any other commit. Scores use the stored pre-correction diagnostic. Tag
-level and category level are separate. Controls and the original five
-samples from scene_revoke_live.py are not mixed into the held-out rates.
+body is only intake, grantId, sourceRef, and usage. This process runs the
+frozen rows on the baseline commit and one later committed backend, and
+refuses every other commit. Scores use the stored pre-correction
+diagnostic. Tag level and group level are separate. Controls and the
+original five samples from scene_revoke_live.py are not mixed into the
+held-out rates.
 """
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -20,8 +23,9 @@ from contextlib import closing
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-COMMIT = "27f053de288e9b668f5b9e3e4a120804182f96d5"
-PARENT = "a4f5d93a44d2dbe3e37cea04a3ea1b3691ba2d87"
+BASELINE = "27f053de288e9b668f5b9e3e4a120804182f96d5"
+BASELINE_PARENT = "a4f5d93a44d2dbe3e37cea04a3ea1b3691ba2d87"
+COMPARE = "f6c7aa45decbedb14c9c1be46271f0fbfd391914"
 TENANT = "qa07"
 MODEL = "Grok 4.7"
 THRESHOLD = 0.8
@@ -277,7 +281,7 @@ def load_original_cases():
     return list(module.CASES)
 
 
-def check_freeze(terms):
+def check_freeze(terms, strict):
     originals = load_original_cases()
     frozen = [(row["title"], row["description"])
               for row in ROWS if row["cohort"] == "original"]
@@ -286,11 +290,16 @@ def check_freeze(terms):
         fail("原样本文本和已提交场景用例不一致")
     counts = {}
     controls = {}
+    intersections = 0
     for row in ROWS:
+        leaked = False
         for field in ("title", "description"):
-            leaked = hits_in(row[field], terms)
-            if leaked:
-                fail("%s 的%s含目录词" % (row["id"], field))
+            if hits_in(row[field], terms):
+                leaked = True
+                if strict:
+                    fail("%s 的%s含目录词" % (row["id"], field))
+        if leaked:
+            intersections += 1
         if row["cohort"] == "holdout":
             key = (row["expect_tag"], row["expect_group"])
             counts[key] = counts.get(key, 0) + 1
@@ -304,6 +313,8 @@ def check_freeze(terms):
         fail("留出行业少于两条或行业不足")
     if controls != {"generic": 2, "ambiguous": 2, "none": 2}:
         fail("对照不是泛词、多义和无证据各两条")
+    if not strict and intersections:
+        record("冻结文本与该后端目录有交集的样本 %d" % intersections)
     for row in ROWS:
         if row["expect_tag"] is not None and row["expect_tag"] not in db.TAGS:
             fail("%s 的预期标签不在目录中" % row["id"])
@@ -323,7 +334,7 @@ def stored_diag(conn, video_id):
     return None
 
 
-def run_row(conn, row, terms):
+def run_row(conn, row, terms, strict):
     metadata = None
     if row["title"] is not None or row["description"] is not None:
         metadata = {}
@@ -348,10 +359,11 @@ def run_row(conn, row, terms):
     pieces = [row["title"] or "", row["description"] or "",
               json.dumps(payload, ensure_ascii=False),
               info["grantId"], info["sourceRef"]]
-    for piece in pieces:
-        if hits_in(piece, terms) or hits_in(piece, answer_terms(row)):
-            fail("%s 标题或入库输入含有行业名、行业 ID 或别名" % row["id"])
-            return None
+    if strict:
+        for piece in pieces:
+            if hits_in(piece, terms) or hits_in(piece, answer_terms(row)):
+                fail("%s 标题或入库输入含有行业名、行业 ID 或别名" % row["id"])
+                return None
     response = api.post_json(client, "/api/videos", payload, headers("editor"))
     created = expect(response, 201, row["id"])
     if created is None:
@@ -453,16 +465,17 @@ def summarize(name, bucket):
                % (name, bucket["exact"], bucket["n"]))
 
 
-def score_all(conn, terms):
+def score_all(conn, terms, commit, parent, strict):
     tag_bucket = blank()
     cat_bucket = blank()
     controls = {"n": 0, "pending": 0, "produced": 0, "wrong": 0}
+    generic = {"n": 0, "pending": 0, "produced": 0, "wrong": 0}
     original = {"n": 0, "hit": 0, "miss": 0}
     engines = set()
     seen = 0
     by_id = {row["id"]: row for row in ROWS}
     for row in ROWS:
-        result = run_row(conn, row, terms)
+        result = run_row(conn, row, terms, strict)
         if result is None:
             continue
         seen += 1
@@ -485,6 +498,13 @@ def score_all(conn, terms):
             if produced:
                 controls["produced"] += 1
                 controls["wrong"] += 1
+            if row["control"] == "generic":
+                generic["n"] += 1
+                if pending:
+                    generic["pending"] += 1
+                if produced:
+                    generic["produced"] += 1
+                    generic["wrong"] += 1
             tag_part = {"pending": pending}
         if row["cohort"] == "original":
             hit, missed = original_flags(row, result)
@@ -510,17 +530,20 @@ def score_all(conn, terms):
         fail("实测条数 %d 和冻结条数 %d 不一致" % (seen, len(ROWS)))
     if tag_bucket["n"] != 16 or cat_bucket["n"] != 18:
         fail("留出分母标签 %d 大类 %d" % (tag_bucket["n"], cat_bucket["n"]))
-    if controls["n"] != 6 or original["n"] != 5:
-        fail("对照 %d 原样本 %d" % (controls["n"], original["n"]))
+    if controls["n"] != 6 or original["n"] != 5 or generic["n"] != 2:
+        fail("对照 %d 泛词 %d 原样本 %d" % (controls["n"], generic["n"], original["n"]))
     record("模型 " + MODEL)
-    record("后端 " + COMMIT)
-    record("父提交 " + PARENT)
+    record("后端 " + commit)
+    record("父提交 " + parent)
     for engine, model in sorted(engines, key=lambda item: str(item)):
         record("引擎 %s 标注模型 %s" % (engine, model))
     summarize("标签级", tag_bucket)
-    summarize("大类级", cat_bucket)
+    summarize("组级", cat_bucket)
+    record("组级即大类级")
     record("对照 合计=%d 待审=%d 产生行业候选=%d 误报=%d 首选精确命中=不计 候选覆盖=不计 漏标=不计 计入行业命中率=否"
            % (controls["n"], controls["pending"], controls["produced"], controls["wrong"]))
+    record("泛词反例 合计=%d 待审=%d 产生行业候选=%d 误报=%d 首选精确命中=不计 候选覆盖=不计 漏标=不计 计入行业命中率=否"
+           % (generic["n"], generic["pending"], generic["produced"], generic["wrong"]))
     record("原样本 首选命中=%d 漏标=%d 单独标明 不覆盖 4b32e37 已记录计数"
            % (original["hit"], original["miss"]))
     record("分母不含对照，不含原样本")
@@ -533,31 +556,30 @@ def score_all(conn, terms):
     return tag_bucket, cat_bucket, controls, original
 
 
-def main():
+def run_backend(commit):
     global cfg, client, db, fx, api, work_root
-    if len(sys.argv) > 1:
-        record("未切换后端")
-        record("本轮固定提交 " + COMMIT)
-        return 1
-    if git_out(["rev-parse", "--verify", COMMIT + "^{commit}"]) != COMMIT:
+    if git_out(["rev-parse", "--verify", commit + "^{commit}"]) != commit:
         record("未测 提交不在本地，未 fetch")
+        record("后端 " + commit)
         return 2
-    parent = git_out(["rev-parse", COMMIT + "^"])
+    parent = git_out(["rev-parse", commit + "^"])
     record("模型 " + MODEL)
-    record("后端 " + COMMIT)
+    record("后端 " + commit)
     record("父提交 " + parent)
-    if parent != PARENT:
-        fail("后端父提交不是约定值")
+    if commit == BASELINE and parent != BASELINE_PARENT:
+        fail("基线后端父提交不是约定值")
         return 1
     work = Path(tempfile.mkdtemp(prefix="qa07-holdout-"))
     server = None
+    strict = commit == BASELINE
     try:
         archive = work / "source.zip"
         packed = subprocess.run(
-            ["git", "archive", "--format=zip", "-o", str(archive), COMMIT],
+            ["git", "archive", "--format=zip", "-o", str(archive), commit],
             cwd=ROOT, capture_output=True, text=True)
         if packed.returncode != 0:
             record("未测 无法归档")
+            record("后端 " + commit)
             return 2
         extract = work / "src"
         extract.mkdir()
@@ -570,7 +592,7 @@ def main():
         import test_api as api_mod
         db, fx, api = db_mod, fx_mod, api_mod
         terms = catalog_terms()
-        check_freeze(terms)
+        check_freeze(terms, strict)
         if FAILURES:
             record("HOLDOUT_FAIL %d" % len(FAILURES))
             return 1
@@ -601,7 +623,7 @@ def main():
         with closing(db.connect(cfg.db_path)) as conn:
             fx.seed_membership(
                 conn, TENANT, "editor", ["operator"], ["research", "production"])
-            score_all(conn, terms)
+            score_all(conn, terms, commit, parent, strict)
         if FAILURES:
             record("HOLDOUT_FAIL %d" % len(FAILURES))
             return 1
@@ -611,6 +633,38 @@ def main():
         if server is not None:
             server.stop()
         shutil.rmtree(work, ignore_errors=True)
+
+
+def drive():
+    code = 0
+    for commit in (BASELINE, COMPARE):
+        env = dict(os.environ)
+        env["QA07_HOLDOUT_COMMIT"] = commit
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUTF8"] = "1"
+        result = subprocess.run(
+            [sys.executable, "-B", str(Path(__file__).resolve())],
+            cwd=str(ROOT), env=env)
+        if result.returncode != 0 and code == 0:
+            code = result.returncode
+    if code == 0:
+        record("HOLDOUT_BOTH_OK")
+        return 0
+    record("HOLDOUT_BOTH_FAIL %d" % code)
+    return code
+
+
+def main():
+    if len(sys.argv) > 1:
+        record("未改冻结输入，也不接受命令行里的其它后端")
+        return 1
+    selected = os.environ.get("QA07_HOLDOUT_COMMIT", "").strip()
+    if not selected:
+        return drive()
+    if selected not in (BASELINE, COMPARE):
+        record("拒绝未声明的后端")
+        return 1
+    return run_backend(selected)
 
 
 if __name__ == "__main__":

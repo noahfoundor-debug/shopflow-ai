@@ -36,7 +36,7 @@ python -B tests/qa07/http_live.py
 python -B tests/qa07/scene_revoke_live.py
 ```
 
-独立留出样本先冻结在 `holdout_live.py`，再用下面的命令做纠正前基线。标题和入库请求不写行业名、行业 ID 或别名，预期只留在测试文件。服务仍只归档 27f053de288e9b668f5b9e3e4a120804182f96d5。标签级和大类级分开计。泛词、多义和无证据对照不计入行业命中率。这次不覆盖 `scene_revoke_live.py` 里的原样本计数。
+独立留出样本和预期冻结在 `holdout_live.py`。标题和入库请求不写行业名、行业 ID 或别名。下面的命令用同一套输入、预期和临时 HTTP 流程，先后归档 27f053de288e9b668f5b9e3e4a120804182f96d5 与 f6c7aa45decbedb14c9c1be46271f0fbfd391914。两个后端都用临时库、受控媒体根和随机端口，拒绝 8765。标签级和组级分开计，只计纠正前。泛词反例、多义和无证据对照不计入行业命中率。这次不覆盖 `scene_revoke_live.py` 里的原样本计数。
 
 ```text
 python -B tests/qa07/holdout_live.py
