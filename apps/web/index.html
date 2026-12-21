@@ -318,9 +318,10 @@
                 <label>字幕/文本线索 metadata.subtitles（可选）<input id="intakeMetaSubtitles" placeholder="如 Welcome（仅作线索）" /></label>
               </div>
               <label class="checkbox-row">
-                <input id="intakeAutoMode" type="checkbox" checked />
-                <span>暂不填写行业真值（提交时省略 labels，由服务端基于视频帧与文本线索同步自动标注）</span>
+                <input id="intakeAutoMode" type="checkbox" aria-describedby="intakeAutoHelp" checked />
+                <span>自动推荐行业候选（提交时省略 labels）</span>
               </label>
+              <p id="intakeAutoHelp" class="muted small">系统根据您提供的标题、简介和字幕文本推荐行业候选。视频解码只校验可读性，暂不识别画面、画面中的文字或声音。线索不足时，提交前可补充真实描述，入库后可人工纠正。所有候选都需复核，未知行业须先纠正才能批准。</p>
               <div id="intakeInitialIndustryBox" hidden>
                 <p class="muted small">以下作为待核建议标签提交，不会用当前门店行业填充，仍需人工复核。</p>
                 <label>

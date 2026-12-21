@@ -14,6 +14,15 @@ export async function run({js,wait,tmp,intake,python}) {
   }
   await wait('document.querySelector("#tabIntake") && shopCategory.options.length>700');
   await login('editor');
+  const help = await js(`(() => {
+    const el = document.getElementById(intakeAutoMode.getAttribute('aria-describedby'));
+    return el?.checkVisibility({visibilityProperty:true,opacityProperty:true}) ? el.innerText : '';
+  })()`);
+  for (const phrase of ['标题、简介和字幕文本', '视频解码只校验可读性', '暂不识别画面、画面中的文字或声音',
+                        '补充真实描述', '人工纠正', '所有候选都需复核', '未知行业须先纠正才能批准']) {
+    assert(help.includes(phrase));
+  }
+  console.log('Automatic recommendation scope visible');
   await js('intakeRefreshSources.click()');
   await wait('Array.from(intakeSourceSelect.options).some(o=>o.value==="grant-fetch") && !intakeRefreshSources.disabled');
   await js('intakeSourceSelect.value="grant-fetch";intakeSourceSelect.dispatchEvent(new Event("change"))');

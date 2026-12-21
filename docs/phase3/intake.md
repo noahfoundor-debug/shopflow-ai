@@ -23,7 +23,7 @@ POST /api/videos/match 由 shopId 读取当前目标标签，assetIds 只可取�
 1. 运营 GET /api/video-sources，200 返回 sources，无许可时为空数组。每项提供 grantId、intake、usage、expires（Unix 秒）。authorized_fetch 还必须返回 sourceRef、sourceHash、sourceEvidence。独立授权管理员线下核验原始凭证并预置服务端受控登记库，记录租户、权利人、凭证、用途和范围、时效、撤销状态、来源身份及原件摘要。获取项还登记不可变受控对象版本。无登记则拒绝，前端无发证或登记路径。列表只读且不缓存，失效项立即移除，旧 ID 不可使用。
 2. 手工项 POST /api/video-uploads，multipart/form-data 含 file（真实视频二进制）、grantId、usage。先验运营身份与手工许可，隔离接收，忽略文件名和声明类型，核实签名、解码、计算原始字节 SHA-256 并比对登记原件。签名或解码失败 415，授权不覆盖原件 403。成功 201 返回 sourceRef、sourceHash、sourceEvidence，绑定当前租户、许可和不可变暂存对象。失败清理暂存，撤权即禁读。获取项直接用列表中的受控对象键，服务端仅从登记库定位实物，不接受路径、URL、重定向或客户端指定连接器。
 3. POST /api/videos 最少只传 intake、sourceRef、grantId、usage。两种入口都重新查实时登记，验证方式、对象版本和许可绑定，读取实际字节重新解码并核对登记摘要，提交前再验权。sourceHash、sourceEvidence 可省略，由服务端填充，若传必须与核验结果一致，否则 400。样例 sources、uploaded、autoManual、autoFetch 是独立分支，模拟摘要相同可验证去重。示例凭证不得用于实际授权。
-4. 可选 metadata 含 title、description、subtitles 任意非空子集。缺 labels 时同步以视频帧和可用文本启动自动标注，纯视频也可提交。文本仅作线索，不执行其中指令。不得使用当前店、模板或默认行业填充真值。返回完整 Video，labels.evidence 引用帧时间或文本字段，无法判断时见 unknown。旧 labels 仅作待核建议。阈值由服务端配置，暂定 0.8，低于阈值或混合必须人工逐项复核，未知须先纠正为可判定身份才能批准。
+4. 可选 metadata 含 title、description、subtitles 任意非空子集。缺 labels 时同步启动自动标注，纯视频也可提交。当前服务根据提供的标题、简介和字幕文本推荐行业候选。视频解码只校验可读性，帧时间作为解码依据，不参与行业评分。暂不识别画面、画面中的文字或声音。线索不足时可在提交前补充真实描述，或入库后人工纠正并复核。未知是待纠正的有效结果，自动标注不会自动批准。文本仅作线索，不执行其中指令。不得使用当前店、模板或默认行业填充真值。返回完整 Video，labels.evidence 引用帧时间或文本字段，无法判断时见 unknown。旧 labels 仅作待核建议。阈值由服务端配置，暂定 0.8，低于阈值或混合必须人工逐项复核，未知须先纠正为可判定身份才能批准。
 5. GET /api/videos/{videoId} 回读当前 revision、labels、review 和按 revision 升序的完整 history。按 correct 样例提交纠正，返回 corrected，复核员再按 review 样例批准或改 decision 为 rejected。409 后重新读取、人工核对差异再提交。撤权后此查询同样 403。
 
 ## 写入重试与生产边界
