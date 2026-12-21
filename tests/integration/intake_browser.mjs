@@ -16,28 +16,20 @@ export async function run({js, wait, tmp, events, output, intake, python}) {
   const network=await intake.report();
   const cases=Object.fromEntries(scenarios.map(name=>[name,'untested']));
   const has=f=>network.facts.includes(f);
-  if(checks.includes('manual-selected') && !network.observed.some(e=>e.route==='upload'))
-    cases['manual-file']='blocked-no-upload';
-  if(checks.includes('fetch-local-copy') && has('provided-labels'))
-    cases['authorized-fetch']='partial-local-copy-required';
-  if(has('provided-labels')){
-    cases['omit-labels']='failed-labels-sent';
-    cases['text-only']='blocked-auto-skipped';
+  const checked=name=>checks.includes(name);
+  if(checked('fetch-no-file') && has('authorized-fetch')) cases['authorized-fetch']='pass';
+  if(checked('manual-selected') && has('manual-file')) cases['manual-file']='pass';
+  if(has('omit-labels') && !has('provided-labels')) cases['omit-labels']='pass';
+  if(checked('mixed-pending') && has('authorized-fetch')) cases['text-only']='pass-mixed-lexical';
+  if(checked('unknown-blocked') && has('unknown')) cases['no-evidence']='pass';
+  if(checked('correct-r2') && checked('review-r3') &&
+     ['correct-revision','review-revision','review-replay','dropped-recovered-r3','history-readback'].every(has))
+    cases['correct-review-history']='pass';
+  if(checked('match-revoke') && has('same-scope-hit-then-empty')){
+    cases['shop-match']='pass';
+    if(checked('detail-cleared') && checked('source-removed') && has('manual-source-removed'))
+      cases.revocation='pass';
   }
-  if(checks.includes('empty-evidence-rejected')) cases['no-evidence']='blocked-empty-evidence';
-  if(checks.includes('review-r3') && checks.includes('correct-r2') &&
-     ['correct-revision','review-revision','history-readback'].every(has))
-    cases['correct-review-history']='partial-no-replay';
-  if(checks.includes('revoked-read') && has('read-denied') && checks.includes('stale-card'))
-    cases.revocation='partial-denied-card-visible';
-  if(checks.includes('empty-shop') && has('no-match')) cases['shop-match']='partial-empty-only';
-  if(checks.includes('match-revoke') && has('same-scope-hit-then-empty')){
-    cases['shop-match']='matched-visible';
-    cases.revocation='same-query-cleared';
-  }
-  if(checks.includes('review-r3') && checks.includes('retry-conflict') &&
-     has('retry-new-key-conflict') && has('history-readback'))
-    cases['correct-review-history']='retry-conflict-single-write';
   const report = {
     bootstrap:'loaded', syntheticVideo:true, ...network,checks,
     cases

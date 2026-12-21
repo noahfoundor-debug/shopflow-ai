@@ -82,6 +82,9 @@ export async function drive({js,wait,tmp,intake,python}) {
     await js(`intakeLoadId.value=${JSON.stringify(manual)};intakeLoadButton.click()`);
     await wait('intakeSubmitStatus.innerText.includes("403")');
     checks.push(await js('intakeDetailPanel.hidden && !intakeVideoList.querySelector(".video-card")')?'detail-cleared':'detail-retained');
+    await js('intakeRefreshSources.click()');
+    await wait('!intakeRefreshSources.disabled && !Array.from(intakeSourceSelect.options).some(o=>o.value==="manual")');
+    checks.push('source-removed');
   });
   return checks;
 }

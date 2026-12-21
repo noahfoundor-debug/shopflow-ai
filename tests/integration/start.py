@@ -81,7 +81,7 @@ def launch(tmp):
             if (child.poll() is not None or health["service"] != "shopflow-api"
                     or health["status"] != "ok" or check(port, page) != (root/"apps/web/index.html").read_bytes()):
                 raise RuntimeError("Unexpected service or page")
-            url = f"http://127.0.0.1:{port}{page}"
+            url = f"http://127.0.0.1:{port}{page}" + ("?view=intake" if args.intake else "")
             print(entry, child.pid, url, "health OK", health["video_status"], flush=True)
             if not args.accept:
                 while child.poll() is None:

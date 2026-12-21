@@ -22,7 +22,12 @@ export function prerequisites(rows) {
   const registry = new Map();
   for(const {route,status,body:b,result:r,target,scope,key,file,multipart} of rows){
     if(!r || typeof r!=='object') continue;
-    if(route==='sources' && status===200 && Array.isArray(r.sources)) registry.set(scope,r.sources);
+    if(route==='sources' && status===200 && Array.isArray(r.sources)) {
+      if(registry.get(scope)?.some(s=>s.grantId==='manual') &&
+         !r.sources.some(s=>s.grantId==='manual') && facts.has('read-denied'))
+        facts.add('manual-source-removed');
+      registry.set(scope,r.sources);
+    }
     const sources=registry.get(scope) || [];
     const handle=JSON.stringify([scope,r.sourceRef]);
     if(route==='upload' && status===201 && multipart && file && file===r.sourceHash &&
@@ -95,6 +100,10 @@ export function prerequisites(rows) {
      first.scope===retry.scope && equal(first.body,retry.body) && first.status===200 &&
      retry.status===409 && retry.result.error==='CONFLICT' && first.key!==retry.key)
     facts.add('retry-new-key-conflict');
+  if(first?.dropped && first.status===200 && first.key && retry?.status===200 &&
+     first.key===retry.key && first.scope===retry.scope && first.target===retry.target &&
+     equal(first.body,retry.body) && equal(first.result,retry.result) && retry.result.revision===3)
+    facts.add('dropped-recovered-r3');
   return [...facts].sort();
 }
 

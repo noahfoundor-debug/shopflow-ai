@@ -1,0 +1,121 @@
+{
+  "bootstrap": "loaded",
+  "syntheticVideo": true,
+  "observed": [
+    {
+      "route": "sources",
+      "status": 403
+    },
+    {
+      "route": "sources",
+      "status": 200
+    },
+    {
+      "route": "sources",
+      "status": 200
+    },
+    {
+      "route": "intake",
+      "status": 201
+    },
+    {
+      "route": "correct",
+      "status": 200
+    },
+    {
+      "route": "sources",
+      "status": 403
+    },
+    {
+      "route": "read",
+      "status": 200
+    },
+    {
+      "route": "review",
+      "status": 200,
+      "dropped": true
+    },
+    {
+      "route": "review",
+      "status": 200
+    },
+    {
+      "route": "read",
+      "status": 200
+    },
+    {
+      "route": "sources",
+      "status": 403
+    },
+    {
+      "route": "sources",
+      "status": 403
+    },
+    {
+      "route": "match",
+      "status": 200
+    },
+    {
+      "route": "match",
+      "status": 200
+    },
+    {
+      "route": "sources",
+      "status": 200
+    },
+    {
+      "route": "upload",
+      "status": 201
+    },
+    {
+      "route": "intake",
+      "status": 201
+    },
+    {
+      "route": "read",
+      "status": 403
+    },
+    {
+      "route": "sources",
+      "status": 200
+    }
+  ],
+  "facts": [
+    "authorized-fetch",
+    "correct-revision",
+    "dropped-recovered-r3",
+    "history-readback",
+    "manual-file",
+    "manual-source-removed",
+    "no-match",
+    "omit-labels",
+    "read-denied",
+    "review-replay",
+    "review-revision",
+    "same-scope-hit-then-empty",
+    "unknown"
+  ],
+  "checks": [
+    "mixed-pending",
+    "fetch-no-file",
+    "correct-r2",
+    "review-r3",
+    "visible-match",
+    "match-revoke",
+    "unknown-blocked",
+    "detail-cleared",
+    "source-removed",
+    "manual-selected"
+  ],
+  "cases": {
+    "authorized-fetch": "pass",
+    "manual-file": "pass",
+    "omit-labels": "pass",
+    "text-only": "pass-mixed-lexical",
+    "visual-only": "untested",
+    "no-evidence": "pass",
+    "correct-review-history": "pass",
+    "revocation": "pass",
+    "shop-match": "pass"
+  }
+}

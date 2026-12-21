@@ -49,3 +49,23 @@ accept.mjs 在导航前注册 intake_evidence.mjs。按 CDP requestId 配对同�
 - 受控合成片使用生产用途许可，运营经页面纠错至 r2。复核员在页面提交后，Chrome Fetch 仅对首个真实复核 200 在响应阶段读取并断开连接，未填充或替换响应。报告 dropped 表示页面没收到该响应。再次点击同一按钮时主体、目标和请求体一致，幂等键已改变，后台 409，页面显示冲突。人工点击回读得到 r3，历史只有一次纠错和一次批准，与丢失响应快照一致。单次写入已验证，同键自动恢复未通过。
 - 在临时库登记页面创建的有权门店、三个真实合成 PNG 槽位和已批准的通用模板关联，绑定当前原片修订与目标标签。门店成员点击匹配，服务端唯一命中且页面显示候选。仅撤销原片授权后再次点击，主体、店、渠道、目标和素材列表完全一致，返回 no_match，页面显示空结果提示且旧命中数为零。验证的是重新查询后的清空，未测主动推送失效或独立生产。
 - 六组离线判据测试通过。JSON 只保留固定代号、数值状态、丢失标志和场景结论。原片、图片、授权编号、身份、摘要、幂等键与正文均未归档。
+
+## INT21 新组合 Chrome 复测
+
+集成点 c2521949579a42cfc2aa7e85317d5777b7b51128。前端 c7cc343 → 55d13a3 → 98d54e4 → 7b2a363，仅 apps/web。QA 4b69d3d → 1970642 → 01ef25e → b0d60cc，仅 tests/qa07。services 与 27f053d、contracts 与 a4f5d93 无差异。原版记录与 JSON 见上节，旧版 409 仅属于旧组合。
+
+运行 python -B tests/integration/start.py --intake，真实 Chrome 打开 /web/index.html?view=intake，临时库与合成媒体，无 mock。脱敏网络及页面断言见 intake-int21.json。八项通过，一项未测。浏览器脚本保留退出 2 表示全量未完成，Windows 外层进程实测返回 1，结束后健康与页面字节核验通过。
+
+|项目|新版结果及复现|
+|---|---|
+|受控获取|通过。editor 选 grant-fetch，文件框为空直接提交，登记来源和哈希一致，201。|
+|手工上传|通过。选择真实 neutral.mp4，浏览器文件摘要和 multipart 上传 201 返回一致，暂存引用关联入库 201。|
+|自动模式|通过。两次入库请求均省略 labels。|
+|文本混合|通过。登记标题“电影院 博物馆”产生两个行业，pending 且显示核验控件。仅计目录词法推断。|
+|纯画面|未测。当前引擎为 deterministic-catalog-lexical-v1，无独立画面识别证据。|
+|无证据|通过。中性色卡无元数据，行业为空、置信度零、页面未知且复核禁用。|
+|纠错复核|通过。纠正为电影院 r2，切 reviewer，CDP 在服务端复核 200 后断开响应，页面原键原体同身份重试 200，返回相同 r3。重读历史共两条，纠错、批准各一次。|
+|撤权|通过。manual 原先可选，撤权重读 403，详情隐藏、旧卡片消失，刷新同身份来源列表后 API 和选择框均无 manual。|
+|门店匹配|通过。夹具绑定 r3、门店、模板和素材，clerk 命中 local-tour@1，撤销 grant-fetch 后同身份同请求 no_match，旧命中消失。独立生产渲染未测。|
+
+独立检查 node --test tests/integration/intake_evidence.test.mjs 6/6 通过。python -B services/api/tests/test_api.py StaticFrontendHttpTests StaticWhitelistUnitTests 3/3 通过。此前提示的两项 Windows 权限和旧标题问题未逐项定位或复验，不计入上述九项，也不据此宣称全套通过。
