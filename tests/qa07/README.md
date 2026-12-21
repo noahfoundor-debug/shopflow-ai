@@ -36,4 +36,16 @@ python -B tests/qa07/http_live.py
 python -B tests/qa07/scene_revoke_live.py
 ```
 
+独立留出样本和预期冻结在 `holdout_live.py`。标题和入库请求不写行业名、行业 ID 或别名。下面的命令用同一套输入、预期和临时 HTTP 流程，先后归档 27f053de288e9b668f5b9e3e4a120804182f96d5、f6c7aa45decbedb14c9c1be46271f0fbfd391914 与 9d7aebb80a1a4c8d6e255026788926f96524f183。三个后端都用临时库、受控媒体根和随机端口，拒绝 8765。标签级和组级分开计，只计纠正前。泛词反例、多义和无证据对照不计入行业命中率。这次不覆盖 `scene_revoke_live.py` 里的原样本计数。
+
+```text
+python -B tests/qa07/holdout_live.py
+```
+
 退出 1 表示断言失败，2 表示仍有待验。
+
+`8ad20f1ac347ccdce10fc16dde47b99bebc67a2c` 的拆分计数只归档这一提交。父提交必须是 `9d7aebb80a1a4c8d6e255026788926f96524f183`，不对就停止，不评分，不 fetch。输入、预期和分母仍用冻结表。不重跑 `27f053de288e9b668f5b9e3e4a120804182f96d5`、`f6c7aa45decbedb14c9c1be46271f0fbfd391914`、`9d7aebb80a1a4c8d6e255026788926f96524f183`。`1436b9631fb09b14e827021eb36bb7885146eb1e` 的汇总只作对照列引用。复核字符串不是 pending 时仍打完计数，不因此让整轮失败。低分只看置信度是否低于诊断门槛，门槛缺失时用 0.8，不并入候选数不等于 1。HTTP pending 和 HTTP approved 只计响应里恰好相等的字符串。
+
+```text
+python -B tests/qa07/holdout_split.py
+```
