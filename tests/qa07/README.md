@@ -43,3 +43,9 @@ python -B tests/qa07/holdout_live.py
 ```
 
 退出 1 表示断言失败，2 表示仍有待验。
+
+`8ad20f1ac347ccdce10fc16dde47b99bebc67a2c` 的拆分计数只归档这一提交。父提交必须是 `9d7aebb80a1a4c8d6e255026788926f96524f183`，不对就停止，不评分，不 fetch。输入、预期和分母仍用冻结表。不重跑 `27f053de288e9b668f5b9e3e4a120804182f96d5`、`f6c7aa45decbedb14c9c1be46271f0fbfd391914`、`9d7aebb80a1a4c8d6e255026788926f96524f183`。`1436b9631fb09b14e827021eb36bb7885146eb1e` 的汇总只作对照列引用。复核字符串不是 pending 时仍打完计数，不因此让整轮失败。低分只看置信度是否低于诊断门槛，门槛缺失时用 0.8，不并入候选数不等于 1。HTTP pending 和 HTTP approved 只计响应里恰好相等的字符串。
+
+```text
+python -B tests/qa07/holdout_split.py
+```
