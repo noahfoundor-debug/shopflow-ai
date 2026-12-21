@@ -79,3 +79,22 @@ accept.mjs 在导航前注册 intake_evidence.mjs。按 CDP requestId 配对同�
 - python -B -m unittest discover -s services/api/tests -p test_intake.py -k IntakeMatchTests -v 通过 5/5，含授权、参考用途、模板状态、素材槽位过滤。
 - Windows 原权限、临时目录下，python -B services/api/tests/test_api.py StaticWhitelistUnitTests.test_whitelist_rejects_symlink_even_if_name_allowed 与 python -B -m unittest discover -s services/api/tests -p test_staging.py -k test_redirect -v 各通过 1/1。本次未复现链接或目录联接权限错误。
 - python -B apps/web/tests/http_test.py 基线第 87 行旧标题失败。诊断时精确核对实际 title “万象引流·本地生活短视频工作台”后通过静态页和门店检查，但第 106 行仍失败，HTTP 200、照片数 0、推荐数 5，断言要求 4。因不止标题一项过时，已还原标题测试，未放宽推荐断言。后续步骤未执行。
+
+## 推荐回归复核
+
+独立导出 07476b28 和 9b48cde 到临时目录，各启回环服务、空数据库。两版网页标题均为“万象引流·本地生活短视频工作台”，两版火锅空店返回相同的五项。原 HTTP 测试的旧标题及四项假设在基线就已失效。以下按空店顺序列出，预期依据 services/api/db.py 的行业映射、目录、candidates 排序与授权规则，以及 contracts/industry-catalog.json、openapi.local.json。
+
+|版本|适用范围|配置资格|
+|---|---|---|
+|hotpot-promo@1|火锅|12 秒，仅推荐，无渲染配置|
+|hotpot-classic@1|火锅|15 秒，渲染配置|
+|hotpot-person@1|火锅|18 秒，需人物，仅推荐，无渲染配置|
+|hotpot-signature@1|火锅|20 秒，渲染配置|
+|local-tour@1|通用，契约 782 个行业 ID 含火锅|15 秒，门头、室内、特色各 5 秒，按店隔离预览，缺素材仅预览|
+
+五项目录规则均为 authorized=true、vertical、visit。火锅专用模板按成本升序，通用项排在行业精确匹配之后。目录允许推荐不代表获得生产授权。两版空库均无可用视频，未生成预览或重复渲染。洗浴对照仅有 bathhouse-tour@1、bathhouse-relax@1、local-tour@1。测试固定检查两组顺序、唯一性、版本、行业和不可用状态，两店未登录均 401，跨用户和跨租户均 403 且不返回推荐。保留补齐照片后的首位检查和原授权断言。
+
+- python -B apps/web/tests/http_test.py 全程通过。相同测试指向临时导出的 07476b28 也全程通过。
+- node --test apps/web/tests/unit.test.mjs 75/75 通过。
+- node apps/web/tests/industry.chrome.cjs 使用本地 playwright-core 与 Chrome，五行业模拟下载通过，仅验证模拟前端。
+- python -B services/api/tests/test_api.py MainApiTests.test_06_local_recommendation_missing_hints_and_preview_placeholder MainApiTests.test_07_contract_upload_and_recommend_without_video 通过 2/2。

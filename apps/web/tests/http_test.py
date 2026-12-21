@@ -80,11 +80,31 @@ def upload_photo(base: str, shop_id: str, slot: str, content: bytes, key: str | 
     return call(base, "POST", f"/api/shops/{shop_id}/photos", raw=raw, headers=hdrs)
 
 
+def check_empty_recommendations(base, shop_id, expected):
+    path = f"/api/shops/{shop_id}/recommend"
+    for headers, code in ((None, 401), ({**DEV_HEADERS, "X-Dev-User": "intruder"}, 403),
+                          ({**DEV_HEADERS, "X-Dev-Tenant": "other"}, 403)):
+        status, denied, _ = call(base, "GET", path, headers=headers)
+        assert status == code and "recommendations" not in denied, (status, code)
+    status, result, _ = call(base, "GET", path, headers=DEV_HEADERS)
+    assert status == 200 and result["photo_count"] == 0
+    rows = result["recommendations"]
+    ids = [r["template_id"] for r in rows]
+    assert len(ids) == len(set(ids)), ids
+    assert ids == list(expected), ids
+    for row in rows:
+        key = row["template_id"]
+        assert (row["category"], row["version"], row["template_version"]) == (expected[key], 1, key + "@1")
+        assert row["has_video"] is False and row["video_status"] == "not_available"
+    assert rows[-1]["material_requirements"]["required_slots"] == ["storefront", "interior", "feature"]
+    return result
+
+
 def run_checks(base: str) -> None:
     status, health, _ = call(base, "GET", "/health")
     assert status == 200 and health["has_video"] is False
     status, html, _ = call(base, "GET", "/web/index.html")
-    assert status == 200 and "ShopFlow 员工工作台" in html.decode("utf-8")
+    assert status == 200 and "<title>万象引流·本地生活短视频工作台</title>" in html.decode("utf-8")
     status, js, _ = call(base, "GET", "/web/src/app.js")
     assert status == 200 and b"uploadShopPhoto" in js
     status, _, _ = call(base, "GET", "/web/styles.css")
@@ -102,8 +122,16 @@ def run_checks(base: str) -> None:
     assert status == 403
     print(f"PASS shop create 201 / read 200 / missing-auth 401 / cross-user 403 (shop_id={shop_id})")
 
-    status, empty_rec, _ = call(base, "GET", f"/api/shops/{shop_id}/recommend", headers=DEV_HEADERS)
-    assert status == 200 and empty_rec["photo_count"] == 0 and len(empty_rec["recommendations"]) == 4
+    # Fixed empty-shop order. Industry-specific entries precede the generic tour.
+    empty_rec = check_empty_recommendations(base, shop_id, {
+        "hotpot-promo": "hotpot", "hotpot-classic": "hotpot", "hotpot-person": "hotpot",
+        "hotpot-signature": "hotpot", "local-tour": "generic",
+    })
+    status, second, _ = call(base, "POST", "/api/shops", {"name": "Fixture B", "category": "bathhouse"}, DEV_HEADERS)
+    assert status == 201
+    check_empty_recommendations(base, second["id"], {
+        "bathhouse-tour": "bathhouse", "bathhouse-relax": "bathhouse", "local-tour": "generic",
+    })
     assert empty_rec["has_video"] is False and any(h["kind"] == "no_photos" for h in empty_rec["missing_hints"])
     status, preview, _ = call(base, "GET", f"/api/shops/{shop_id}/preview", headers=DEV_HEADERS)
     assert status == 200 and preview["has_video"] is False and preview["confirmable"] is False and preview["video"] is None
