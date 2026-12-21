@@ -378,7 +378,8 @@ class CatalogConsistencyTests(unittest.TestCase):
         self.assertEqual(intake_auto.validate_configuration(), [])
         index = intake_auto.build_index()
         self.assertEqual(index["configuredClueTags"], len(intake_clues.TAG_CLUES))
-        self.assertEqual(index["configuredClueTags"], 29)
+        self.assertEqual(index["configuredClueTags"], 278)
+        self.assertEqual(index["configuredClueTerms"], 3949)
         self.assertEqual(index["configuredGroupClues"], 19)
         owners = {}
         for tag_name, clues in intake_clues.TAG_CLUES.items():

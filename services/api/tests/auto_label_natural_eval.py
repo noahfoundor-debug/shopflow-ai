@@ -139,7 +139,7 @@ def classify(case, result, threshold=0.8):
 
 def render_markdown(rows):
     lines = [
-        "| 样例 | 类型/期望 | 旧 27f053d（候选/置信） | 新 v2（候选/置信/gate） | 新 命中/漏标/误报 | 新 证据来源/线索 |",
+        "| 样例 | 类型/期望 | 旧 27f053d（候选/置信） | 新 v3（候选/置信/gate） | 新 命中/漏标/误报 | 新 证据来源/线索 |",
         "|---|---|---|---|---|---|",
     ]
     for row in rows:
