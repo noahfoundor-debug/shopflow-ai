@@ -69,3 +69,13 @@ accept.mjs 在导航前注册 intake_evidence.mjs。按 CDP requestId 配对同�
 |门店匹配|通过。夹具绑定 r3、门店、模板和素材，clerk 命中 local-tour@1，撤销 grant-fetch 后同身份同请求 no_match，旧命中消失。独立生产渲染未测。|
 
 独立检查 node --test tests/integration/intake_evidence.test.mjs 6/6 通过。python -B services/api/tests/test_api.py StaticFrontendHttpTests StaticWhitelistUnitTests 3/3 通过。此前提示的两项 Windows 权限和旧标题问题未逐项定位或复验，不计入上述九项，也不据此宣称全套通过。
+
+## INT21 后续隔离复验
+
+基线 75bd12333c28315de86788ddbd6116fc10f017b2。保留原 Chrome 八项通过、一项未测及原始 JSON。以下是补充 HTTP 对照，未提升原指标。
+
+- python -B tests/integration/intake_visual_control.py -v 通过 2/2。临时库、回环 HTTP，预定场景为电影院，自绘银幕和四排座椅，24 帧、无声、无文字、无语义元数据，仅容器编码技术字段。中性文件名及来源、无门店、无预填标签。相同字节分别在清空业务记录后登记。纯画面解码成功，行业为空、置信度零，复核批准返回 422 INVALID_LABELS，重读仍 pending r1、历史空。唯一增加登记标题“电影院”后命中，仍待审。services/api/intake_auto.py 的 deterministic-catalog-lexical-v1 按文本匹配，帧证据不作行业推断。纯画面语义识别未支持，阴性对照通过不计视觉命中。
+- python -B services/api/tests/be07_acceptance.py 返回 ACCEPTANCE_OK 5。火锅、洗浴、奶茶、影院、博物馆各自经过匹配及独立素材生产，核验 H.264/AAC、360×640、15 秒。入库片是单独生成的测试源。生产使用门店照片绑定和独立预览摘要，另经门店令牌、播放、确认、批次及渲染。匹配结果没有替代生产授权，未验证导入视频直产。
+- python -B -m unittest discover -s services/api/tests -p test_intake.py -k IntakeMatchTests -v 通过 5/5，含授权、参考用途、模板状态、素材槽位过滤。
+- Windows 原权限、临时目录下，python -B services/api/tests/test_api.py StaticWhitelistUnitTests.test_whitelist_rejects_symlink_even_if_name_allowed 与 python -B -m unittest discover -s services/api/tests -p test_staging.py -k test_redirect -v 各通过 1/1。本次未复现链接或目录联接权限错误。
+- python -B apps/web/tests/http_test.py 基线第 87 行旧标题失败。诊断时精确核对实际 title “万象引流·本地生活短视频工作台”后通过静态页和门店检查，但第 106 行仍失败，HTTP 200、照片数 0、推荐数 5，断言要求 4。因不止标题一项过时，已还原标题测试，未放宽推荐断言。后续步骤未执行。
