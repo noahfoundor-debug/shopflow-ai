@@ -49,3 +49,9 @@ python -B tests/qa07/holdout_live.py
 ```text
 python -B tests/qa07/holdout_split.py
 ```
+
+`df99549715aea63cd521642054dc1914dd3528d8` 的拆分计数只归档这一提交。父提交必须是 `ba06084f5f642cc37c8e8246d0a4dfb56c4546df`，且该父提交的父提交必须是 `8ad20f1ac347ccdce10fc16dde47b99bebc67a2c`。不对就停止，不评分，不 fetch。输入、预期和分母仍用冻结表，`holdout_live.ROWS` 保持与 `bca9459929874ad525c3ebecff875c01c91a4154` 字节相同。不重跑 `8ad20f1ac347ccdce10fc16dde47b99bebc67a2c`。`fa6612897b0d867aec8f09989022b42a93cad1fc` 的汇总数只作对照列引用。泄露检查使用该后端目录里已有的行业名、别名和旧键，核对标题、描述和入库请求，只按队列报条数，不打印命中词或题目。旧键若现有检查看不到，打印未测并继续评分。复核字符串不是 pending 时仍打完计数。低分只看置信度是否低于诊断门槛，门槛缺失时用 0.8，不并入候选数不等于 1。标签级和组级没有单独的低分计数时打印未测。六个对照和泛词子集不计首选精确命中、候选覆盖和漏标，也不计入行业命中率。
+
+```text
+python -B tests/qa07/holdout_follow.py
+```
