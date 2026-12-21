@@ -30,4 +30,10 @@ python -B tests/qa07/industries_live.py
 python -B tests/qa07/http_live.py
 ```
 
+场景描述入库，以及同一条已授权视频在撤权前后的来源、读取、重放和匹配，用下面的命令。标题和入库请求不放行业名、行业 ID 或别名。预期标签只在纠正时提交。服务仍只归档 27f053de288e9b668f5b9e3e4a120804182f96d5。
+
+```text
+python -B tests/qa07/scene_revoke_live.py
+```
+
 退出 1 表示断言失败，2 表示仍有待验。
