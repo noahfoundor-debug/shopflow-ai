@@ -36,4 +36,10 @@ python -B tests/qa07/http_live.py
 python -B tests/qa07/scene_revoke_live.py
 ```
 
+独立留出样本先冻结在 `holdout_live.py`，再用下面的命令做纠正前基线。标题和入库请求不写行业名、行业 ID 或别名，预期只留在测试文件。服务仍只归档 27f053de288e9b668f5b9e3e4a120804182f96d5。标签级和大类级分开计。泛词、多义和无证据对照不计入行业命中率。这次不覆盖 `scene_revoke_live.py` 里的原样本计数。
+
+```text
+python -B tests/qa07/holdout_live.py
+```
+
 退出 1 表示断言失败，2 表示仍有待验。
