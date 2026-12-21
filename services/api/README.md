@@ -41,11 +41,11 @@ python -B services/api/server.py --host 127.0.0.1 --port 0 `
 - `video_templates` / `video_template_links`：模板发布声明（`spec_json`：mode/targets/channels/objectives/costMinor/currency/grantId/authorized/renderCapable/slots 等）与视频当前修订已审批关联（`applicable_categories_json` 必须显式列出目标标签；旧修订关联在纠错/复核时标记失效）。默认模板声明来自现有 `x-render-profiles`/`db.CATALOG` 渲染能力，模板必须存在于 `db.RENDER_SLOTS`（现有 `workers/render` 支持版本）。
 - 撤权联调步骤：在服务端 SQLite 对目标 grant 执行 `UPDATE video_grants SET revoked_at=<unix秒> WHERE tenant=? AND grant_id=?`（或 `status='revoked'`、`expires_at=<过去时间>`、删除行）。随后：`GET /api/video-sources` 立即移除该来源且旧 sourceRef 不可上传/入库；`POST /api/video-uploads`、`POST /api/videos`（含重放）、`GET /api/videos/{id}`、纠错/复核（含同键重放）均 403 FORBIDDEN；匹配静默排除该候选（可能变为 no_match，不泄露未授权候选）；已签旧生产链接/交付仍受既有门店授权（`authorization` 表）与每一步实时复核约束，撤权后不得绕过缓存或旧接口。恢复 `revoked_at=NULL`、`status='active'`、`expires_at` 未来时间后立即可用。
 
-### 自动标注实现与边界（v2，任务条目 13 补强）
+### 自动标注实现与边界（v3，任务条目 13 补强与自然场景召回）
 
-- 引擎：`services/api/intake_auto.py` + 可解释通用线索配置 `services/api/intake_clues.py`（`be07-intake-clues-v2`，确定性本地目录词法检索）；**未使用任何 LLM/付费模型/GPU/模型下载**，外部可见用量 0/未知（无外部计量）。配置是独立编写的通用领域词表（覆盖 29 个细分标签 / 19 个组级线索键 / 1405 个去重线索词，非 QA 样本、非五个验收答案、非文件名/标识符）。
-- 依据：读取正式只读 `contracts/catalog.json` 与 `contracts/catalog.identity.json`（经 `db.py` 校验 `sourceSha256`），不复制入库；索引全量 45 组 / 782 标签、稳定 `groupId/tagId`、标签名、中英文/旧键别名（如 火锅 别名 火锅店/huoguo/hot_pot）、`legacy` 映射，以及每组的 `hook/guide/style` 素材线索与组名；组级线索（`catalog.group.name/hook/guide/style`、`config.group_clue`）仅作为大类提示/升权，不能单独决定具体细分标签。
-- 可解释加权与门禁：完整目录标准名 0.84、别名 0.78、合法旧键 0.72、通用线索词 0.26/个；同一标签多条独立线索累加并封顶 0.99（同一证据片段/同一词项只计一次，不在字段或重复文本间重复计分）；每个组级命中 +0.06（封顶 0.18，且仅对已有自身标签证据的候选生效）。同一字段内按“最长完整标签/线索表达式优先”做区间不重叠选取：长标签/别名内部的短词或同标签短名被抑制（如 洗浴中心 内的 洗浴、火锅店 内的 火锅），不重复计分也不触发误判混业；同一文本在多个字段/位置重复出现时权重只计一次但保留全部位置；完整目录名/别名/旧键优先于任意配置线索（即使配置线索属于其他组），完整目录标准名是明确独立的标签名，单候选高置信待审（0.84 或叠加组提示到 0.90，仍为 `pending`，不是自动放行）；同组/跨组仅线索同名冲突才保留歧义候选并待审（如 检票/洗澡，`gate=cross_group_ambiguity`，置信封顶 0.79），不擅自选定。细分候选需“目录名称/别名/合法旧键”或至少两条独立标签级线索（单一跨组歧义线索作为特例保留低置信 pending）；单一配置线索、仅组级线索、纯泛词（`GENERIC_TERMS` 如服务/环境/价格/打卡/安静/宽敞等）不产生候选；单一别名候选 0.78 低置信 pending，单一合法旧键 0.72 低置信 pending（均保留候选等待人工核证，不进入高置信）；若旧键与目录名大小写折叠相同（ktv/KTV）按同一个目录名信号计一次，不重复加分；文件名/相机/店铺标识符 token（含数字/扩展名/连字符/多下划线/长十六进制/文件前缀等）在匹配前被屏蔽，ASCII 词边界排除下划线相邻片段，不借标识符猜测；仅严格完整的合法旧键文本（如纯 `hotpot`）才按旧键映射处理。只有另一独立位置真实出现的标签才可形成多选混业；若一句中某跨组歧义词仅共享同一片段而另一位置有独立证据指向明确标签，则被支配的歧义-only 候选被抑制并在诊断记录原因；多候选（冲突/混合）或跨组强冲突时置信度封顶 0.79；组级冲突封顶仅用于线索型单候选，完整目录名/别名/旧键身份不被无关组提示降分；单候选无证据/低于阈值 0.8 为 unknown/低置信；阈值由服务端 `--intake-confidence-threshold` 配置。所有新记录仍为 `revision=1/pending/history=[]`，分数不能直接放行，未知批准 422 INVALID_LABELS，须先纠正为可判定身份；复核/授权/撤权/幂等/不可变历史门禁不变。
+- 引擎：`services/api/intake_auto.py` + 可解释通用线索配置 `services/api/intake_clues.py` + 配置化场景词表 `services/api/intake_scene_clues.py`（`be07-intake-clues-v3`，确定性本地目录词法检索）；**未使用任何 LLM/付费模型/GPU/模型下载**，外部可见用量 0/未知（无外部计量）。配置是独立编写的通用领域/场景词表（覆盖 278 个细分标签 / 全部 45 个组 / 19 个组级线索键 / 3949 个去重线索词（3951 条含 2 个声明跨组多义共享词），非 QA 样本、非五个验收答案、非文件名/标识符）。
+- 依据：读取正式只读 `contracts/catalog.json` 与 `contracts/catalog.identity.json`（经 `db.py` 校验 `sourceSha256`），不复制入库；索引全量 45 组 / 782 标签、稳定 `groupId/tagId`、标签名、中英文/旧键别名（如 火锅 别名 火锅店/huoguo/hot_pot）、`legacy` 映射，以及每组的 `hook/guide/style` 素材线索与组名；组级线索（`catalog.group.name/hook/guide/style`、`config.group_clue`）仅作为大类提示/升权，不能单独决定具体细分标签；场景词表以对象、动作、环境、卖点组合和同义表达补充自然描述召回，仍只产生可解释的标签级线索证据。
+- 可解释加权与门禁：完整目录标准名 0.84、别名 0.78、合法旧键 0.72、配置线索词（通用线索+场景线索）0.26/个；同一标签多条独立线索累加并封顶 0.99（同一证据片段/同一词项只计一次，不在字段或重复文本间重复计分）；每个组级命中 +0.06（封顶 0.18，且仅对已有自身标签证据的候选生效）。同一字段内按“最长完整标签/线索表达式优先”做区间不重叠选取：长标签/别名内部的短词或同标签短名被抑制（如 洗浴中心 内的 洗浴、火锅店 内的 火锅），不重复计分也不触发误判混业；同一文本在多个字段/位置重复出现时权重只计一次但保留全部位置；完整目录名/别名/旧键优先于任意配置线索（即使配置线索属于其他组），完整目录标准名是明确独立的标签名，单候选高置信待审（0.84 或叠加组提示到 0.90，仍为 `pending`，不是自动放行）；同组/跨组仅线索同名冲突才保留歧义候选并待审（如 检票/洗澡，`gate=cross_group_ambiguity`，置信封顶 0.79），不擅自选定。细分候选需“目录名称/别名/合法旧键”或至少两条独立标签级线索（单一跨组歧义线索作为特例保留低置信 pending）；单一配置线索、仅组级线索、纯泛词（`GENERIC_TERMS` 如服务/环境/价格/打卡/安静/宽敞等）不产生候选；单一别名候选 0.78 低置信 pending，单一合法旧键 0.72 低置信 pending（均保留候选等待人工核证，不进入高置信）；若旧键与目录名大小写折叠相同（ktv/KTV）按同一个目录名信号计一次，不重复加分；文件名/相机/店铺标识符 token（含数字/扩展名/连字符/多下划线/长十六进制/文件前缀等）在匹配前被屏蔽，ASCII 词边界排除下划线相邻片段，不借标识符猜测；仅严格完整的合法旧键文本（如纯 `hotpot`）才按旧键映射处理。只有另一独立位置真实出现的标签才可形成多选混业；若一句中某跨组歧义词仅共享同一片段而另一位置有独立证据指向明确标签，则被支配的歧义-only 候选被抑制并在诊断记录原因；多候选（冲突/混合）或跨组强冲突时置信度封顶 0.79；组级冲突封顶仅用于线索型单候选，完整目录名/别名/旧键身份不被无关组提示降分；单候选无证据/低于阈值 0.8 为 unknown/低置信；阈值由服务端 `--intake-confidence-threshold` 配置。所有新记录仍为 `revision=1/pending/history=[]`，分数不能直接放行，未知批准 422 INVALID_LABELS，须先纠正为可判定身份；复核/授权/撤权/幂等/不可变历史门禁不变。
 - 文本仅作线索、不执行其中指令；内容标签 scenes/sellingPoints/shots/replaceableTypes 仍从明确文本多选，不默认回落；无文本纯视频输出 unknown（`industries=[]`, `confidence=0.0`），绝不默认火锅或任何行业。
 - 证据输出：`labels.evidence` 只能按契约保持 `string[]`（不改公共契约），每条均引用帧/文本字段并携带可解释信息；为兼容旧版断言首条保留原始帧 token（如 `video:decoded`/`frame:0ms`），随后是携带摘要的帧条目 `video:decoded [engine=deterministic-catalog-lexical-v2; confidence=0.990; threshold=0.80; gate=...; tag_signals=...; group_hints=...; ambiguous_spans=...]` 与文本条目，例如 `title: "..." [tag=火锅 score=0.99 clue=锅底 source=config.tag_clue w=0.26 pos=title[2:4]; group_hint=火锅烤肉 match=蘸料 source=catalog.group.guide w=0.06 pos=title[5:7]]`；服务端 `video_meta.auto_label_json` 保存完整结构化诊断（`candidates[].signals` 的字段/线索来源/匹配项/权重/得分/`spans[{field,start,end,text}]`、`ambiguousSpans`、`suppressedAmbiguousCandidates`、`crossGroupAmbiguity`、`groupHints`、`gate`、`weights`、`scoringNotes`、`unknown/mixed/conflict/lowConfidence/groupHintOnly/usedDefaultIndustry=false`）。
 - 边界：不做真实图像语义识别/OCR/语音转写，不自动判定肖像/商标/音乐（由可信授权登记 `required_rights/rights` 强制校验，缺项 403）；词表外的新昵称/方言/极短口语可能仍待审（宁可不放行）。
@@ -61,7 +61,7 @@ python -B services/api/tests/test_auto_label_natural.py
 
 汇总（旧引擎从 git `27f053de288e9b668f5b9e3e4a120804182f96d5` 的 `services/api/intake_auto.py` 现场加载；未读取 QA 样本）：旧引擎正例 `0/21` 命中、`21` 漏标、高置信 0；新引擎正例 `21/21` 精准标签命中、`21/21` 组命中、`0` 漏标、`0` 误报、`21/21` 置信 >=0.8（仍为 pending 待人工批准），证据来源均为 `config.tag_clue` 并叠加组级 `catalog.group.*`/`config.group_clue` 提示；负例旧引擎 `neg_identifier_lure` 误产出火锅候选 conf=0.75、`neg_single_legacy_key` 产出火锅 conf=0.78，新引擎 `10/10` 满足待审门禁且高置信误报 `0`（单一合法旧键保留候选但 conf=0.72 低置信 pending）。
 
-| 样例 | 类型/期望 | 旧 27f053d（候选/置信） | 新 v2（候选/置信/gate） | 新 命中/漏标/误报 | 新 证据来源/线索 |
+| 样例 | 类型/期望 | 旧 27f053d（候选/置信） | 新 v3（候选/置信/gate） | 新 命中/漏标/误报 | 新 证据来源/线索 |
 |---|---|---|---|---|---|
 | pos_hotpot | 正例: 火锅烤肉 | 无 conf=0.00 | 火锅(0.99) conf=0.99 gate=high_confidence_pending_review | 命中=True 漏标=False 误报=False 高置信=True | clues=七上八下,九宫格,冒泡,咕嘟,夹起; sources=config.tag_clue; group=蘸料,锅底,咕嘟 |
 | pos_bathhouse | 正例: 洗浴汤泉 | 无 conf=0.00 | 洗浴中心(0.99) conf=0.99 gate=high_confidence_pending_review | 命中=True 漏标=False 误报=False 高置信=True | clues=休息大厅,储物柜,淋浴间,搓背,泡澡; sources=config.tag_clue; group=休息大厅,储物柜,大厅 |
@@ -77,7 +77,7 @@ python -B services/api/tests/test_auto_label_natural.py
 | pos_gym | 正例: 运动健身 | 无 conf=0.00 | 健身房(0.99) conf=0.99 gate=high_confidence_pending_review | 命中=True 漏标=False 误报=False 高置信=True | clues=跑步机,体测,出汗,卧推,器械; sources=config.tag_clue; group=器械,出汗,拉伸 |
 | pos_nail | 正例: 丽人美业 | 无 conf=0.00 | 美甲(0.99) conf=0.99 gate=high_confidence_pending_review | 命中=True 漏标=False 误报=False 高置信=True | clues=延长甲,护手霜,卸甲,指甲,显白; sources=config.tag_clue; group=款式 |
 | pos_hair | 正例: 美发造型 | 无 conf=0.00 | 理发店(0.99) conf=0.99 gate=high_confidence_pending_review | 命中=True 漏标=False 误报=False 高置信=True | clues=养护,分缝,刘海,发根,吹风; sources=config.tag_clue; group=短发,吹风,造型 |
-| pos_pet | 正例: 宠物服务 | 无 conf=0.00 | 宠物店(0.99) conf=0.99 gate=high_confidence_pending_review | 命中=True 漏标=False 误报=False 高置信=True | clues=毛孩子,逗猫棒,铲屎官,寄养,撸猫; sources=config.tag_clue |
+| pos_pet | 正例: 宠物服务 | 无 conf=0.00 | 宠物店(0.99) conf=0.99 gate=high_confidence_pending_review | 命中=True 漏标=False 误报=False 高置信=True | clues=毛孩子,逗猫棒,铲屎官,寄养,洗澡; sources=config.tag_clue |
 | pos_billiards | 正例: 游戏体验 | 无 conf=0.00 | 台球(0.99) conf=0.99 gate=high_confidence_pending_review | 命中=True 漏标=False 误报=False 高置信=True | clues=加塞,开球,杆法,母球,球杆; sources=config.tag_clue |
 | pos_bar | 正例: 夜间消费 | 无 conf=0.00 | 酒吧(0.99) conf=0.99 gate=high_confidence_pending_review | 命中=True 漏标=False 误报=False 高置信=True | clues=调酒师,鸡尾酒,乐队,卡座,吧台; sources=config.tag_clue; group=低消 |
 | pos_photo | 正例: 摄影写真 | 无 conf=0.00 | 摄影(0.99) conf=0.99 gate=high_confidence_pending_review | 命中=True 漏标=False 误报=False 高置信=True | clues=摆姿势,布景,底片,影棚,打光; sources=config.tag_clue; group=布景,底片,影棚 |
@@ -95,7 +95,7 @@ python -B services/api/tests/test_auto_label_natural.py
 | neg_colloquial_vague | 反例: unknown_or_low_confidence | 无 conf=0.00 | 无 conf=0.00 gate=unknown | 待审达标=True 误报高置信=False | gate=unknown |
 | neg_unknown_store | 反例: unknown | 无 conf=0.00 | 无 conf=0.00 gate=unknown | 待审达标=True 误报高置信=False | group_hint=住宿:空调; gate=unknown |
 
-适用范围与剩余差异：结论仅对自建 31 条样例有效，不宣称覆盖任意真实视频/方言/新昵称；未读取 QA 盲测样本，真实 QA 复测仍待总工执行。配置词表为人工通用领域配置（29 个细分标签 / 19 个组级线索键 / 1405 个去重线索词），未自动从全量 782 标签生成同义词；词表未覆盖的新行业表达、纯视觉/语音线索、跨模态语义仍会待审。公共契约未新增 evidence 对象/分数/诊断字段，结构化诊断仅在服务端 `video_meta`，前端若需展示须经服务端或后续契约补充；所有样例均为合成文本，无真实媒体/OCR/ASR/模型用量（未知或 0）。
+适用范围与剩余差异：结论仅对自建 31 条样例有效，不宣称覆盖任意真实视频/方言/新昵称；未读取 QA 盲测样本，真实 QA 复测仍待总工执行。本自然描述样例节最初基于小规模人工词表验证，当前 v3 配置为人工通用领域/场景配置（278 个细分标签 / 45 个组 / 3949 个去重线索词，见阶段2；未自动从全量 782 标签生成同义词）；词表未覆盖的新行业表达、纯视觉/语音线索、跨模态语义仍会待审。公共契约未新增 evidence 对象/分数/诊断字段，结构化诊断仅在服务端 `video_meta`，前端若需展示须经服务端或后续契约补充；所有样例均为合成文本，无真实媒体/OCR/ASR/模型用量（未知或 0）。
 
 #### INT28 核验修正（置信度、旧标识、线索一致性与自然描述覆盖）
 
@@ -109,10 +109,56 @@ python -B services/api/tests/test_intake.py
 
 1. **标准名首选/非首选/低分（旧集成 779/782 首选、782 包含、781 低分）**：独立复现 `f6c7aa4` 全目录 782 标准名，确认 3 个非首选为 `房车营地`→露营 0.52、`亲子游乐`→亲子乐园 0.52、`头皮护理`→理发店 0.52，根因是标准名内部的两条配置线索（房车/营地、亲子/游乐、头皮/护理）各 0.26 叠加 0.52 高于完整目录名 0.50；修正为“完整目录名/别名/旧键优先于同片段任意配置线索”后 782/782 首选、单候选、0 额外候选。`781` 低分中唯一高分例外为 `KTV`=0.80，根因是旧版按大小写敏感去重，目录名 `KTV` 与旧键 `ktv` 被当成两条信号重复计分；修正为大小写折叠 termKey 只计一次，并把完整标准名权重设为 0.84（保持阈值 0.8 不变、线索权重仍 0.26、不整体提分）：当前 782/782 标准名高置信（0.84×758、组提示叠加 0.90×24）、782/782 首选/包含、低分 0、额外候选 0，全部仍 `pending` 待人工批准。补充三类判定：明确独立标准名=高置信待审；混合/独立多位置冲突=0.79 封顶待审；证据不足（单线索/单泛词）=unknown/低分待审。别名独立命中保留候选 0.78 低置信待审；合法旧键保留候选 0.72 低置信待审；`ktv` 因与目录名 `KTV` 大小写折叠相同，仅按目录名 0.84 计一次。
 2. **合法旧标识 vs 不可信标识符诱导（旧 9→1）**：旧版候选门禁只认名称/别名或 ≥2 条线索，导致 9 个目录 `legacy` 键单独输入仅 `ktv`（同时命中目录名 KTV）能出候选。修正为 `has_named_signal` 纳入 `legacy`，并区分文本完整性：纯合法旧键（如 `hotpot`）按目录旧键映射保留低置信候选（9/9 首选且包含，8 个 .72 低置信，`ktv` .84 来自目录名）；不可信文件名/标识符（`IMG_20240101_001.mp4`、`clip-hotpot-2024_store_001`、`hotpot_shop_001`、`cafe_drinks_backup`、`hotpot-foo`、`video_0001`、`hotpot.mp4`、长十六进制/UUID）9/9 为 unknown；屏蔽规则覆盖扩展名、数字、连字符、文件前缀及多下划线 token，ASCII 词边界排除下划线相邻片段，不再一刀切丢弃合法 legacy，也不把标识符当证据。
-3. **线索配置一致性（旧 29 有效 vs 声明 30）**：实际 `TAG_CLUES` 为 29 个标签键，旧 README/汇报误写 30；已更正文档并加配置审计断言（`declaredTagClueKeys == configuredClueTags == 29`）。同时核对全目录 782 标准名/别名/旧键与配置：修掉配置线索与本目录有效标签名/别名/旧键相等的失配（如 观光车、护理、洗车、精洗、私教、亲子、蹦床、书店、文具、鲜花、营地、露营、桑拿、按摩、瑜伽、普拉提、淘气堡、儿童乐园等），并扩展通用场景词；现 29 个标签键、19 个组级线索键、1405 个去重线索词（1407 条含 2 个有意保留的跨组歧义共享词 `检票`/`洗澡`），`validate_configuration()` 0 问题、标签名失配 0；新增校验拒绝线索等于有效目录词、泛词、同标签重复或未经声明的跨标签共享。
+3. **线索配置一致性（旧 29 有效 vs 声明 30）**：实际 `TAG_CLUES` 为 29 个标签键，旧 README/汇报误写 30；已更正文档并加配置审计断言（`declaredTagClueKeys == configuredClueTags == 29`）。同时核对全目录 782 标准名/别名/旧键与配置：修掉配置线索与本目录有效标签名/别名/旧键相等的失配（如 观光车、护理、洗车、精洗、私教、亲子、蹦床、书店、文具、鲜花、营地、露营、桑拿、按摩、瑜伽、普拉提、淘气堡、儿童乐园等），并扩展通用场景词；当时 29 个标签键、19 个组级线索键、1405 个去重线索词（1407 条含 2 个有意保留的跨组歧义共享词 `检票`/`洗澡`；阶段2 v3 已扩至 278 标签键/3949 去重线索词），`validate_configuration()` 0 问题、标签名失配 0；新增校验拒绝线索等于有效目录词、泛词、同标签重复或未经声明的跨标签共享。
 4. **原自然描述 0/5 命中**：定位到 `tests/qa07/scene_revoke_live.py` 的 5 条 scene-text 自然描述（未读取/打印其文本；仅用聚合诊断；与 `tests/qa07/blind.py` 的 9 条盲测表分开，后者在 f6c7aa4/当前聚合诊断均 5/5 首选命中）：在 `f6c7aa4` 与本地同版本下 4/5 无任何线索/组级命中、1/5 仅 1 条线索（不足候选门槛），两者一致，不是集成/本地引擎版本不一致，而是旧 444 词人工词表未覆盖这些规避了全部目录词的自然场景用语（旧 27f053d 同样 0/5 命中/5 漏标，对应既有 0/5 记录）。按通用领域语义扩展五个验收行业及已配置行业的场景词与组级线索（不读取 QA 样本文本、不针对五例硬编码、不改阈值/不降门禁）后，同一聚合判定为 5/5 首选命中、0 漏标、0 错组，其中 1 条高置信、4 条仍低置信/组冲突 pending（保守待审未放行）。
-5. **旧版证据原断言 19/20**：定位到旧提交 `27f053d` 的 `services/api/tests/test_intake.py`（20 tests）中证据断言 `any(e.startswith("frame:") or e == "video:decoded" for e in result["evidence"])`；`f6c7aa4` 把 `labels.evidence[0]` 变成带后缀的 `"video:decoded [engine=...]"`，导致该断言失败（其余 19 项通过）。修正为保留独立的原始帧 token 条目（`video:decoded`/`frame:0ms`），随后再给摘要/文本解释条目；公共 `labels.evidence` 仍为 `string[]` 契约不变。把旧 `27f053d` 的 20 项 `test_intake.py` 原样对当前代码重跑已 20/20 OK（当前 `test_intake.py` 21 OK）。
-6. **全目录审计命令与当前结果**：`python -B services/api/tests/auto_label_catalog_audit.py` 输出标准名 782/782 首选/包含/单候选/高置信（0.84×758、0.90×24，低分 0、漏标 0、额外 0）；别名 3/3 首选/包含（0.78 低置信，0 额外）；旧键 9/9 首选/包含（0.72×8、0.84×1，0 额外）；标识符诱导 9/9 unknown；配置 29=29、去重线索 1405、组级线索键 19、失配 0、问题 0。原 `f6c7aa4` 对照：标准名首选 779/782、包含 782、低分 781、旧键命中 1/9、线索标签键 29 而文档声明 30，均逐项复现并已修正。授权、纠错、复核、幂等、不可变历史与响应契约字段保持不变。
+5. **旧版证据原断言 19/20**：定位到旧提交 `27f053d` 的 `services/api/tests/test_intake.py`（20 tests）中证据断言 `any(e.startswith("frame:") or e == "video:decoded" for e in result["evidence"])`；`f6c7aa4` 把 `labels.evidence[0]` 变成带后缀的 `"video:decoded [engine=...]"`，导致该断言失败（其余 19 项通过）。修正为保留独立的原始帧 token 条目（`video:decoded`/`frame:0ms`），随后再给摘要/文本解释条目；公共 `labels.evidence` 仍为 `string[]` 契约不变。把旧 `27f053d` 的 20 项 `test_intake.py` 原样对当前代码重跑已 20/20 OK（当前 `test_intake.py` 22 OK）。
+6. **全目录审计命令与当前结果**：`python -B services/api/tests/auto_label_catalog_audit.py` 输出标准名 782/782 首选/包含/单候选/高置信（0.84×758、0.90×24，低分 0、漏标 0、额外 0）；别名 3/3 首选/包含（0.78 低置信，0 额外）；旧键 9/9 首选/包含（0.72×8、0.84×1，0 额外）；标识符诱导 9/9 unknown；配置 29=29、去重线索 1405、组级线索键 19、失配 0、问题 0。原 `f6c7aa4` 对照：标准名首选 779/782、包含 782、低分 781、旧键命中 1/9、线索标签键 29 而文档声明 30，均逐项复现并已修正（该节配置计数为 INT28 当时状态，阶段2 v3 扩至 278 标签键/3949 去重线索词，全目录标准名/别名/旧键结果保持 782/782、3/3、9/9 不变）。授权、纠错、复核、幂等、不可变历史与响应契约字段保持不变。
+
+#### INT30 并列/兼容复核（追加提交）
+
+- **异位嵌套并列 174→176**：在 `9d7aebb` 原引擎+原线索配置上复现全目录 176 个“短标准名包含于长标准名”对，两序共 4 个失败：`护理`+`产后护理`、`护理`+`头皮护理`（两序均漏独立短标签）。根因是原配置在 `理发店` 线索下含与本目录有效标签名相同的 `护理`，短词位置同时绑定 `护理` 标签名与 `理发店` 配置线索；旧 `_resolve_span_bindings` 在跨组时保留全部绑定并把短标签标成跨组歧义，随后另一位置独立长标签证据触发“歧义-only 候选被独立证据支配”规则，把 `护理`（连同 `理发店`）一起抑制。`8ad20f1` 已按通用规则修复：完整目录身份（名称/别名/旧键）优先于任意同片段配置线索，并清理线索名与有效目录词相等的失配；本轮追加回归测试锁定：两序均保留 护理+产后护理、护理+头皮护理，长词/短词单独唯一高置信，重复字段仅跨字段保留独立位置、同标签重复不重复计分，`检票`/`洗澡` 真实线索歧义仍待审；全目录 176/176 对两序 352 次检查均包含双方，无额外候选丢失。
+- **hotel 兼容边界未放宽**：新增 `LegacyHotelCompatibilityTests`（真实 loopback HTTP）：数据库旧店行 `category="hotel"` GET 仍 200 可读且保留原 `hotel` 值；`POST /api/shops` 新建 `category="hotel"` 仍 422 `INVALID`（不把旧键加入 `SUPPORTED_CATEGORIES`）；新建仍须使用稳定目录 tagId（`酒店` tagId 201）。未改生产兼容代码，仅加回归断言。
+
+#### 阶段2：可解释自然场景召回改进（v3，独立提交）
+
+- **目标与冻结基线**：在 `9d7aebb` 后独立评估（冻结读取该提交 `intake_auto.py`+`intake_clues.py`），用自建不含答案的 18 条异措辞正例（覆盖 18 个不同组；全部避开当前 782 标签名/别名/旧键/组名，`positiveLeaks=[]`）与 7 条反例（2 泛词、2 跨组多义 `检票`/`洗澡`、1 单线索、1 未收录店型、1 标识符诱导）做旧新对照；未读取任何 QA 分支/样本/留出题，也未针对任何外部 16/18 评估样例硬编码。命令：
+
+```powershell
+python -B services/api/tests/auto_label_scene_eval.py --report <临时报告.md>
+python -B services/api/tests/test_auto_label_scene.py
+```
+
+- **算法**：新增配置化 `services/api/intake_scene_clues.py`（通用场景/物品/动作/环境/卖点组合与同义表达，独立领域知识；按目录有效标签验证后合并入 `TAG_CLUES`，配置版本 `be07-intake-clues-v3`）；配置从 29 个细分标签扩到 278 个（覆盖全部 45 个组；249 个新增场景标签、3949 个去重线索词/3951 条含 2 个有意跨组歧义 `检票`/`洗澡`），仍复用全目录 45 组/782 标签的身份表、别名、legacy 及组 hook/guide/style 组提示；未改权重（线索 0.26/条、名称 0.84/别名 0.78/旧键 0.72、组提示 0.06 封顶 0.18）或阈值 0.8，不做整体提分/降阈值/强行猜测；多条独立有效标签线索才成候选，单线索/泛词/仅组提示/标识符保持 unknown/pending，完整目录标签名/别名/旧键仍按明确身份优先；跨组同词多义保留双方候选低置信待审（`gate=cross_group_ambiguity`），独立证据支配歧义-only 候选规则不变；配置校验拒绝线索等于有效目录词、泛词、同标签重复及未声明的跨标签共享（`validate_configuration()` 0 问题、`tagNameMismatches=0`）；授权/复核/幂等/历史/响应契约未改。
+- **旧新对比**：旧 `9d7aebb` 在该冻结集上标签首选/候选覆盖 0/18、组级首选/覆盖 1/18、漏标 18、错标签 1（旧 `scene_craftbeer` 仅出 酒吧 0.52）、高置信 0、反例达标 7/7 且高置信误报 0；新 v3 标签首选/候选覆盖 18/18、组级首选/覆盖 18/18、漏标 0、错标签 0、高置信 18（仍全部 `pending` 待人工批准，不自动放行）、反例达标 7/7、泛词误出候选 0、高置信误报 0；18 条正例均 ≥2 条独立 `config.tag_clue` 线索且证据含 source/score/pos；最高分 0.99 为多条线索累加+组提示，未调阈值。原自建 21+10 自然样例仍 21/21 命中、0 漏标/误报、反例 10/10 待审达标；全目录 782 标准名仍 782/782 首选/包含/高置信单候选，3/3 别名、9/9 旧键、9/9 标识符诱导 unknown；旧 27f053d test_intake 20/20、当前 test_intake 22 OK、test_auto_label_natural 18 OK、test_auto_label_scene 5 OK、be07_acceptance 5 PASS、contracts 9 OK。
+- **范围与剩余差异**：新场景集与 21+10 自建集均为合成文本、独立自写，不等价于真实 QA 留出集或任意视频；本任务未读取/宣称其原 16/18 评估的具体样例或结果，不能声称已覆盖那 16/18 题；词表为人工通用场景配置（278/782 标签，其中 249 个新增场景标签，覆盖 45/45 组但非全部 782 标签），未配置标签仍依赖标准名/别名/旧键/组 hook/guide/style 或保持 unknown；词表外新昵称、方言、极短口语、纯视觉/OCR/ASR 与跨模态语义仍待审；不联网/不付费/不下载模型/不使用 GPU，实际模型 `deterministic-catalog-lexical-v2`（本地确定性词法，配置 v3），外部用量 0 或未知。
+
+| 样例 | 期望 | 旧 9d7aebb（候选/置信/gate） | 新 v3（候选/置信/gate） | 新 命中/首选/组 | 新 证据线索 |
+|---|---|---|---|---|---|
+| scene_sichuan | 川菜/餐饮正餐 | 无 conf=0.00 gate=unknown | 川菜 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 川菜:麻婆豆腐+麻辣鲜香+回锅肉+干辣椒+水煮鱼+豆瓣酱 |
+| scene_sushi | 寿司/异国风味 | 无 conf=0.00 gate=unknown | 寿司 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 寿司:师傅现握+三文鱼+刺身+海苔+甜虾+芥末+饭团 |
+| scene_cake | 蛋糕/甜品烘焙 | 无 conf=0.00 gate=unknown | 蛋糕 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 蛋糕:奶油抹面+草莓夹心+奶油胚+生日帽+裱花袋+果酱+纸杯+花边 |
+| scene_store | 便利店/商超生鲜 | 无 conf=0.00 gate=unknown | 便利店 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 便利店:24小时+应急小店+深夜还亮+三明治+关东煮+收银台+热食柜+饮料柜+货架 |
+| scene_homestay | 民宿/住宿 | 无 conf=0.00 gate=unknown | 民宿 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 民宿:自助入住+推开窗+木平台+钥匙盒+小院+山景+房东+独栋+露台 |
+| scene_zoo | 动物园/景区游玩 | 无 conf=0.00 gate=unknown | 动物园 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 动物园:长颈鹿+饲养员+大象+孔雀+猴子+羊驼+铁笼 |
+| scene_tour | 跟团游/旅行服务 | 无 conf=0.00 gate=unknown | 跟团游 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 跟团游:准时出发+清点人数+自由活动+集合上车+小旗子+行程表+团费+大巴+领队 |
+| scene_science | 科技馆/博物展览 | 无 conf=0.00 gate=unknown | 科技馆 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 科技馆:动手实验+小球轨道+按钮启动+星空投影+科普实验+镜子迷宫+机械臂 |
+| scene_concert | 演唱会/演艺票务 | 无 conf=0.00 gate=unknown | 演唱会 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 演唱会:舞台升降台+安检入场+大合唱+荧光棒+安可+应援+歌迷+粉丝 |
+| scene_ear | 采耳/足疗休养 | 无 conf=0.00 gate=unknown | 采耳 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 采耳:细长工具+鹅毛棒+洗耳+耳勺+耳道+轻转+酥麻+音叉 |
+| scene_script | 剧本杀/休闲娱乐 | 无 conf=0.00 gate=unknown | 剧本杀 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 剧本杀:主持人+线索卡+角色卡+读剧本+凶手+复盘+推理+搜证 |
+| scene_arcade | 电玩城/游戏体验 | 无 conf=0.00 gate=unknown | 电玩城 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 电玩城:奖品柜台+抓玩偶+游戏币+赛车机+跳舞毯+兑奖+投币+摇杆+街机 |
+| scene_craftbeer | 精酿/夜间消费 | 酒吧 conf=0.52 gate=low_confidence | 精酿 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 精酿:IPA+啤酒花+琥珀色+品鉴+苦香+酒头+麦芽 |
+| scene_pottery | 陶艺/手作体验 | 无 conf=0.00 gate=unknown | 陶艺 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 陶艺:上釉+拉坯+泥巴+烧制+素坯+转盘+陶泥 |
+| scene_fishing | 垂钓/户外休闲 | 无 conf=0.00 gate=unknown | 垂钓 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 垂钓:中鱼+抄网+抛竿+提竿+浮漂+遛鱼+钓位+钓箱+鱼塘+鱼钩+鱼饵 |
+| scene_swim | 游泳馆/水上冰雪户外运动 | 无 conf=0.00 gate=unknown | 游泳馆 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 游泳馆:出发台+泳池边+自由泳+换气+泳帽+泳道+泳镜+蛙泳 |
+| scene_laundry | 洗衣/便民服务 | 无 conf=0.00 gate=unknown | 洗衣 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 洗衣:取衣单+取件+污渍+滚筒+熨烫+衬衫 |
+| scene_dental | 口腔/健康服务 | 无 conf=0.00 gate=unknown | 口腔 conf=0.99 gate=high_confidence_pending_review | tag=True/True 组=True/True | 口腔:牙结石+口镜+拍片+正畸+洗牙+牙医+牙椅+蛀牙+补牙 |
+| scene_generic_support | 反例:unknown | 无 conf=0.00 gate=unknown | 无 conf=0.00 gate=unknown | 待审达标=True 高置信误报=False | gate=unknown |
+| scene_generic_vague | 反例:unknown | 无 conf=0.00 gate=unknown | 无 conf=0.00 gate=unknown | 待审达标=True 高置信误报=False | gate=unknown |
+| scene_polysemy_ticket | 反例:cross_group_ambiguity | 景区, 电影院 conf=0.11 gate=cross_group_ambiguity | 景区, 电影院 conf=0.17 gate=cross_group_ambiguity | 待审达标=True 高置信误报=False | gate=cross_group_ambiguity |
+| scene_polysemy_bath | 反例:cross_group_ambiguity | 宠物店, 洗浴中心 conf=0.11 gate=cross_group_ambiguity | 宠物店, 洗浴中心 conf=0.11 gate=cross_group_ambiguity | 待审达标=True 高置信误报=False | gate=cross_group_ambiguity |
+| scene_single_clue | 反例:unknown | 无 conf=0.00 gate=unknown | 无 conf=0.00 gate=unknown | 待审达标=True 高置信误报=False | gate=unknown |
+| scene_unknown_store | 反例:unknown | 无 conf=0.00 gate=unknown | 无 conf=0.00 gate=unknown | 待审达标=True 高置信误报=False | gate=unknown |
+| scene_identifier_lure | 反例:unknown | 无 conf=0.00 gate=unknown | 无 conf=0.00 gate=unknown | 待审达标=True 高置信误报=False | gate=unknown |
 
 ### 契约缺口 / 待总工确认项（集中列出）
 
@@ -133,20 +179,24 @@ python -B contracts/test_intake.py
 python -B tests/integration/video_intake_contract.py
 python -B -m unittest discover -s workers -p "test_*.py"
 python -B services/api/tests/auto_label_catalog_audit.py
+python -B services/api/tests/auto_label_natural_eval.py --report <临时报告.md>
+python -B services/api/tests/auto_label_scene_eval.py --report <临时报告.md>
 python -B services/api/tests/test_auto_label_natural.py
+python -B services/api/tests/test_auto_label_scene.py
 python -B services/api/tests/test_intake.py
 python -B services/api/tests/be07_acceptance.py
 python -B -m unittest discover -s services/api/tests -p "test_*.py"
 ```
 
 - `contracts/test_intake.py`（a4f5d93）：9 tests OK（含 examples、idempotency 作用域、history、matching sort）。
-- `test_intake.py`：21 tests OK（真实 loopback HTTP：sources/upload/共享校验/服务端摘要复算/去重与异体 409/未授权、撤权、过期拦截、自动标注含中文别名、自然描述五例+外行业+反例 HTTP 候选与待审门禁、多选、证据、低置信/冲突/未知拒批、禁止默认回落、纠错历史/不可变快照/并发乐观锁/幂等含 a4f5d93 作用域和失败不占键/跨店跨租户/GET 读取许可/匹配授权渠道模板素材排序过滤正反例）；合成 MP4 与暂存文件均在临时目录并清理，未入库。
-- `test_auto_label_natural.py`：16 tests OK（配置有效且引用 45 组/782 标签；自建正例无目录名称泄露；21 正例命中与可解释证据；10 反例待审门禁；组级线索不单独定标签；标识符/泛词忽略；旧 27f053d 对照 0 命中 vs 新 21 命中；同一证据片段/包含关系补正：长标签抑制内部短词、别名/同句重复文本不重复计分、跨组同名歧义保留 pending、独立位置才可多选；新增 `CatalogConsistencyTests`：782/782 标准名首选/包含/单候选/高置信、3/3 别名、9/9 合法旧键 vs 9/9 标识符诱导 unknown、配置 29 标签键/19 组级键/1405 去重线索与标签名失配 0、旧证据断言兼容）。
+- `test_intake.py`：22 tests OK（真实 loopback HTTP：sources/upload/共享校验/服务端摘要复算/去重与异体 409/未授权、撤权、过期拦截、自动标注含中文别名、自然描述五例+外行业+反例 HTTP 候选与待审门禁、多选、证据、低置信/冲突/未知拒批、禁止默认回落、纠错历史/不可变快照/并发乐观锁/幂等含 a4f5d93 作用域和失败不占键/跨店跨租户/GET 读取许可/匹配授权渠道模板素材排序过滤正反例、hotel 旧店可读/旧键新建 422 兼容边界）；合成 MP4 与暂存文件均在临时目录并清理，未入库。
+- `test_auto_label_natural.py`：18 tests OK（配置有效且引用 45 组/782 标签；自建正例无目录名称泄露；21 正例命中与可解释证据；10 反例待审门禁；组级线索不单独定标签；标识符/泛词忽略；旧 27f053d 对照 0 命中 vs 新 21 命中；同一证据片段/包含关系补正：长标签抑制内部短词、别名/同句重复文本不重复计分、跨组同名歧义保留 pending、独立位置才可多选；`CatalogConsistencyTests`：782/782 标准名首选/包含/单候选/高置信、3/3 别名、9/9 合法旧键 vs 9/9 标识符诱导 unknown、配置 278 标签键/19 组级键/3949 去重线索与标签名失配 0、旧证据断言兼容、176/176 嵌套标准名两序并列；`SpanOverlapAndDuplicateTests` 护理/产后护理/头皮护理两序、长词单用、重复字段与真实歧义反例）。
+- `test_auto_label_scene.py`：5 tests OK（自建 18 条异措辞自然场景正例覆盖 18 组且 `positiveLeaks=[]`；新 v3 标签首选/候选覆盖 18/18、组级 18/18、18 高置信仍 pending、均 ≥2 条独立 `config.tag_clue` 证据；7 条泛词/多义/单线索/未知/标识符反例全部待审达标、高置信误报 0、泛词误出候选 0；冻结 `9d7aebb` 旧基线对照与独立线索证据断言）。
 - 同句包含/重复计分补正正反例（`SpanOverlapAndDuplicateTests`）：`周末去洗浴中心泡澡` 只出 洗浴中心 不误出 洗浴（name 0.84 + 独立 clue 泡澡 0.26 -> 0.99 高置信 pending）；`老字号火锅店吃毛肚` 仅 火锅店+毛肚 两线索(0.99 高置信 pending) 不把内部 火锅 重复计分；`火锅店` 单次/标题+描述重复/同句两次置信均为 0.78 且仅 1 条信号（spans 保留多位置）；`进门要检票` 同时保留 景区+电影院 两跨组候选、gate=cross_group_ambiguity、置信 0.17<0.8、ambiguousSpans 记录同一区间[3:5]与两组来源；`准备去洗澡` 保留 洗浴中心+宠物店 两跨组歧义；`带毛孩子来洗澡，店员帮它剪毛` + `猫粮/逗猫棒` 独立证据使 洗澡 歧义消解只出 宠物店（记录被支配的 洗浴中心）；`先吃红油毛肚和蘸料涮锅` + `晚上又抱着爆米花看银幕放映` 两个独立不重叠区间才多选 火锅+电影院（gate=mixed_or_conflict，置信 0.79<0.8）；`火锅和电影院` 独立目录名同样保留多选待审（0.69）。
 - 同句包含/歧义旧新对照（旧 27f053d -> 新）：`周末去洗浴中心泡澡` 旧 [洗浴,洗浴中心] conf=0.69 误混业 -> 新 [洗浴中心] conf=0.99 high_confidence_pending_review；`老字号火锅店吃毛肚` 旧 火锅 conf=0.87（同片段 name+alias 重复计分） -> 新 火锅 conf=0.99（仅 火锅店+毛肚 两独立线索，不重复计分）；`火锅店` 标题+描述重复 旧 conf=0.90 -> 新 conf=0.78 low_confidence（别名只计一次）；`进门要检票` 旧无候选 -> 新 [景区,电影院] conf=0.17 gate=cross_group_ambiguity 保留待审；`火锅和电影院` 旧 [火锅,电影院,影院]（内部短词 影院） -> 新 [火锅,电影院] conf=0.69 mixed_or_conflict；独立位置两句旧无候选 -> 新 [火锅,电影院] conf=0.79 mixed_or_conflict。
-- `auto_label_natural_eval.py`：自建自然描述样例集旧新对照命令与逐例结果见上一节表格（旧 0/21 命中、21 漏标；新 21/21 命中、0 漏标、0 误报、21 高置信但保持 pending；反例 10/10 待审达标、高置信误报 0）。
+- `auto_label_natural_eval.py`：自建自然描述样例集旧新对照命令与逐例结果见上一节表格（旧 0/21 命中、21 漏标；新 v3 21/21 命中、0 漏标、0 误报、21 高置信但保持 pending；反例 10/10 待审达标、高置信误报 0）；`auto_label_scene_eval.py`：自建自然场景集冻结 `9d7aebb` 旧基线标签首选/候选覆盖 0/18、组级 1/18、漏标 18、错标签 1、高置信 0 -> 新 v3 标签/组级首选与覆盖 18/18、漏标 0、错标签 0、高置信 18（仍 pending）、反例 7/7、高置信误报 0、泛词误出候选 0，逐例旧新证据见阶段2表格。
 - `be07_acceptance.py`：5 个验收案例（火锅店、洗浴汤泉、奶茶店、电影院、博物馆）全部 PASS + `ACCEPTANCE_OK`；每例真实 HTTP：自动标注入库(201,pending) → 纠错(rev2) → 复核批准(rev3) → 匹配候选(matched, missingSlots=[]) → 既有独立路径 preview/playback/confirm/batch → `workers/batch_worker.py --synthetic --once` 真实 `workers/render` 生成 15 秒 360×640 H.264/AAC MP4，ffprobe 复核通过并将输出存为临时文件后清理。实测输出摘要前缀：hotpot `e87b6e5dd0d1e397`、bathhouse `1697099241a58a06`、milktea `17dd0b22daf1d809`、cinema `65b035a52b9d6b2b`、museum `41da2106c08d8194`。
-- 既有回归：上一业务提交 27f053d 的全量 `services/api/tests` discover 79 tests 中 77 passed，仅 2 项既有 Windows 符号链接/联接点用例因当前运行环境无创建权限报错（`test_api.StaticWhitelistUnitTests.test_whitelist_rejects_symlink_even_if_name_allowed` 的 `os.symlink` 与 `test_staging.StagingTests.test_redirect` 的 `New-Item -ItemType Junction`），与本任务改动无关；`upgrade_check.py` 通过；本轮 INT28 修正只改 `intake_auto.py`、`intake_clues.py`、`README.md`、`services/api/tests/*`（含新增 `auto_label_catalog_audit.py` 与扩展测试），未改其它接口/存储/公共契约，已重跑 `test_intake.py` 21 OK、`test_auto_label_natural.py` 16 OK、旧 `27f053d` 的 `test_intake.py` 20/20 OK、`be07_acceptance.py` 5 PASS、`contracts/test_intake.py` 9 OK、全目录审计脚本通过；本轮未重复执行约 12 分钟的既有全量渲染 discover 与 `upgrade_check.py`。
+- 既有回归：上一业务提交 27f053d 的全量 `services/api/tests` discover 79 tests 中 77 passed，仅 2 项既有 Windows 符号链接/联接点用例因当前运行环境无创建权限报错（`test_api.StaticWhitelistUnitTests.test_whitelist_rejects_symlink_even_if_name_allowed` 的 `os.symlink` 与 `test_staging.StagingTests.test_redirect` 的 `New-Item -ItemType Junction`），与本任务改动无关；`upgrade_check.py` 通过；本轮追加只改 `intake_auto.py`、`intake_clues.py`、新增 `intake_scene_clues.py`、`README.md`、`services/api/tests/*`（含新增 `auto_label_catalog_audit.py`、`auto_label_scene_cases.py`、`auto_label_scene_eval.py`、`test_auto_label_scene.py` 与扩展测试），未改其它接口/存储/公共契约，已重跑 `test_intake.py` 22 OK、`test_auto_label_natural.py` 18 OK、`test_auto_label_scene.py` 5 OK、旧 `27f053d` 的 `test_intake.py` 20/20 OK、`be07_acceptance.py` 5 PASS、`contracts/test_intake.py` 9 OK、全目录审计脚本通过；本轮未重复执行约 12 分钟的既有全量渲染 discover 与 `upgrade_check.py`。
 - 实际执行模型：`deterministic-catalog-lexical-v2`（本地确定性目录词法+可解释通用线索配置自动标注，无 ML/LLM/付费 API/GPU/模型下载）；媒体解码与渲染使用本机 FFmpeg/ffprobe/Pillow；外部可见用量 0 或未知（无外部计量）。
 
 ## 联调入口与最小差异

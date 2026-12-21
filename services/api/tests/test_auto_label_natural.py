@@ -257,6 +257,43 @@ class SpanOverlapAndDuplicateTests(unittest.TestCase):
         self.assertLess(labels2["confidence"], 0.8)
         self.assertEqual(diag2["gate"], "mixed_or_conflict")
 
+    def test_nested_name_ties_keep_independent_short_tag(self):
+        # INT30: a short complete tag name at a separate position must not be
+        # swallowed by a longer tag name that contains it, in either order.
+        for short_name, long_name in (("护理", "产后护理"), ("护理", "头皮护理")):
+            for text in (short_name + "；" + long_name, long_name + "；" + short_name):
+                labels, diag = intake_auto.auto_label({"title": text})
+                self.assertEqual(self._names(labels), {short_name, long_name}, text)
+                self.assertLess(labels["confidence"], 0.8, text)
+                self.assertEqual(diag["gate"], "mixed_or_conflict", text)
+                self.assertFalse(diag["crossGroupAmbiguity"], text)
+                self.assertTrue(diag["mixed"], text)
+                for cand in diag["candidates"]:
+                    self.assertTrue(cand["hasNamedSignal"], text)
+                    self.assertTrue(cand["signals"][0]["spans"], text)
+            long_only, long_diag = intake_auto.auto_label({"title": long_name})
+            self.assertEqual(self._names(long_only), {long_name})
+            self.assertGreaterEqual(long_only["confidence"], 0.84)
+            self.assertEqual(len(long_diag["candidates"]), 1)
+            short_only, short_diag = intake_auto.auto_label({"title": short_name})
+            self.assertEqual(self._names(short_only), {short_name})
+            self.assertGreaterEqual(short_only["confidence"], 0.84)
+        # Independent positions across repeated fields also keep both tags.
+        labels, diag = intake_auto.auto_label({"title": "护理", "description": "产后护理"})
+        self.assertEqual(self._names(labels), {"护理", "产后护理"})
+        self.assertLess(labels["confidence"], 0.8)
+        self.assertEqual(diag["gate"], "mixed_or_conflict")
+        # Repeated same long name in two fields stays one signal, not two.
+        repeated, repeated_diag = intake_auto.auto_label(
+            {"title": "产后护理", "description": "产后护理"})
+        self.assertEqual(self._names(repeated), {"产后护理"})
+        self.assertEqual(repeated_diag["candidates"][0]["tagSignalCount"], 1)
+        self.assertEqual(len(repeated_diag["candidates"][0]["signals"][0]["spans"]), 2)
+        # Genuine cross-group clue ambiguity still stays pending, not forced.
+        ambiguous, adiag = intake_auto.auto_label({"title": "准备去洗澡"})
+        self.assertEqual(self._names(ambiguous), {"洗浴中心", "宠物店"})
+        self.assertEqual(adiag["gate"], "cross_group_ambiguity")
+
 
 class CatalogConsistencyTests(unittest.TestCase):
     """Full 782-name/alias/legacy/clue audit and three-way decision classes."""
@@ -341,7 +378,8 @@ class CatalogConsistencyTests(unittest.TestCase):
         self.assertEqual(intake_auto.validate_configuration(), [])
         index = intake_auto.build_index()
         self.assertEqual(index["configuredClueTags"], len(intake_clues.TAG_CLUES))
-        self.assertEqual(index["configuredClueTags"], 29)
+        self.assertEqual(index["configuredClueTags"], 278)
+        self.assertEqual(index["configuredClueTerms"], 3949)
         self.assertEqual(index["configuredGroupClues"], 19)
         owners = {}
         for tag_name, clues in intake_clues.TAG_CLUES.items():
@@ -370,6 +408,25 @@ class CatalogConsistencyTests(unittest.TestCase):
                          {"电影院", "景区"})
         self.assertEqual(diag["gate"], "cross_group_ambiguity")
         self.assertLess(labels["confidence"], 0.8)
+
+    def test_all_nested_standard_name_pairs_both_orders(self):
+        names = {name: entry for name, entry in db.TAGS.items() if entry.get("active")}
+        pairs = []
+        for long_name, le in names.items():
+            for short_name, se in names.items():
+                if long_name == short_name or len(short_name) >= len(long_name):
+                    continue
+                if short_name in long_name:
+                    pairs.append((long_name, short_name, le["id"], se["id"]))
+        self.assertEqual(len(pairs), 176)
+        failures = []
+        for long_name, short_name, lid, sid in pairs:
+            for text in (long_name + "；" + short_name, short_name + "；" + long_name):
+                labels, _ = intake_auto.auto_label({"title": text})
+                ids = {p["tagId"] for p in labels["industries"]}
+                if not {lid, sid} <= ids:
+                    failures.append((long_name, short_name, text))
+        self.assertEqual(failures, [])
 
     def test_three_decision_classes_and_old_evidence_compatibility(self):
         # 1) explicit independent catalog tag name -> high-confidence candidate pending review.

@@ -370,6 +370,24 @@ class IntakeSourcesUploadTests(IntakeHttpBase):
         self.assertEqual(response.json(), {"error": "FORBIDDEN"})
 
 
+class LegacyHotelCompatibilityTests(IntakeHttpBase):
+    def test_hotel_old_shop_readable_but_new_legacy_category_422(self):
+        with closing(db.connect(self.cfg.db_path)) as conn:
+            conn.execute(
+                "INSERT INTO shops(id,tenant,owner,name,category,shop_token,created_at)"
+                " VALUES(?,?,?,?,?,?,?)",
+                ("sh_old_hotel", "demo", "editor", "旧酒店", "hotel", "sht_old_hotel", 1))
+        old = self.get("/api/shops/sh_old_hotel", status=200).json()
+        self.assertEqual(old["category"], "hotel")
+        self.assertEqual(old["name"], "旧酒店")
+        new = self.post("/api/shops", {"name": "新酒店", "category": "hotel"}, status=422)
+        self.assertEqual(new.json().get("code"), "INVALID")
+        # New shops continue to use the stable catalog tagId, not the legacy key.
+        hotel_tag = db.TAGS["酒店"]["id"]
+        created = self.post("/api/shops", {"name": "新酒店", "category": hotel_tag}, status=201).json()
+        self.assertEqual((created["category"], created["tagId"]), (hotel_tag, hotel_tag))
+
+
 class IntakeAutoLabelHttpTests(IntakeHttpBase):
     def test_unlabelled_fetch_auto_label_replay_dedup_and_hash(self):
         metadata = {"title": "老字号火锅店 麻辣火锅",

@@ -15,7 +15,7 @@ across different groups are limited to intentional ambiguity examples
 context hints.  GROUP_CLUES never select a specific tag by themselves.
 """
 
-CONFIG_VERSION = "be07-intake-clues-v2"
+CONFIG_VERSION = "be07-intake-clues-v3"
 
 # General domain vocabulary for natural descriptions.  Lists are intentionally
 # broad across many catalog industries rather than tailored to any one case.
@@ -207,6 +207,17 @@ TAG_CLUES = {
         '秋千', '蹦跳床', '滑梯口', '安全员', '陪同', '看护', '亲子票', '乐园', '游乐场', '玩耍', '跑来跑去', '欢声笑语',
         '小朋友玩', '带娃', '溜娃', '童趣', '卡通', '小礼物',
     ],}
+
+# Configurable general scene lexicon (objects, actions, environment and
+# selling-point combinations across all 45 groups).  It is merged into the
+# same explainable clue channel and validated like the entries above.
+from intake_scene_clues import SCENE_CLUES as _SCENE_CLUES
+
+for _scene_tag, _scene_terms in _SCENE_CLUES.items():
+    _target = TAG_CLUES.setdefault(_scene_tag, [])
+    for _scene_term in _scene_terms:
+        if _scene_term not in _target:
+            _target.append(_scene_term)
 
 # Group-level clues only add context/boost to tags that already have their own
 # tag-level evidence.  They never select a specific tag on their own.
