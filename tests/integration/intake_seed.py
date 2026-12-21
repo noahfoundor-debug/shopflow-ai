@@ -12,6 +12,9 @@ import intake_fixture as fx
 def prepare(tmp, action="seed"):
     cfg = SimpleNamespace(data_dir=tmp/"db", intake_media_dir=tmp/"controlled")
     with closing(fx.db.connect(cfg.data_dir/"shopflow.sqlite3")) as conn:
+        if action == "revoke-manual":
+            assert conn.execute("UPDATE video_grants SET status='revoked', revoked_at=? WHERE tenant='demo' AND grant_id='manual'", (fx.now(),)).rowcount == 1
+            return
         if action == "revoke":
             assert conn.execute("UPDATE video_grants SET status='revoked', revoked_at=? WHERE tenant='demo' AND grant_id='grant-fetch'", (fx.now(),)).rowcount == 1
             return
@@ -47,8 +50,8 @@ def prepare(tmp, action="seed"):
         fx.seed_grant(conn, "demo", "manual", source_hash=hashlib.sha256((tmp/"neutral.mp4").read_bytes()).hexdigest(),
                       source_evidence=["fixture:manifest"])
         raw = fx.make_video_bytes(workdir=tmp/"generated")
-        (tmp/"fetch.mp4").write_bytes(raw)
-        fx.register_fetch(cfg, conn, "demo", raw, usage="production", grant_overrides={"channels":["local"], "shop_ids":["pending"]}, metadata={"title":"电影院"})
+
+        fx.register_fetch(cfg, conn, "demo", raw, usage="production", grant_overrides={"channels":["local"], "shop_ids":["pending"]}, metadata={"title":"电影院 博物馆"})
 
 
 if __name__ == "__main__":

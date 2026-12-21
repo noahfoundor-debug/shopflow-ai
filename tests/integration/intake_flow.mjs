@@ -16,15 +16,19 @@ export async function drive({js,wait,tmp,intake,python}) {
   }
   await wait('document.querySelector("#tabIntake") && shopCategory.options.length>700');
   await login('editor');
+  async function choose(grant){
+    await js('intakeRefreshSources.click()');
+    await wait(`Array.from(intakeSourceSelect.options).some(o=>o.value==='${grant}') && !intakeRefreshSources.disabled`);
+    await js(`intakeSourceSelect.value='${grant}';intakeSourceSelect.dispatchEvent(new Event('change'))`);
+  }
   let id;
-  await stage('fetch-local-copy',async()=>{
-    await js("intakeSourceType.value='authorized_fetch';intakeSourceType.dispatchEvent(new Event('change'))");
-    await js("document.querySelector('input[name=intakeUsage][value=production]').click()");
-    await intake.selectFile('#intakeVideoFile',join(tmp,'fetch.mp4'));
-    await wait('!intakeSubmit.disabled');
-    await js(`intakeSourceRef.value='fixture:feed:1';intakeGrantId.value='grant-fetch';intakeSourceEvidence.value='fixture:manifest';intakeLabelEvidence.value='frame:0';intakeSubmit.click()`);
+  await stage('fetch-no-file',async()=>{
+    await choose('grant-fetch');
+    await wait('!intakeSubmit.disabled && !intakeVideoFile.files.length && intakeAutoMode.checked');
+    await js('intakeSubmit.click()');
     await wait('intakeVideoList.querySelector(".video-card") && intakeSubmitStatus.innerText.includes("201")');
-    id=await js('intakeSubmitStatus.innerText.split("：").at(-1).split(" · ")[0]');
+    id=await js('intakeVideoList.querySelector(".video-card strong").textContent.split(" ")[0]');
+    if(await js('intakeDetailBadges.innerText.includes("pending") && !intakeReviewVerifyRow.hidden && intakeDetailLabels.innerText.includes("电影院") && intakeDetailLabels.innerText.includes("博物馆")')) checks.push('mixed-pending');
   });
   async function load(){
     await js(`intakeLoadId.value=${JSON.stringify(id)};intakeLoadButton.click()`);
@@ -39,7 +43,7 @@ export async function drive({js,wait,tmp,intake,python}) {
       await load();
       await wait('intakeSubmitStatus.innerText.includes("r2")');
       await intake.dropReview();
-      await js(`intakeReviewVerify.checked=true;intakeReviewVerify.dispatchEvent(new Event('change'));intakeReviewReason.value='verified';intakeReviewForm.requestSubmit()`);
+      await js(`intakeReviewVerify.checked=true;intakeReviewVerify.dispatchEvent(new Event('change'));intakeReviewReason.value='verified';intakeReviewReason.dispatchEvent(new Event('input'));intakeReviewForm.requestSubmit()`);
       await wait('!intakeReviewSubmit.disabled && intakeReviewStatus.innerText.length>0');
       await js('intakeReviewSubmit.click()');
       await wait('intakeReviewStatus.innerText.includes("409") || intakeCurrentRevision.innerText.includes("r3")');
@@ -61,6 +65,23 @@ export async function drive({js,wait,tmp,intake,python}) {
     seed('revoke');
     await js('intakeMatchButton.click()');
     await wait('intakeMatchResult.querySelector(".alert")?.checkVisibility() && !intakeMatchResult.querySelector(".match-hit")');
+  });
+  await stage('manual-selected',async()=>{
+    await login('editor');
+    await choose('manual');
+    await intake.selectFile('#intakeVideoFile',join(tmp,'neutral.mp4'));
+    await wait('!intakeUploadButton.disabled');
+    await js('intakeUploadButton.click()');
+    await wait('!intakeStagedBox.hidden && !intakeSubmit.disabled');
+    await js('intakeSubmit.click()');
+    await wait('intakeSubmitStatus.innerText.includes("201") && intakeDetailBadges.innerText.includes("未知行业") && intakeReviewSubmit.disabled');
+    const manual=await js('intakeVideoList.querySelector(".video-card strong").textContent.split(" ")[0]');
+    if(!manual || manual===id) throw Error();
+    checks.push('unknown-blocked');
+    seed('revoke-manual');
+    await js(`intakeLoadId.value=${JSON.stringify(manual)};intakeLoadButton.click()`);
+    await wait('intakeSubmitStatus.innerText.includes("403")');
+    checks.push(await js('intakeDetailPanel.hidden && !intakeVideoList.querySelector(".video-card")')?'detail-cleared':'detail-retained');
   });
   return checks;
 }
