@@ -1,7 +1,7 @@
 """Blind inputs. Expected tags live only in ORACLES and never in the request."""
 
-# Visible title, description and subtitles are evidence. They are not a label field.
-# Shop category is not an input. These five industries are samples, not a whitelist.
+# Text may name what is written on a sign. That text is metadata, not a label.
+# Shop category, filename, and shop tags are not answers. Five industries are samples.
 INPUTS = (
     {
         "id": "b01",
@@ -83,12 +83,38 @@ ORACLES = {
 PUBLIC_KEYS = ("id", "sourceRef", "title", "description", "subtitles")
 LEAK_KEYS = {
     "labels", "industries", "groupId", "tagId", "category", "shopCategory",
-    "expected", "expect", "catalogVersion", "usage", "grantId",
+    "expected", "expect", "catalogVersion", "usage", "grantId", "shopId",
+    "filename", "shop",
 }
+ANSWER_KEYS = {"labels", "shopId", "shopCategory", "category", "filename", "shop"}
+PROBE_GRANT = "local-probe"
+EXAMPLE_GRANTS = ("grant1", "grant2")
+INDUSTRY_WORDS = (
+    "火锅", "洗浴", "汤泉", "奶茶", "电影", "博物", "影院",
+    "hotpot", "huoguo", "hot_pot", "bathhouse", "cafe_drinks", "category",
+)
 
 
 def public_inputs():
     return [{key: item[key] for key in PUBLIC_KEYS} for item in INPUTS]
+
+
+def filename_for(item):
+    return "qa07-%s.bin" % item["id"]
+
+
+def auto_request(item, grant_id=PROBE_GRANT, usage="reference"):
+    """Automatic intake. labels is omitted. Text sits only in metadata."""
+    body = {
+        "intake": "manual_import",
+        "sourceRef": item["sourceRef"],
+        "grantId": grant_id,
+        "usage": usage,
+    }
+    meta = {key: item[key] for key in ("title", "description", "subtitles") if item[key]}
+    if meta:
+        body["metadata"] = meta
+    return body
 
 
 def tokens_for(identity, name):
@@ -124,6 +150,15 @@ def problems(identity):
         for key in LEAK_KEYS:
             if key in item:
                 issues.append("盲测输入含 %s" % key)
+        request = auto_request(item)
+        if "labels" in request or ANSWER_KEYS & set(request):
+            issues.append("自动请求把答案写进了正文 " + item["id"])
+        if request["grantId"] in EXAMPLE_GRANTS:
+            issues.append("自动请求使用了示例凭证 " + item["id"])
+        filename = filename_for(item)
+        for word in INDUSTRY_WORDS:
+            if word and (word in filename or word in item["sourceRef"]):
+                issues.append("文件名或来源句柄含行业词 " + word)
     for token in identity_tokens(identity):
         if token and token in blob:
             issues.append("盲测输入含身份标识 " + token)
