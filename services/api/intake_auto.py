@@ -28,9 +28,9 @@ FIELD_BOOST_LEGACY = {"title": 0.06, "subtitles": 0.04, "description": 0.03}
 SOURCE_PRIORITY = {"name": 0, "alias": 1, "legacy": 2, "clue": 3}
 
 WEIGHTS = {
-    "tag_name": 0.50,
-    "tag_alias": 0.40,
-    "tag_legacy": 0.30,
+    "tag_name": 0.84,
+    "tag_alias": 0.78,
+    "tag_legacy": 0.72,
     "tag_clue": 0.26,
     "group_hint": 0.06,
     "group_hint_cap": 0.18,
@@ -109,15 +109,22 @@ _HEX_ID_RE = re.compile(r"^[0-9a-fA-F-]{8,}$")
 _PUNCT_EDGE = "，。、；：？！,.;:!?/（）()「」『』\"'·~—- "
 
 
+_FILE_PREFIX_RE = re.compile(
+    r"(?i)^(?:img|dsc|dscf|vid|video|clip|movie|move|photo|pic|asset|file|shop|store)[-_]")
+
+
 def _mask_token(token):
     core = token.strip(_PUNCT_EDGE)
     if not core:
         return token
     if _EXT_RE.search(core):
         return " "
+    if _FILE_PREFIX_RE.search(core):
+        return " "
     if _HEX_ID_RE.fullmatch(core) and re.search(r"\d", core):
         return " "
-    if _ASCII_ID_RE.fullmatch(core) and re.search(r"\d", core):
+    if _ASCII_ID_RE.fullmatch(core) and (
+            re.search(r"\d", core) or "-" in core or core.count("_") >= 2):
         return " "
     return token
 
@@ -127,7 +134,7 @@ def _contains(text_cf, term):
     if not term:
         return False
     if re.search(r"[a-z0-9]", term):
-        pattern = r"(?<![a-z0-9])" + re.escape(term) + r"(?![a-z0-9])"
+        pattern = r"(?<![a-z0-9_])" + re.escape(term) + r"(?![a-z0-9_])"
         return re.search(pattern, text_cf) is not None
     return term in text_cf
 
@@ -302,7 +309,30 @@ def build_index(identity=None, groups=None):
             "catalogVersion": int(identity.get("version", 0)),
             "configVersion": intake_clues.CONFIG_VERSION,
             "configuredMissingTags": sorted(configured_missing),
-            "configuredClueTerms": len(configured_terms)}
+            "configuredClueTags": sum(1 for name in intake_clues.TAG_CLUES
+                                      if name in known_tags),
+            "configuredClueTerms": len(configured_terms),
+            "configuredGroupClues": len(intake_clues.GROUP_CLUES)}
+
+
+KNOWN_SHARED_CLUES = frozenset({"检票", "洗澡"})
+
+
+def _active_direct_terms(identity):
+    terms = {}
+    for name, entry in (identity.get("tags") or {}).items():
+        if not entry.get("active"):
+            continue
+        terms[name] = name
+        for alias in entry.get("aliases") or []:
+            if alias:
+                terms[alias] = name
+    for legacy, tag_id in (identity.get("legacy") or {}).items():
+        tag = next((name for name, entry in (identity.get("tags") or {}).items()
+                    if entry.get("id") == tag_id and entry.get("active")), None)
+        if tag:
+            terms[legacy] = tag
+    return terms
 
 
 def validate_configuration(identity=None, groups=None):
@@ -313,12 +343,27 @@ def validate_configuration(identity=None, groups=None):
     for missing in index["configuredMissingTags"]:
         issues.append("configured tag not active/missing: %s" % missing)
     generic = intake_clues.GENERIC_TERMS
+    active_direct = _active_direct_terms(identity)
+    owners = {}
     for tag_name, clues in intake_clues.TAG_CLUES.items():
+        seen = set()
         for clue in clues:
             if not isinstance(clue, str) or len(clue.strip()) < 2:
                 issues.append("clue too short: %s/%r" % (tag_name, clue))
             elif clue in generic:
                 issues.append("generic clue: %s/%s" % (tag_name, clue))
+            elif clue in active_direct:
+                issues.append("clue equals active catalog term: %s/%s -> %s" % (
+                    tag_name, clue, active_direct[clue]))
+            elif clue in seen:
+                issues.append("duplicate clue in tag: %s/%s" % (tag_name, clue))
+            if isinstance(clue, str):
+                seen.add(clue)
+                owners.setdefault(clue, []).append(tag_name)
+    for clue, tags in owners.items():
+        distinct = sorted(set(tags))
+        if len(distinct) > 1 and clue not in KNOWN_SHARED_CLUES:
+            issues.append("clue shared across tags: %s -> %s" % (clue, ",".join(distinct)))
     for group_name, clues in intake_clues.GROUP_CLUES.items():
         if group_name not in (identity.get("groups") or {}):
             issues.append("group clue references unknown group: %s" % group_name)
@@ -342,7 +387,7 @@ def extract_texts(metadata):
 
 def _find_term_spans(cf, term_key):
     if re.search(r"[a-z0-9]", term_key):
-        pattern = r"(?<![a-z0-9])" + re.escape(term_key) + r"(?![a-z0-9])"
+        pattern = r"(?<![a-z0-9_])" + re.escape(term_key) + r"(?![a-z0-9_])"
         return [(match.start(), match.end()) for match in re.finditer(pattern, cf)]
     spans = []
     start = 0
@@ -388,19 +433,25 @@ def _resolve_span_bindings(bindings):
     """Resolve all tag bindings for one selected text span.
 
     Returns (kept_bindings, ambiguous, groups).  A complete catalog tag
-    name/alias beats a same-group config clue on the same span.  A term that
-    maps to tags in different groups is retained as an explicit cross-group
-    ambiguity instead of arbitrarily choosing one tag.
+    name/alias/legacy term wins over any config clue on the same span; if
+    several catalog identity terms collide across groups they are retained as
+    explicit ambiguity.  When only clues match, a term that maps to different
+    groups is also retained as explicit cross-group ambiguity instead of
+    arbitrarily choosing one tag.
     """
+    identity = [b for b in bindings if b["priority"] <= 2]
+    if identity:
+        best_priority = min(b["priority"] for b in identity)
+        kept = sorted([b for b in identity if b["priority"] == best_priority],
+                      key=lambda b: b["tagId"])
+        groups = sorted({b["groupName"] for b in kept})
+        return kept, len({b["tagId"] for b in kept}) > 1, groups
     groups = sorted({b["groupName"] for b in bindings})
     if len(groups) > 1:
         ordered = sorted(bindings, key=lambda b: (b["priority"], b["tagId"]))
         return ordered, True, groups
-    best_priority = min(b["priority"] for b in bindings)
-    kept = sorted([b for b in bindings if b["priority"] == best_priority],
-                  key=lambda b: b["tagId"])
-    ambiguous = len({b["tagId"] for b in kept}) > 1
-    return kept, ambiguous, groups
+    kept = sorted(bindings, key=lambda b: (b["priority"], b["tagId"]))
+    return kept, len({b["tagId"] for b in kept}) > 1, groups
 
 
 def _collect_tag_evidence(index, cleaned_fields):
@@ -523,7 +574,7 @@ def auto_label(metadata=None, frame_evidence=None, threshold=DEFAULT_CONFIDENCE_
                 "crossGroupAmbiguous": bool(sig["crossGroupAmbiguous"]),
                 "ambiguousGroups": list(sig["ambiguousGroups"]),
             })
-        has_named_signal = any(s["kind"] in ("name", "alias") for s in signals)
+        has_named_signal = any(s["kind"] in ("name", "alias", "legacy") for s in signals)
         cross_group_signal = any(s["crossGroupAmbiguous"] for s in signals)
         ambiguous_signal = any(s["ambiguous"] for s in signals)
         tag_signal_count = len(signals)
@@ -606,6 +657,10 @@ def auto_label(metadata=None, frame_evidence=None, threshold=DEFAULT_CONFIDENCE_
         len(selected) > 1 or any(not row["hasIndependentEvidence"] for row in selected))
     independent_multi_select = (len(selected) > 1
                                 and all(row["hasIndependentEvidence"] for row in selected))
+    identity_override = bool(
+        len(selected) == 1 and selected[0].get("hasNamedSignal")
+        and not cross_group_ambiguity)
+    other_group_conflict = bool(strong_other_groups) and not identity_override
     if not selected:
         confidence = 0.0
         gate = "unknown"
@@ -617,7 +672,7 @@ def auto_label(metadata=None, frame_evidence=None, threshold=DEFAULT_CONFIDENCE_
     elif cross_group_ambiguity:
         confidence = round(min(WEIGHTS["conflict_confidence_cap"], selected[0]["score"]), 3)
         gate = "cross_group_ambiguity"
-    elif strong_other_groups:
+    elif other_group_conflict:
         confidence = round(min(WEIGHTS["conflict_confidence_cap"], selected[0]["score"]), 3)
         gate = "group_conflict"
     else:
@@ -627,7 +682,7 @@ def auto_label(metadata=None, frame_evidence=None, threshold=DEFAULT_CONFIDENCE_
 
     industries = [{"groupId": row["groupId"], "tagId": row["tagId"]} for row in selected]
     mixed = len(selected) > 1
-    conflict = mixed or bool(strong_other_groups) or cross_group_ambiguity
+    conflict = mixed or other_group_conflict or cross_group_ambiguity
     unknown = not selected
     low_confidence = bool(selected) and confidence < threshold
     group_hint_only = unknown and bool(group_hint_rows)
@@ -657,7 +712,7 @@ def auto_label(metadata=None, frame_evidence=None, threshold=DEFAULT_CONFIDENCE_
     if not frames:
         frames = ["video:decoded"]
     signal_total = sum(row["tagSignalCount"] for row in selected)
-    evidence = []
+    evidence = [frames[0]]
     evidence.append(
         '%s [engine=%s; confidence=%.3f; threshold=%.2f; gate=%s; tag_signals=%d; '
         'group_hints=%d; ambiguous_spans=%d]' % (

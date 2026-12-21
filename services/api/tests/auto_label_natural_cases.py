@@ -285,11 +285,11 @@ CASES = [
         },
     },
     {
-        "id": "neg_single_tag_name",
+        "id": "neg_single_legacy_key",
         "kind": "negative",
         "expectedGate": "low_confidence",
         "metadata": {
-            "title": "电影院",
+            "title": "hotpot",
             "description": "随便看看",
             "subtitles": "",
         },
