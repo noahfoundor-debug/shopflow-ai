@@ -3,7 +3,7 @@
 Samples and expected labels are frozen below. Titles, descriptions, grant
 ids, and source refs do not carry an industry name, id, or alias. The POST
 body is only intake, grantId, sourceRef, and usage. This process runs the
-frozen rows on the baseline commit and one later committed backend, and
+frozen rows on the baseline commit and two later committed backends, and
 refuses every other commit. Scores use the stored pre-correction
 diagnostic. Tag level and group level are separate. Controls and the
 original five samples from scene_revoke_live.py are not mixed into the
@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[2]
 BASELINE = "27f053de288e9b668f5b9e3e4a120804182f96d5"
 BASELINE_PARENT = "a4f5d93a44d2dbe3e37cea04a3ea1b3691ba2d87"
 COMPARE = "f6c7aa45decbedb14c9c1be46271f0fbfd391914"
+NEWER = "9d7aebb80a1a4c8d6e255026788926f96524f183"
 TENANT = "qa07"
 MODEL = "Grok 4.7"
 THRESHOLD = 0.8
@@ -637,7 +638,7 @@ def run_backend(commit):
 
 def drive():
     code = 0
-    for commit in (BASELINE, COMPARE):
+    for commit in (BASELINE, COMPARE, NEWER):
         env = dict(os.environ)
         env["QA07_HOLDOUT_COMMIT"] = commit
         env["PYTHONIOENCODING"] = "utf-8"
@@ -661,7 +662,7 @@ def main():
     selected = os.environ.get("QA07_HOLDOUT_COMMIT", "").strip()
     if not selected:
         return drive()
-    if selected not in (BASELINE, COMPARE):
+    if selected not in (BASELINE, COMPARE, NEWER):
         record("拒绝未声明的后端")
         return 1
     return run_backend(selected)
