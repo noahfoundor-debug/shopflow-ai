@@ -15,6 +15,7 @@ import types
 import unittest
 
 import test_api as api
+import auto_label_natural_cases as natural_cases
 import intake_fixture as fx
 from intake_fixture import auth, seed_grant, seed_membership, seed_template, link_template, labels, tag_pair
 
@@ -86,7 +87,11 @@ class AutoLabelUnitTests(unittest.TestCase):
     def test_evidence_references_text_or_frame(self):
         result, _ = intake_auto.auto_label({"title": "电影院 大厅", "subtitles": "安静"})
         self.assertTrue(any(e.startswith('title: "') for e in result["evidence"]))
-        self.assertTrue(any(e.startswith("frame:") or e == "video:decoded" for e in result["evidence"]))
+        self.assertTrue(any(e.startswith("frame:") or e.startswith("video:decoded")
+                            for e in result["evidence"]))
+        evidence_text = " ".join(result["evidence"])
+        for token in ("confidence=", "threshold=", "gate=", "source=", "clue=", "w=", "score="):
+            self.assertIn(token, evidence_text)
         result2, _ = intake_auto.auto_label({"title": "老电影院"})
         pairs = {p["tagId"] for p in result2["industries"]}
         self.assertIn(db.TAGS["电影院"]["id"], pairs)
@@ -552,6 +557,60 @@ class IntakeAutoLabelHttpTests(IntakeHttpBase):
         # Valid supplied labels are stored pending (never auto-approved).
         r = self.post("/api/videos", dict(base, labels=labels(["电影院"])), status=201)
         self.assertEqual(r.json()["review"], "pending")
+
+    def test_natural_descriptions_http_candidates_and_pending_gate(self):
+        positives = natural_cases.CASES[:5] + [
+            natural_cases.CASES[5], natural_cases.CASES[7], natural_cases.CASES[18]]
+        with closing(db.connect(self.cfg.db_path)) as conn:
+            for index, case in enumerate(positives):
+                response, _ = self.intake_fetch(
+                    conn, grant_id="grant-nat-%d" % index,
+                    source_ref="fixture:nat:%d" % index,
+                    metadata=case["metadata"], status=201)
+                video = response.json()
+                expected_id = db.TAGS[case["expectedTags"][0]]["id"]
+                inferred = {p["tagId"] for p in video["labels"]["industries"]}
+                self.assertIn(expected_id, inferred, case["id"])
+                self.assertGreaterEqual(video["labels"]["confidence"], 0.8, case["id"])
+                self.assertEqual(video["review"], "pending", case["id"])
+                self.assertEqual(video["revision"], 1, case["id"])
+                evidence_blob = " ".join(video["labels"]["evidence"])
+                for token in ("confidence=", "threshold=", "source=", "clue=", "w=", "score="):
+                    self.assertIn(token, evidence_blob, case["id"])
+                self.assertTrue(any(e.startswith("frame:") or e.startswith("video:decoded")
+                                    for e in video["labels"]["evidence"]), case["id"])
+        negatives = [
+            natural_cases.CASES[21],  # generic support words only
+            natural_cases.CASES[22],  # group metadata only
+            natural_cases.CASES[25],  # conflict
+            natural_cases.CASES[28],  # identifier lure
+            natural_cases.CASES[23],  # single clue
+        ]
+        with closing(db.connect(self.cfg.db_path)) as conn:
+            for index, case in enumerate(negatives):
+                response, _ = self.intake_fetch(
+                    conn, grant_id="grant-nat-neg-%d" % index,
+                    source_ref="fixture:natneg:%d" % index,
+                    metadata=case["metadata"], status=201)
+                video = response.json()
+                self.assertLess(video["labels"]["confidence"], 0.8, case["id"])
+                self.assertEqual(video["review"], "pending", case["id"])
+                if case["id"] in ("neg_generic_support", "neg_group_metadata_only",
+                                  "neg_identifier_lure", "neg_single_clue"):
+                    self.assertEqual(video["labels"]["industries"], [], case["id"])
+                if case["id"] == "neg_conflict":
+                    self.assertGreaterEqual(len(video["labels"]["industries"]), 2)
+        # Unknown natural negative cannot be approved until corrected.
+        with closing(db.connect(self.cfg.db_path)) as conn:
+            response, _ = self.intake_fetch(
+                conn, grant_id="grant-nat-unknown", source_ref="fixture:nat:unknown",
+                metadata={"title": "实验室里调试光刻机"}, status=201)
+            unknown_video = response.json()
+        self.assertEqual(unknown_video["labels"]["industries"], [])
+        rejected = self.post("/api/videos/%s/reviews" % unknown_video["videoId"],
+                             {"expectedRevision": 1, "decision": "approved",
+                              "reason": "should fail"}, user="reviewer", status=422)
+        self.assertEqual(rejected.json(), {"error": "INVALID_LABELS"})
 
     def test_revocation_and_expiry_block_read_replay_and_writes(self):
         with closing(db.connect(self.cfg.db_path)) as conn:
