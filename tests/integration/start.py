@@ -18,7 +18,12 @@ parser.add_argument("--video", action="store_true")
 parser.add_argument("--batch", action="store_true")
 parser.add_argument("--industry", action="store_true")
 parser.add_argument("--intake", action="store_true")
+parser.add_argument("--visual-control", action="store_true")
 args = parser.parse_args()
+if args.visual_control:
+    if args.intake:
+        parser.error("Run visual control separately from intake acceptance")
+    args.intake = True
 if args.intake:
     if args.industry or args.batch or args.video:
         parser.error("Intake uses its own fixtures")
@@ -49,7 +54,7 @@ def check(port, path):
         conn.close()
 
 
-def launch(tmp):
+def launch(tmp, clip=None, arm=""):
     data = args.data_dir.resolve() if args.data_dir else tmp/"db"
     entry = root/"services/api/server.py"
     cmd = [sys.executable, "-B", str(entry), "--host", "127.0.0.1", "--port", str(args.port),
@@ -76,6 +81,8 @@ def launch(tmp):
             if not line.startswith(prefix):
                 raise RuntimeError("No listening address from server")
             port = int(line[len(prefix):])
+            if port == 8765:
+                raise RuntimeError("Reserved port")
             health = json.loads(check(port, "/health"))
             page = "/web/index.html"
             if (child.poll() is not None or health["service"] != "shopflow-api"
@@ -90,7 +97,11 @@ def launch(tmp):
             if args.industry:
                 from industry_cases import prepare
                 prepare(tmp)
-            if args.intake:
+            if arm:
+                from intake_seed import prepare
+                prepare(tmp, clip=clip, title=arm == "title")
+                (tmp/"001.mp4").write_bytes(clip)
+            elif args.intake:
                 from media import generate
                 generate(tmp/"neutral.mp4")
                 from intake_seed import prepare
@@ -107,8 +118,9 @@ def launch(tmp):
                     (tmp/(role+".png")).write_bytes(raw)
                 with Image.open(tmp/"dish.png") as image:
                     ImageOps.flip(image).save(tmp/"extra.png")
-            evidence = tempfile.mkdtemp(prefix="shopflow-evidence-")
-            print("Evidence:", evidence, flush=True)
+            evidence = "" if arm else tempfile.mkdtemp(prefix="shopflow-evidence-")
+            if evidence:
+                print("Evidence:", evidence, flush=True)
             chrome = os.getenv("CHROME", r"C:\Program Files\Google\Chrome\Application\chrome.exe")
             with subprocess.Popen([chrome, "--headless", "--no-first-run", "--disable-sync",
                                    "--disable-background-networking", "--remote-debugging-port=0",
@@ -117,7 +129,7 @@ def launch(tmp):
                     result = subprocess.run(["node", str(Path(__file__).with_name("accept.mjs")), url,
                                              str(tmp), evidence, "intake" if args.intake else "industry" if args.industry else
                                              ("video" if args.video else "photo"),
-                                             sys.executable if args.batch or args.industry or args.intake else ""],
+                                             sys.executable if args.batch or args.industry or args.intake else "", *([arm] if arm else [])],
                                             timeout=1200 if args.industry else 200, env=env)
                     assert json.loads(check(port, "/health"))["status"] == "ok"
                     assert check(port, page) == (root/"apps/web/index.html").read_bytes()
@@ -144,6 +156,9 @@ def launch(tmp):
                 finally:
                     if browser.poll() is None:
                         browser.terminate()
+                    if arm:
+                        browser.wait(timeout=10)
+                        time.sleep(1)
         finally:
             if child.poll() is None:
                 child.terminate()
@@ -151,6 +166,14 @@ def launch(tmp):
 
 try:
     with tempfile.TemporaryDirectory() as temp:
-        launch(Path(temp))
+        if args.visual_control:
+            from intake_visual_control import cinema_clip
+            clip = cinema_clip(temp)
+            for arm in ("bare", "title"):
+                with tempfile.TemporaryDirectory() as isolated:
+                    launch(Path(isolated), clip, arm)
+            print("Controls passed. Cinema recognition 0/1. Intake acceptance incomplete.")
+        else:
+            launch(Path(temp))
 except KeyboardInterrupt:
     print("Stopped")

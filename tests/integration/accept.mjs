@@ -12,6 +12,7 @@ const playedHeaders=[];
 const active = join(tmp,'profile','DevToolsActivePort');
 for(let i=0; i<100 && !existsSync(active); i++) await sleep(100);
 const port = Number(readFileSync(active,'utf8').split('\n')[0]);
+assert(port!==8765);
 const tabs = await (await fetch('http://127.0.0.1:'+port+'/json/list')).json();
 const ws = new WebSocket(tabs.find(t=>t.type==='page').webSocketDebuggerUrl);
 await new Promise(resolve=>ws.onopen=resolve);
@@ -92,7 +93,8 @@ await send('Page.navigate',{url});
 if(mode==='intake'){
   try {
     await wait('document.readyState==="complete" && location.href==='+JSON.stringify(url));
-    process.exitCode=await (await import('./intake_browser.mjs')).run({js,wait,tmp,send,events,output,intake,python});
+    const driver=['bare','title'].includes(process.argv[7]) ? './intake_visual.mjs' : './intake_browser.mjs';
+    process.exitCode=await (await import(driver)).run({js,wait,tmp,send,events,output,intake,python});
   } finally {
     ws.close();
   }

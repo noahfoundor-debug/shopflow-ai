@@ -203,11 +203,12 @@ export function collector(origin,send){
       }).catch(()=>{ failed=true; }));
     }
   }
-  async function report(){
+  async function report(verify){
     await Promise.all(tasks);
     if(failed || pending.size || (!verified && rows.some(r=>r.file))) throw Error('incomplete or untrusted intake exchange');
     const facts=prerequisites(rows);
     if(facts.includes('invalid-replay')) throw Error('inconsistent replay');
+    if(verify) verify(rows);
     return {observed:rows.map(({route,status,dropped})=>dropped ? {route,status,dropped:true} : {route,status}),facts};
   }
   // Future UI bindings must sample the actual visible control after its exchange.
