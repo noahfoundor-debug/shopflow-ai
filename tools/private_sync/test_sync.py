@@ -72,7 +72,7 @@ class Tests(unittest.TestCase):
     def test_batch_review_is_exact(self):
         for pairs, count in ((sync.BATCH_IMAGES, 2), (sync.BATCH_LEDGERS, 4),
                              (sync.BATCH_TOKEN_FIXTURES, 24),
-                             (sync.REVIEW_LEDGERS, 4), (sync.REVIEW_MATCHES, 68),
+                             (sync.REVIEW_LEDGERS, 4), (sync.REVIEW_MATCHES, 85),
                              (sync.INT12_ATTRIBUTES, 1),
                              (sync.INT11_TESTS, 1), (sync.INT11_MATCHES, 33)):
             self.assertEqual(len(pairs), count)
@@ -83,6 +83,22 @@ class Tests(unittest.TestCase):
                     changed = data[:-1] + bytes([data[-1] ^ 1])
                     self.assertTrue(sync.inspect(changed, path))
                     self.assertTrue(sync.inspect(data, "other/" + path))
+
+    def test_int21_review_is_exact(self):
+        self.assertEqual(len(sync.INT21_IMAGES), 20)
+        self.assertEqual(len(sync.INT21_MATCHES), 17)
+        for path, oid in sync.INT21_IMAGES | set(sync.INT21_MATCHES):
+            with self.subTest(path=path, oid=oid):
+                data = sync.run("git", "cat-file", "blob", oid)
+                reason = "restricted path"
+                if (path, oid) in sync.INT21_MATCHES:
+                    reason = "sensitive pattern"
+                    self.assertEqual({m.span() for m in sync.PATTERN.finditer(data.decode())},
+                                     sync.INT21_MATCHES[path, oid])
+                self.assertIsNone(sync.inspect(data, path))
+                self.assertEqual(sync.inspect(data, "other/" + path), reason)
+                changed = bytes([data[0] ^ 1]) + data[1:]
+                self.assertEqual(sync.inspect(changed, path), reason)
 
     def test_int12_review(self):
         ((path, oid),) = sync.INT12_ATTRIBUTES
@@ -104,7 +120,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(sync.inspect(data, "other/" + path), "sensitive pattern")
 
     def test_exact_images(self):
-        self.assertEqual(len(sync.IMAGES), 21)
+        self.assertEqual(len(sync.IMAGES), 41)
         name = "tests/a.png"
         data = b"\x89PNG"
         oid = sync.hashlib.sha1(b"blob 4\0" + data).hexdigest()

@@ -86,7 +86,30 @@ BATCH_IMAGES = {
     ("apps/web/tests/f5-review.png", "f54efd425b39b6c5a54bdc641b5885a982ee9327"),
 }
 
-IMAGES = BATCH_IMAGES | {
+# Synthetic browser evidence, including historical captures.
+INT21_IMAGES = {
+    ("apps/web/tests/screenshots/fe07-be07-real-autolabel.png", "6be0e55c23342e6440edff1200f4edc65c3846fc"),
+    ("apps/web/tests/screenshots/fe07-be07-real-matched.png", "715a04a7331e36793bbcc0e4d00a34082b7f83c4"),
+    ("apps/web/tests/screenshots/fe07-be07-real-matched.png", "b94a70f4b1701377648bfc9916eb368feba05fc2"),
+    ("apps/web/tests/screenshots/fe07-be07-real-revoked-cleared.png", "1263669ce3857eac4defc62062afc3c82560a826"),
+    ("apps/web/tests/screenshots/fe07-be07-real-revoked-cleared.png", "331747345f53e095484ce2a49109d271cfad6202"),
+    ("apps/web/tests/screenshots/fe07-mock-matched.png", "21be6aef1e365b0226345a2fe9cc4401c3a82e0b"),
+    ("apps/web/tests/screenshots/fe07-mock-matched.png", "252e5f8955bbbaf9d1b0962d8092a473316575d2"),
+    ("apps/web/tests/screenshots/fe07-mock-matched.png", "51469dd614ace12452e4ae8ae1bf2442b51031cf"),
+    ("apps/web/tests/screenshots/fe07-mock-matched.png", "d5cb6612c8217a69ca70fc151c7e84987badafad"),
+    ("apps/web/tests/screenshots/fe07-mock-no-match-store-isolation.png", "0f2ac3f16cc4b7eb18536f4ca1ba54e0a6450c03"),
+    ("apps/web/tests/screenshots/fe07-mock-no-match-store-isolation.png", "648f3567d97a2e1c0d6cfb0d05eed4be6237b410"),
+    ("apps/web/tests/screenshots/fe07-mock-no-match-store-isolation.png", "ba0c290f21fac7005808c03a6a5a87f5a83d7594"),
+    ("apps/web/tests/screenshots/fe07-mock-no-match-store-isolation.png", "d7297c5c781d5e6082e55efdf908346bad0bd569"),
+    ("apps/web/tests/screenshots/fe07-mock-review-history.png", "7876bc506645d75da4843aa24623de813f42bedf"),
+    ("apps/web/tests/screenshots/fe07-mock-review-history.png", "db48b851f26568ffcab74730985d8ad2d1ec8814"),
+    ("apps/web/tests/screenshots/fe07-mock-review-history.png", "e5bf810d0eae81626cf10fc93b162a3946335ea2"),
+    ("apps/web/tests/screenshots/fe07-mock-review-history.png", "ece0bf24356b250ab28983518e29b468b9af6eb0"),
+    ("apps/web/tests/screenshots/fe07-real-intake-unregistered.png", "0b95a651ee402fc85a0bdd04c46a1ade7d903d8b"),
+    ("apps/web/tests/screenshots/fe07-real-intake-unregistered.png", "97704d2544efdabd696422bd38d743e5bf629dd1"),
+    ("apps/web/tests/screenshots/fe07-real-intake-unregistered.png", "d6782353c1b891b8cd47722ceec498c1a3f0ccde"),
+}
+IMAGES = INT21_IMAGES | BATCH_IMAGES | {
     ("apps/web/tests/fixtures/storefront.png", "002a9de78b031720584a2a535cf105ed6ba4dcd9"),
     ("apps/web/tests/screenshots/02-studio-video-timeline-slots.png", "0e840a0aee38537c2c35feb583f9187c7fa52783"),
     ("apps/web/tests/fixtures/logo.png", "0eba7052dd28518a514795287dc6aa945f0ba761"),
@@ -262,7 +285,27 @@ REGRESSION_MATCHES = {
     ("tests/qa06/live_http.py", "1f9a954a94682d50af1e265bdecd54728a411ef8"): {(36188, 36202)},
 }
 
-REVIEW_MATCHES = REGRESSION_MATCHES | INT12_MATCHES | INT11_MATCHES | {
+# Runtime references, catalog ID, contract examples and synthetic tests.
+INT21_MATCHES = {
+    ("apps/web/src/app.js", "354cb17a35c5188e958ac25e05ba677fbf2ca845"): {(1627, 1654), (70168, 70182), (70280, 70305), (112399, 112422), (114169, 114192), (115076, 115099), (116638, 116662), (117867, 117891), (118968, 118992), (120115, 120138)},
+    ("apps/web/src/app.js", "a2b161524de9fa65172e477e1bacab5e2604769c"): {(1653, 1680), (70194, 70208), (70306, 70331), (97138, 97163), (121156, 121180), (121986, 122010), (124286, 124309), (125240, 125263), (126885, 126909), (129104, 129128), (130956, 130980), (132145, 132168)},
+    ("apps/web/src/app.js", "b65ae43f72d15f78c37ea2c42e92c07ea8b43e79"): {(1653, 1680), (70194, 70208), (70306, 70331), (96006, 96031), (118604, 118628), (119434, 119458), (121734, 121757), (122688, 122711), (124309, 124333), (126029, 126053), (127346, 127370), (128493, 128516)},
+    ("apps/web/src/app.js", "c7d18ee7f6eecb4ec8f22a8bce18e8921d6cadb7"): {(1653, 1680), (70194, 70208), (70306, 70331), (97138, 97163), (121156, 121180), (121986, 122010), (124286, 124309), (125240, 125263), (126885, 126909), (129227, 129251), (131209, 131233), (132398, 132421)},
+    ("apps/web/src/mock.js", "73e2d85a71d2e286147fe7b0cc774ae2168b2e5b"): {(15720, 15743)},
+    ("apps/web/src/mock.js", "7b89348a39142f458640a3f2009fe1487c7ff9d4"): {(9825, 9848)},
+    ("apps/web/src/mock.js", "9a2ff5c9967c76ab54580fbf71047673d8e942c1"): {(15578, 15601)},
+    ("apps/web/src/slots.js", "9290f1185825ad95e2fca5f684d0678db00bdf46"): {(113204, 113215)},
+    ("apps/web/tests/unit.test.mjs", "6052ecb140c9edbca69384fd22b25400bed0c748"): {(4272, 4302), (15694, 15712), (34018, 34032), (37638, 37650), (37849, 37862), (38282, 38296), (39063, 39077)},
+    ("apps/web/tests/unit.test.mjs", "6cd17a09bf6711701ac5d816d472dab8bcdef090"): {(4272, 4302), (15694, 15712), (34018, 34032), (37638, 37650), (37849, 37862), (38282, 38296), (39063, 39077)},
+    ("apps/web/tests/unit.test.mjs", "b93aceb2fd653ba92e65b02fdd37ae8db313f750"): {(4272, 4302), (15694, 15712), (34018, 34032), (37638, 37650), (37849, 37862), (38282, 38296), (39063, 39077)},
+    ("apps/web/tests/unit.test.mjs", "bef0853856abb27371b7ae538c26353319771db0"): {(4272, 4302), (15694, 15712), (34018, 34032), (37638, 37650), (37849, 37862), (38282, 38296), (39063, 39077)},
+    ("contracts/build.py", "446ef9c016161611b9300b6c7fa6280a6a51db43"): {(14480, 14494)},
+    ("contracts/build.py", "7f71e4b3084b4d8b1a14270e15727428bb040100"): {(14480, 14494)},
+    ("contracts/build.py", "f03e032a678e611b3710a208fc6f429a63646ce7"): {(14480, 14494)},
+    ("services/api/server.py", "8e603f05ec2bd9fa0ccb74c41c98c45127dc36ad"): {(15656, 15680)},
+    ("services/api/tests/be07_acceptance.py", "fc19a0fc383a4b2fd538ec89e90c5f6e0f893ce2"): {(16002, 16022)},
+}
+REVIEW_MATCHES = INT21_MATCHES | REGRESSION_MATCHES | INT12_MATCHES | INT11_MATCHES | {
     ("apps/web/src/app.js", "4e9869035ff563924b8241c170e83363cc4fcc56"): {(1158, 1185)},
     ("apps/web/tests/unit.test.mjs", "8e8109acee1f00b3ba2d4c21d3173748307a6cbb"): {(4272, 4302), (15694, 15712), (34018, 34032)},
     ("services/api/batch_queue.py", "2335da29ef3d97896cf213afa90d6711362cdd3c"): {(13541, 13568)},
