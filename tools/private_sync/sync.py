@@ -305,7 +305,11 @@ INT21_MATCHES = {
     ("services/api/server.py", "8e603f05ec2bd9fa0ccb74c41c98c45127dc36ad"): {(15656, 15680)},
     ("services/api/tests/be07_acceptance.py", "fc19a0fc383a4b2fd538ec89e90c5f6e0f893ce2"): {(16002, 16022)},
 }
-REVIEW_MATCHES = INT21_MATCHES | REGRESSION_MATCHES | INT12_MATCHES | INT11_MATCHES | {
+# Temporary database fixture references a credential generated in setUpClass.
+SHOP_CONTROL_MATCHES = {
+    ("tests/integration/intake_shop_control.py", "22bd9e4fc76ca807fa8ab5e40f7daf387c4c137c"): {(4596, 4619)},
+}
+REVIEW_MATCHES = SHOP_CONTROL_MATCHES | INT21_MATCHES | REGRESSION_MATCHES | INT12_MATCHES | INT11_MATCHES | {
     ("apps/web/src/app.js", "4e9869035ff563924b8241c170e83363cc4fcc56"): {(1158, 1185)},
     ("apps/web/tests/unit.test.mjs", "8e8109acee1f00b3ba2d4c21d3173748307a6cbb"): {(4272, 4302), (15694, 15712), (34018, 34032)},
     ("services/api/batch_queue.py", "2335da29ef3d97896cf213afa90d6711362cdd3c"): {(13541, 13568)},

@@ -72,7 +72,7 @@ class Tests(unittest.TestCase):
     def test_batch_review_is_exact(self):
         for pairs, count in ((sync.BATCH_IMAGES, 2), (sync.BATCH_LEDGERS, 4),
                              (sync.BATCH_TOKEN_FIXTURES, 24),
-                             (sync.REVIEW_LEDGERS, 4), (sync.REVIEW_MATCHES, 85),
+                             (sync.REVIEW_LEDGERS, 4), (sync.REVIEW_MATCHES, 86),
                              (sync.INT12_ATTRIBUTES, 1),
                              (sync.INT11_TESTS, 1), (sync.INT11_MATCHES, 33)):
             self.assertEqual(len(pairs), count)
@@ -83,6 +83,17 @@ class Tests(unittest.TestCase):
                     changed = data[:-1] + bytes([data[-1] ^ 1])
                     self.assertTrue(sync.inspect(changed, path))
                     self.assertTrue(sync.inspect(data, "other/" + path))
+
+    def test_shop_control_reference_is_exact(self):
+        ((path, oid),) = sync.SHOP_CONTROL_MATCHES
+        source = "04dde8cf07544f721129d227068c60df5b7faf20"
+        self.assertEqual(sync.git("ls-tree", source, "--", path), f"100644 blob {oid}\t{path}")
+        data = sync.run("git", "cat-file", "blob", oid)
+        self.assertEqual({m.span() for m in sync.PATTERN.finditer(data.decode())},
+                         sync.SHOP_CONTROL_MATCHES[path, oid])
+        self.assertIsNone(sync.inspect(data, path))
+        self.assertEqual(sync.inspect(data, "other/" + path), "sensitive pattern")
+        self.assertEqual(sync.inspect(b" " + data[1:], path), "sensitive pattern")
 
     def test_int21_review_is_exact(self):
         self.assertEqual(len(sync.INT21_IMAGES), 20)
